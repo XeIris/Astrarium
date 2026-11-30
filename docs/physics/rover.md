@@ -4,6 +4,11 @@ Two vehicles, as data on one physics (`Rover.LRV`, `Rover.PERSEVERANCE`), on the
 - the Apollo Lunar Roving Vehicle, put down beside a landed LM;
 - Perseverance, the stage the Sky Crane lowered, driven off from where it touched down.
 
+Either can also be put down at a pin and driven there ([getting about at a pin](../traverse.md)). A world with no soil
+measured drives on the one the vehicle was built for (`Rover.soil_for`). Earth's is Bekker's dry sand as Wong's
+"Theory of Ground Vehicles" (Table 2.3) gives it: n 1.1, k_c 0.99 kN/m^(n+1), k_φ 1528.43 kN/m^(n+2), c 1.04 kPa,
+φ 28°. Its K, 2.5 cm, is an estimate for loose sand.
+
 Key U deploys either, W A S D drive, and on Perseverance G sends the arm to the ground and C reaches the mast
 camera (`Spaceflight.deploy_rover`). They drive on the surveyed site the lander came down on
 ([the ground under a landing](surface.md#the-ground-under-a-landing)). In the site's

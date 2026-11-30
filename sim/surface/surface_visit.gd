@@ -15,12 +15,16 @@ var pin: PlanetPin
 var site: SurfaceSite
 var env := {}
 var ready := false
+## The vehicles this pin offers (SurfaceTraverse.offers), and the one put down: null until one is chosen.
+var offers := []
+var traverse: SurfaceTraverse = null
 var _prev := {}
 var _frame_basis := Basis()
 var _local_basis := Basis()
 var _exposure := -1.0
 var _hud_acc := 0.0
 var _up := Vector3.UP
+var _sun_site := Vector3.ZERO
 var _north := Vector3.FORWARD
 
 func _init(main, b: Body, where: PlanetPin) -> void:
@@ -49,6 +53,9 @@ func _arrive() -> void:
 	ready = true
 	_paint_env()
 	stage.hud.set_surface_veil(false)
+	offers = SurfaceTraverse.offers(site, env)
+	stage.hud.set_vehicles(offers)
+	sync_vehicle_hud()
 
 ## The home world's id before this visit lent it to the world underfoot.
 func home_before() -> Variant:
@@ -56,6 +63,12 @@ func home_before() -> Variant:
 
 func end() -> void:
 	var state = stage.state
+	if traverse != null:
+		traverse.dispose()
+		traverse = null
+		stage.hud.set_drive_console(false)
+	# The panel's vehicle buttons are this pin's, and go with it.
+	stage.hud.set_vehicles([])
 	if site != null:
 		site.dispose()
 		site = null
@@ -93,8 +106,62 @@ static func world_env(b: Body) -> Dictionary:
 static func _to_flight(v: Vector3) -> DVec3:
 	return DVec3.new(v.x, -v.y, -v.z)
 
+## At a vehicle's controls.
+func at_controls() -> bool:
+	return traverse != null and traverse.driving
+
+## Put vehicle `k` down at the pin, facing the way the eye looks, and take its controls. False if it is not on offer.
+func take_vehicle(k: String) -> bool:
+	if not ready: return false
+	var ok := false
+	for r: Dictionary in offers:
+		if r.key == k: ok = bool(r.ok)
+	if not ok: return false
+	if traverse == null: traverse = SurfaceTraverse.new(stage, site, env)
+	# Facing a little off the way away from the Sun, so the side the camera sees is lit; at night, the way the eye looks.
+	var heading: float = -stage.observer.azimuth
+	if _sun_site.y > 0.0 and Vector2(_sun_site.x, _sun_site.z).length() > 1e-3:
+		heading = atan2(_sun_site.x, -_sun_site.z) + 0.5
+	traverse.put_down(k, heading)
+	sync_vehicle_hud()
+	return true
+
+## Back to the vehicle where it was left, or stand at the pin again.
+func take_controls() -> void:
+	if traverse == null or traverse.driving: return
+	traverse.take()
+	sync_vehicle_hud()
+
+func leave_controls() -> void:
+	if not at_controls(): return
+	if traverse.leave(): sync_vehicle_hud()
+
+func sync_vehicle_hud() -> void:
+	var hud = stage.hud
+	hud.set_vehicle_state(traverse.key if traverse != null else "", at_controls())
+	hud.set_drive_console(at_controls())
+	if at_controls() and hud.mount("driveConsole").get_child_count() == 0:
+		hud.mount("driveConsole").add_child(DriveConsole.new())
+		hud.mount("driveReticle").add_child(DriveConsole.Reticle.new())
+		hud.layout_left_column()
+	_sync_console()
+
+func _sync_console() -> void:
+	if not at_controls(): return
+	var host: Control = stage.hud.mount("driveConsole")
+	if host.get_child_count() == 0: return
+	(host.get_child(0) as DriveConsole).update(traverse.vehicle_name(), traverse.mode_label(), traverse.readout(), traverse.legend())
+
 ## Stand the observer on the pin, from the visual's own orientation.
 func place(observer: SkyView.SurfaceObserver, _home: Body, camera: Camera3D) -> void:
+	if traverse != null and ready:
+		# The stage has stepped its clock for this frame: the vehicle follows it, and the camera the vehicle.
+		traverse.step_to(stage.state.sim_years)
+		if at_controls():
+			traverse.frame_camera(stage.state.time)
+			var a := traverse.look_angles()
+			observer.azimuth = a.x
+			observer.elevation = a.y
 	var viz = PlanetPin._viz(body)
 	var turn: Quaternion = viz.group.quaternion * viz.surface.basis.get_rotation_quaternion()
 	_up = (turn * pin.p).normalized()
@@ -123,6 +190,7 @@ func update(dt: float, sim_years: float) -> void:
 	if _hud_acc >= HUD_EVERY:
 		_hud_acc = 0.0
 		stage.showcase.sync_surface(readouts())
+		_sync_console()
 
 # The planet's patch past the grids wears the site's colours, in the sky's light.
 func _paint_env() -> void:
@@ -170,7 +238,8 @@ func _drive_sky(dt: float, sim_years: float) -> void:
 	var want := shown / maxf(flux, 1e-9)
 	_exposure = want if _exposure <= 0.0 else exp(lerpf(log(_exposure), log(want), 1.0 - exp(-maxf(dt, 0.0) / 1.5)))
 	var star_flux := flux * _exposure
-	var eye_y: float = site.eye_y
+	var eye_at := traverse.eye if at_controls() else DVec3.new(0.0, site.eye_y, 0.0)
+	var eye_y: float = eye_at.y
 	var R: float = float(env.radius)
 	var clouds_on: bool = env.atm != null and (body.climate.wet or site.sky_cover > 0.0)
 	var fr: Dictionary = local.update({"env": env, "altitude": eye_y, "surfaceR": R, "sunDirWorld": sun_f,
@@ -179,12 +248,13 @@ func _drive_sky(dt: float, sim_years: float) -> void:
 		"cloudCover": site.sky_cover, "cloudsOn": clouds_on, "cloudLift": maxf(site.ground_y, 0.0), "sunAngR": atan(float(key.radius) / maxf(body.pos.distance_to(key.pos), 1e-6)) if key != null else 0.00465,
 		"sunTeff": teff, "kp": 0.0, "sun2World": null, "sun2Flux": 0.0, "sun2Teff": 5772.0, "starlight": 0.0})
 	local.place(local.ground, DVec3.new(0.0, site.patch_y, 0.0))
-	local.cam_pos.set_v(0.0, eye_y, 0.0)
+	local.cam_pos.copy_from(eye_at)
 	local.camera.fov = stage.cam_fov
 	local.camera.far = 4.0e6
 	local.camera.near = local.camera.far * 1.0e-7
 	local.apply_origin(_local_basis)
 	var sun_l: Vector3 = fr.sun_local
+	_sun_site = sun_l
 	var alt := rad_to_deg(asin(clampf(sun_l.y, -1.0, 1.0)))
 	SkyModel.apply_day_gain(stage.pipe.sky_materials, SkyConditions.star_gain(SkyConditions.SITES.custom, alt) if env.atm != null else 1.0)
 	var atm = env.atm
@@ -194,6 +264,27 @@ func _drive_sky(dt: float, sim_years: float) -> void:
 	var density := float(local.ground_mat.get_shader_parameter("uDensity"))
 	var scale_h := float(local.ground_mat.get_shader_parameter("uScaleH"))
 	site.update(dt, sim_years * Rocketry.YR_S, _up, stage.state.bodies, eye_y, sun_l, sun_rgb, tint * 0.55, haze, density, scale_h)
+	if traverse != null:
+		var fog: Environment = local.pipe.env_local
+		traverse.draw(sun_l, fog.fog_density if fog.fog_enabled else 0.0)
+		site.follow_eye(-eye_at.x, eye_at.z, eye_at.y)
+		traverse.sync_mouse()
+		if at_controls(): _sync_reticle(local.camera)
+
+# Where the craft is going, for the reticle: its velocity's direction through the local camera.
+func _sync_reticle(camera: Camera3D) -> void:
+	var host: Control = stage.hud.mount("driveReticle")
+	if host.get_child_count() == 0: return
+	var ret := host.get_child(0) as DriveConsole.Reticle
+	var aiming: bool = traverse.heli != null and traverse.mode == "aim"
+	ret.visible = aiming
+	if not aiming: return
+	var dir := traverse.going()
+	var far := dir * 1000.0
+	var on: bool = dir != Vector3.ZERO and not camera.is_position_behind(far)
+	var frac := Vector2(0.5, 0.5)
+	if on: frac = camera.unproject_position(far) / Vector2(camera.get_viewport().get_visible_rect().size)
+	ret.set_state(frac, on)
 
 ## Turn the world under the pin until the key star stands at sine `height`, or as high as it gets. A display
 ## shift of the visual's own spin: the orbit and climate are untouched.

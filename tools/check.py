@@ -102,8 +102,11 @@ CHANGED_RULES = (
     # What runs on the ground, and the proof it runs nowhere else.
     (("sim/surface/*", "shaders/surface/*", "shaders/observatory/site_terrain.gdshader", "sim/showcase.gd", "sim/planet_pin.gd", "sim/climate_look.gd",
       "sim/planet_elevation.gd", "assets/planet-relief/*", "sim/flight/localview.gd", "sim/observatory/site_scene.gd"),
-     ("surfacecheck", "surfacepixelcheck*", "_soak_check-showcase", "_soak_check-surface", "groundcheck", "groundlookcheck", "seacheck")),
+     ("surfacecheck", "surfacepixelcheck*", "_soak_check-showcase", "_soak_check-surface", "groundcheck", "groundlookcheck", "seacheck", "traversecheck")),
     (("shaders/surface/*", "tools/groundlookcheck.*", "sim/surface/surface_shadow.gd"), ("groundlookcheck",)),
+    # Getting about at a pin: the vehicles offered, their keys and the mouse, their clock and camera.
+    (("sim/surface/traverse.gd", "sim/surface/surface_visit.gd", "sim/showcase.gd", "sim/surface/rover*.gd", "sim/surface/rotorcraft*.gd",
+      "ui/drive_console.gd", "ui/mouse_prefs.gd", "ui/control_bindings.gd", "ui/hud.gd", "tools/traversecheck.*"), ("traversecheck", "hud*")),
     # The sea: its FFT field and liquids, what floats on it, and the GPU's half of it.
     (("sim/surface/ocean_field.gd", "sim/surface/surface_waves.gd", "sim/surface/liquid.gd", "sim/surface/floater.gd",
       "sim/surface/capsule.gd", "tools/oceancheck.gd"), ("oceancheck", "seacheck", "oceanlookcheck")),
@@ -492,6 +495,8 @@ def checks(suite, godot, output, repeat, export_preset):
         yield headless_scene("lookcheck", r"^LOOKCHECK DONE checks=[1-9]\d* failures=0$")
         yield headless_scene("pincheck", r"^PINCHECK DONE checks=[1-9]\d* failures=0$")
         yield headless_scene("surfacecheck", r"^SURFACECHECK DONE checks=[1-9]\d* failures=0$", timeout=600)
+        # Vehicles at a pin: what each world offers and why not, a rover by its keys, a rotorcraft by the mouse.
+        yield headless_scene("traversecheck", r"^TRAVERSECHECK DONE checks=[1-9]\d* failures=0$", timeout=300)
         yield headless_scene("realismcheck", r"^REALISMCHECK DONE checks=[1-9]\d* failures=0$")
         yield scene("accretioncheck", r"^ACCRETIONCHECK DONE checks=[1-9]\d* failures=0$")
         accretion_gd = scene("accretioncheck", r"^ACCRETIONCHECK DONE checks=[1-9]\d* failures=0$", "native=0")

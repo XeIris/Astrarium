@@ -41,6 +41,11 @@ thrust vector within the craft's tilt limit and the attitude that points it.
 - **On the ground:** once down without a climb command it idles there until told to climb.
 - **The yaw integrator** is held at zero while the rotors are not carrying the craft, so a creep on the ground
   cannot wind it up.
+- **Yaw** is a rate held by each pair's torque split: an integral of the wanted yaw torque (4 /s) and a proportional
+  part beside it (`YAW_LEAD`, 16). With the integral alone the rate rang undamped: Ingenuity overshot to twice its
+  0.6 rad/s and went on swinging after the stick was centred. With both it turns at its top rate and stops within
+  3 s. Dragonfly's fixed-pitch rotors yaw by speed, which lags, so it stops as slowly as it starts: within 9 s.
+  `rotorcheck` holds both, and the point-and-fly controls at a pin lean on it ([getting about at a pin](../traverse.md)).
 
 ## Ingenuity
 

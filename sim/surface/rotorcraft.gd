@@ -18,6 +18,9 @@ const KAPPA_COAX := COAX_OVER_ISOLATED / 1.4142135623730951
 const PROFILE_MU := 4.65
 ## A fixed-pitch rotor idles at this fraction of its top speed rather than stopping (an estimate).
 const IDLE := 0.1
+## The yaw split's proportional part beside its integral (4 /s): with the integral alone the yaw rate rings undamped,
+## past its top rate and on after the stick is centred (rotorcheck).
+const YAW_LEAD := 16.0
 
 ## Ingenuity, from NASA: 1.8 kg, two coaxial counter-rotating rotors of 0.605 m radius, two blades each, a
 ## blade area of 0.170 m² a rotor (solidity 0.148; Koning et al., NASA TM 2024), held at a constant 2537 rpm and
@@ -281,7 +284,8 @@ func _step() -> void:
 			# Held at zero while the rotors are not carrying the craft, so a creep on the ground does not wind it up.
 			if thrust_total < 0.3 * mass * g: _split[p] = 0.0
 			else: _split[p] = clampf(_split[p] - _upper_spin(p) * tau.y * DT * 4.0 / maxf(thrust_total * float(spec.radius), 1e-3), -0.4, 0.4)
-			_pair_state(p, per[p], _split[p], v_axial, v_disc)
+			var lead := 0.0 if thrust_total < 0.3 * mass * g else -_upper_spin(p) * tau.y * YAW_LEAD / maxf(thrust_total * float(spec.radius), 1e-3)
+			_pair_state(p, per[p], clampf(_split[p] + lead, -0.4, 0.4), v_axial, v_disc)
 		var tilt: Vector2 = ctl.cyclic
 		for r in rotors:
 			var dir := Vector3(tilt.x, 1.0, tilt.y).normalized()

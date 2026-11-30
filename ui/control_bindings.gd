@@ -27,7 +27,8 @@ const GROUPS := [
 	["Surface vehicles", [["rover", "Deploy rover / take or leave the wheel"],
 		["drive_forward", "Drive / fly forward"], ["drive_back", "Brake / reverse / fly back"],
 		["steer_left", "Steer / yaw left"], ["steer_right", "Steer / yaw right"],
-		["helicopter", "Deploy helicopter / take or leave its controls"], ["climb", "Climb"], ["descend", "Descend"]]],
+		["helicopter", "Deploy helicopter / take or leave its controls"], ["climb", "Climb"], ["descend", "Descend"],
+		["mouse_aim", "Show the cursor / point with the mouse"]]],
 	["Observatory", [["site_previous", "Previous site"], ["site_next", "Next site"],
 		["site_observe", "Observe from this site"]]],
 ]
@@ -74,6 +75,7 @@ const DEFAULTS := {
 	"helicopter": [KEY_I, false, false, false],
 	"climb": [KEY_E, false, false, false],
 	"descend": [KEY_Q, false, false, false],
+	"mouse_aim": [KEY_TAB, false, false, false],
 	"site_previous": [KEY_LEFT, false, false, false],
 	"site_next": [KEY_RIGHT, false, false, false],
 	"site_observe": [KEY_ENTER, false, false, false],
@@ -178,7 +180,7 @@ func _valid_saved_bindings(data: Dictionary) -> bool:
 ## Actions added after controls.json first shipped. A file written before them cannot
 ## hold them, so their defaults give way to its keys rather than reject it.
 const ADDED := ["dock_command", "space_map", "flight_follow", "site_previous", "site_next", "site_observe",
-	"rover", "drive_forward", "drive_back", "steer_left", "steer_right", "helicopter", "climb", "descend"]
+	"rover", "drive_forward", "drive_back", "steer_left", "steer_right", "helicopter", "climb", "descend", "mouse_aim"]
 
 ## A saved file's bindings, with defaults for what it leaves out. An ADDED action it
 ## lacks keeps its default key unless the file already uses it in the same context;
@@ -241,7 +243,7 @@ func _same_context(a: String, b: String) -> bool:
 func _is_flight(action: String) -> bool:
 	return ["warp_down", "warp_up", "throttle_cut", "throttle_full", "throttle_up",
 		"throttle_down", "dock_command", "stage", "gear", "flight_camera", "flight_follow",
-		"rover", "drive_forward", "drive_back", "steer_left", "steer_right", "helicopter", "climb", "descend"].has(action)
+		"rover", "drive_forward", "drive_back", "steer_left", "steer_right", "helicopter", "climb", "descend", "mouse_aim"].has(action)
 
 func matches(action: String, event: InputEventKey) -> bool:
 	var b: Array = bindings[action]

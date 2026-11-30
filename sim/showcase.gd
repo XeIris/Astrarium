@@ -28,6 +28,7 @@ var _pending_drop := false
 ## Someone standing on the world. Null otherwise, and then nothing of the surface exists.
 var visit: SurfaceVisit = null
 var _stood := false
+var _drove := false
 var _pin_track := 0.0
 var _hud_acc := 0.0
 
@@ -91,6 +92,42 @@ func leave() -> void:
 	stage.refresh_ui()
 	_prev = {}
 
+## The showcase's own clock again, after a vehicle had it at its own rate.
+func restore_clock() -> void:
+	if active and body != null: _set_clock()
+
+## The vehicles at the pin (SurfaceTraverse), once one has been chosen there.
+func traverse() -> SurfaceTraverse:
+	return visit.traverse if visit != null and visit.ready else null
+
+## At a vehicle's controls, with the mouse pointing it.
+func aiming() -> bool:
+	var t := traverse()
+	return t != null and t.driving and t.mode == "aim" and t.aiming
+
+## A key for the vehicles at the pin: theirs first; with none down yet, the rover key puts the first rover
+## on offer down and the helicopter key the first rotorcraft. False lets the stage have it.
+func vehicle_key(action: String) -> bool:
+	if visit == null or not visit.ready: return false
+	var t := traverse()
+	if t != null and t.key_action(action):
+		visit.sync_vehicle_hud()
+		return true
+	if not action in ["rover", "helicopter"]: return false
+	var want := "rover" if action == "rover" else "flyer"
+	for r: Dictionary in visit.offers:
+		if r.ok and r.kind == want:
+			return visit.take_vehicle(str(r.key))
+	stage.toast("No %s can work here" % ("rover" if want == "rover" else "rotorcraft"), 2200)
+	return true
+
+## The panel's vehicle buttons: "vehicle:<key>", "vehicle_leave", "vehicle_take".
+func vehicle_action(kind: String) -> void:
+	if visit == null: return
+	if kind.begins_with("vehicle:"): visit.take_vehicle(kind.substr(8))
+	elif kind == "vehicle_leave": visit.leave_controls()
+	elif kind == "vehicle_take": visit.take_controls()
+
 # A day on screen, so the ground turns at a watchable rate whatever its real day is.
 func _set_clock() -> void:
 	var period := RockyVisual.sidereal_period_yr(body)
@@ -126,8 +163,10 @@ func stand() -> void:
 ## Back to the orbit view. Everything the visit built goes with it.
 func leave_surface() -> void:
 	if visit == null: return
+	var drove := visit.at_controls()
 	visit.end()
 	visit = null
+	if drove: restore_clock()
 	if active:
 		_keep_marker()
 		stage.hud.set_surface_shown(false)
@@ -148,6 +187,10 @@ func update(dt: float, sim_years: float = 0.0) -> void:
 			leave_surface()
 		else:
 			visit.update(dt, sim_years)
+			# `vehicle=lrv` (or any SurfaceTraverse.ORDER key) with `stand=1` takes it once the ground is ready.
+			if visit.ready and not _drove and String(stage._cmd.get("vehicle", "")) != "":
+				_drove = true
+				if not visit.take_vehicle(String(stage._cmd.vehicle)): printerr("vehicle=%s is not on offer here" % stage._cmd.vehicle)
 			if visit.ready:
 				_hud_acc += dt
 				if _hud_acc >= 0.25:

@@ -255,6 +255,8 @@ func _ready() -> void:
 		menu.append({"key": k, "name": FlightScenarios.NAMES[k], "scenarios": FlightScenarios.list(k)})
 	hud.build_dev_page(menu, ["fxlab"] if ResourceLoader.exists(FXLAB) else [])
 	hud.set_dev_mode(DevMode.enabled())
+	MousePrefs.load_saved()
+	hud.set_invert_y(MousePrefs.invert_y)
 
 	# The panels only make sense once both simulators exist, so the initial mode
 	# is applied here rather than where it is defined.
@@ -1147,6 +1149,9 @@ func _view_size() -> Vector2:
 
 func handle_pick(pos: Vector2) -> void:
 	if state.cam_mode == "flight" or galaxy.active: return
+	# At a vehicle's controls a click is the vehicle's, not a pick.
+	var tr := showcase.traverse()
+	if tr != null and tr.driving: return
 	if observatory.active and state.cam_mode == "surface":
 		if not observatory.picking: observatory.sky_click(pos, _view_size())
 		return
@@ -1183,9 +1188,15 @@ func _drop_lessons() -> void:
 func _unhandled_input(e: InputEvent) -> void:
 	if at_start or hud.settings_open or voyager_replay != null or saves_open(): return
 	if explore_map != null and explore_map.visible: return
+	# Pointing a rotorcraft: the captured mouse's own motion is the aim.
+	if e is InputEventMouseMotion and showcase.aiming():
+		showcase.traverse().aim((e as InputEventMouseMotion).relative)
+		return
 	if e is InputEventMouseButton:
 		var mb := e as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_LEFT:
+			var tr := showcase.traverse()
+			if tr != null: tr.set_mouse_held(mb.pressed)
 			if mb.pressed:
 				dragging = true; drag_moved = false
 				down_pos = mb.position; last_pos = mb.position
@@ -1213,6 +1224,8 @@ func _unhandled_input(e: InputEvent) -> void:
 		elif state.cam_mode == "orbit":
 			cam.drag_orbit(dx, dy)
 			update_orbit_cam()
+		elif state.cam_mode == "surface" and showcase.traverse() != null and showcase.traverse().driving:
+			showcase.traverse().drag(dx, dy)
 		elif state.cam_mode == "surface":
 			# scale the look speed with the zoom, so a narrow FOV pans slowly
 			var k: float = observer.fov / 62.0 * 0.0032
@@ -1322,6 +1335,7 @@ func _wheel(delta_y: float) -> void:
 			join_galaxy()
 			return
 		update_orbit_cam()
+	elif state.cam_mode == "surface" and showcase.traverse() != null and showcase.traverse().driving: showcase.traverse().wheel(delta_y)
 	elif state.cam_mode == "surface": observer.zoom(1.0 + delta_y * 0.0012)
 	else: cam.free_speed = maxf(0.5, cam.free_speed * (1.0 - delta_y * 0.001))
 
@@ -1340,6 +1354,12 @@ func _key(e: InputEventKey) -> void:
 			if controls.matches(action, e) and flight.key_action(action):
 				get_viewport().set_input_as_handled()
 				sync_warp_label()
+				return
+	# The vehicles at a pin take theirs next.
+	if state.cam_mode == "surface" and showcase.visit != null:
+		for action in SurfaceTraverse.KEYS:
+			if controls.matches(action, e) and showcase.vehicle_key(action):
+				get_viewport().set_input_as_handled()
 				return
 	if controls.matches("reset_view", e):
 		# The galactic scene has no orrery preset (state.preset is null there): its own framing.
@@ -2517,6 +2537,7 @@ func _bind_hud() -> void:
 	hud.model_backdrop.connect(func(light: bool): model_view.set_backdrop(light))
 	hud.model_fly.connect(_on_model_fly)
 	hud.dev_toggled.connect(set_dev_mode)
+	hud.invert_y_toggled.connect(set_invert_y)
 	hud.dev_action.connect(dev_action)
 
 func _on_body_focus(id: int) -> void:
@@ -2680,6 +2701,9 @@ func _sync_showcase_open() -> void:
 	hud.set_shown("showcaseOpen", fb != null and fb.climate != null and state.app_mode != "learn")
 
 func _on_showcase_action(kind: String) -> void:
+	if kind.begins_with("vehicle"):
+		showcase.vehicle_action(kind)
+		return
 	match kind:
 		"open": set_app_mode("showcase", {"body": ""})
 		"leave": set_app_mode(showcase.came_from if showcase.came_from in ["sandbox", "learn", "observatory", "explore"] else "sandbox")
@@ -3227,6 +3251,11 @@ func _cli_scenario(spec: String) -> void:
 	if err != "":
 		printerr("scenario=%s failed: %s" % [spec, err])
 		get_tree().quit(1)
+
+## Settings › Controls › Mouse: invert Y when pointing a rotorcraft, remembered between runs.
+func set_invert_y(on: bool) -> void:
+	if not MousePrefs.set_invert_y(on): toast(MousePrefs.last_error, 6000)
+	hud.set_invert_y(MousePrefs.invert_y)
 
 ## Settings › Controls › Developer mode, remembered between runs.
 func set_dev_mode(on: bool) -> void:

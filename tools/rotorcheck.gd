@@ -170,12 +170,27 @@ func _fly(spec: Dictionary, g: float, rho: float, a: float, label: String) -> vo
 	# A quarter turn at its top rate.
 	# Eight fixed-pitch rotors yaw by the difference of their torques alone, and take their time to get there.
 	var t_turn := PI * 0.5 / float(spec.yaw_max) * (1.0 if str(spec.control) == "collective" else 3.0)
-	c.advance(t_off + t_turn)
+	var peak := 0.0
+	var steps := int(ceil(t_turn / 0.05))
+	for i in steps:
+		c.advance(t_off + t_turn * (i + 1) / steps)
+		peak = maxf(peak, absf(c.w.y))
 	var turned := rad_to_deg(c.heading())
 	ok("%s turns right when asked" % label, turned > 30.0 and turned < 120.0,
 		"%s° in %s s, at its top %s°/s" % [U.fixed(turned, 0), U.fixed(t_turn, 1), U.fixed(rad_to_deg(float(spec.yaw_max)), 0)])
+	ok("%s turns no faster than its top rate" % label, peak < 1.15 * float(spec.yaw_max),
+		"%s°/s at most, against %s°/s" % [U.fixed(rad_to_deg(peak), 1), U.fixed(rad_to_deg(float(spec.yaw_max)), 0)])
 	c.cmd_yaw = 0.0
-	c.advance(t_off + 20.0)
+	# Centred, it stops turning rather than ringing: the yaw split's lead damps it (Rotorcraft.YAW_LEAD). Fixed-pitch
+	# rotors stop as slowly as they started.
+	var settle := 3.0 * (1.0 if str(spec.control) == "collective" else 3.0)
+	var ring := 0.0
+	for i in 60:
+		c.advance(t_off + t_turn + settle + 0.05 * (i + 1))
+		ring = maxf(ring, absf(c.w.y))
+	ok("%s stops turning when the stick is centred" % label, ring < 0.15 * float(spec.yaw_max),
+		"%s°/s from %s s to %s s after" % [U.fixed(rad_to_deg(ring), 2), U.fixed(settle, 0), U.fixed(settle + 3.0, 0)])
+	c.advance(maxf(c.t, t_off + 20.0))
 	c.cmd_climb = -1.0
 	c.advance(t_off + 44.0)
 	c.cmd_climb = 0.0

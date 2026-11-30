@@ -40,6 +40,21 @@ Scroll to zoom, drag to pan and click to centre a body. Right-click a world and
 choose **Explore**. The world fills the frame and a pin drops on it. **Stand here**
 goes down to the pin; **Back to the map** returns to the map.
 
+On the ground, **Vehicles** lists the LRV, Perseverance, Ingenuity and Dragonfly,
+each with what it can do here, or why it cannot: springs sized for a lighter
+world, no ground under a pin at sea, no air, or rotors that cannot lift it or
+motors that cannot hover it in this air. Choose one, or press **U** for a rover or
+**I** for a rotorcraft, and it is put down at the pin with its controls labelled
+along the bottom. A rover drives with **W**/**S** and steers with **A**/**D**; drag
+to look round it and scroll to zoom. A rotorcraft flies where the mouse points it:
+**W** flies along the aim, climbing or descending as it points, **A**/**D** slide
+sideways, **E**/**Q** climb and descend, and **Tab** gives the cursor back for the
+panel. **C** cycles the cameras (chase, orbit, the driver's seat or Mastcam; point
+and fly, chase by the keys alone, orbit), **,** and **.** set time ×1, ×2 or ×4,
+and **U** or **I** leaves the controls with the vehicle parked where it stands.
+**Settings › Controls › Mouse** inverts the mouse's Y axis for flying.
+[How it works](docs/traverse.md).
+
 **Saved games.** Sandbox, Spaceflight and Planetary exploration each have ten save
 slots of their own. **Settings › Saves › Save game…** saves the scene into a slot.
 It keeps every body where it is and how it moves, the clock, the camera, and the
@@ -181,6 +196,7 @@ and its `SIM` console handle:
 | `preset=vega` | start in a scenario (the web build's `#vega`) |
 | `mode=sandbox\|learn\|flight\|observatory\|explore` | skip the start screen and load that mode (`explore` is Planetary exploration's world map) |
 | `mode=showcase`, `body=Earth`, `pin=3`, `stand=1` | a world in full focus, starting at that pin of its sequence (`seed=` moves the sequence), and optionally standing there |
+| `vehicle=lrv\|perseverance\|ingenuity\|dragonfly` | with `stand=1`: take that vehicle at the pin once the ground is ready (an error is printed if this pin does not offer it) |
 | `site=jodrell\|maunakea\|paranal`, `date=2026-12-21T00:00`, `look=180,30`, `rate=pause\|1x\|60x\|3600x`, `view=lines,names,bounds\|none`, `point=Jupiter`, `picker=1 orbit=0.3` | with `mode=observatory`: the site, the UTC date and time, the compass azimuth and altitude to face (degrees), the clock rate, the overlays shown, the body to follow at its true size, and opening on the picker at a point in its film |
 | `inst=fors2\|deimos\|omegacam\|lovell_l`, `target=Saturn`, `exposure=30`, `seeing=0.7`, `field=pixels\|wide\|full`, `nd=0\|5\|10`, `expose=1` | with `mode=observatory`: the instrument desk. `target` is a body, a bright star, a radio source or coordinates; `expose=1` takes a frame |
 | `title=hole\|launch\|jupiter` | hold the title on one reel shot (for screenshots); `title=0` shows it over the bare sky |
@@ -504,7 +520,9 @@ fail explicitly. Multiple requested methods run in order.
 | `tools/realismcheck.tscn` | the review's additions against independent numbers: the Page–Thorne disc (peak radius, efficiencies, far-field flux), tidal disruption radii and events (a star round a 10⁴ M☉ hole in fine and single steps, a moon becoming a ring, a neutron star fed past TOV), natal-kick statistics and Blaauw unbinding, the Budyko–Sellers ice line, snowball and hysteresis, overflow feeding a white dwarf, a nova, an accretion-driven Type Ia and a star's end by age, the runaway greenhouse's latent-heat ocean and Kopparapu's habitable zone, a world's air against Myhre's forcing, Kopparapu's line-by-line fluxes and NSSDC's columns, its Rayleigh depth and look, its water inventory, salinity and states, and that no preset loads with a body inside a disruption radius (headless) |
 | `tools/surfacecheck.tscn` | terrain, sea and weather against outside numbers (Hack's law, slope–area, Beaufort, Apel's tides, Hadley widths, storm wavenumbers), real visits at the model's extremes, and the proof that outside a visit it allocates and computes nothing; with `pixels=1`, the frames |
 | `tools/groundcheck.tscn` | headless: a landing on the Moon (LM) and Mars (Sky Crane) stands on the site that is drawn, the LRV and Perseverance drive off and Ingenuity flies off the rover: the flight and mesh frames, the contact sampler against the built mesh's triangles, the gear on the placed nodes, adoption on the flight clock, drawn against undrawn, Earth unchanged and nothing kept after the flight |
+| `tools/traverseshots.tscn` | windowed evidence, judges nothing: the vehicles a pin on Earth offers, the LRV driven on the Moon (chase, orbit, the driver's seat), Perseverance on Mars at ×4 (its tracks, Mastcam) and Ingenuity pointed by the mouse with its reticle; `out=/abs/dir [only=earth\|lrv\|perseverance\|ingenuity]` |
 | `tools/groundshots.tscn` | windowed evidence, judges nothing: the LM on the Moon and the Sky Crane on Mars, each descent turned about the pole to land in a low morning sun (`hour=-60`), the last of the descent as a JPEG sequence (`video=0` skips it) and four stills after touchdown; the Apollo command module down at sea at the first hour that puts it there, afloat and righted by its bags; `out=/abs/dir [only=lm\|skycrane\|apollocm]` |
+| `tools/traversecheck.tscn` | headless: getting about at a pin through the app's path: which vehicles the Moon, Earth (on land and at sea) and Titan offer and why the rest are refused, Ingenuity's lift against the air, the LRV driven by its keys (speed, heading, steering, braking, parking, the chase camera, time ×2 on the stage's clock), Ingenuity pointed by the mouse (lift-off, turning onto the aim, flying along it, holding its height, climbing, invert Y), the water's edge, the clock and console handed back, and node counts flat after three visits ([traverse.md](docs/traverse.md)) |
 | `tools/rovercheck.gd` | headless: the Apollo LRV's physics on planes in lunar gravity against the record (sinkage, top speed and slip, acceleration, climbing and cross-slope sinkage, turning radius, rear breakout, parking, a grain's parabola and the roostertail), and that the same drive twice is the same; Perseverance in Martian sand (sinkage, speed less its slip, climbing, turning, its rated tilt) and its arm's solve; [the rovers](docs/physics/rover.md) |
 | `tools/rotorcheck.gd` | headless: rotors against momentum theory and the flown record (Ingenuity's hover power and tip Mach, Dragonfly's figure of merit on Titan), and both craft flown over planes: rest, climb, hold, cruise, turn, land; [rotorcraft](docs/physics/rotorcraft.md) |
 | `tools/titancheck.tscn` | headless: the Titan expedition; Dragonfly from the top of Titan's air, its chute at Mach 1.5, out of its backshell and down on flatter drawn ground, then flown over the hills; drawn and undrawn alike; the Titan Mare Explorer down on Ligeia Mare at 4.5 m/s and afloat on methane, drawn and undrawn alike; the Survey Shuttle in from Titan orbit; every ground and sea let go |
