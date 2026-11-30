@@ -6,10 +6,11 @@ extends RefCounted
 # own physics (Rover, Rotorcraft) on the site's drawn ground and in its air, on the stage's clock, and writes
 # nothing back. Made when a vehicle is first chosen at a visit and freed with it. docs/traverse.md.
 
-## The vehicles a pin can offer, in the panel's order.
-const ORDER := ["lrv", "perseverance", "ingenuity", "dragonfly"]
+## The vehicles a pin can offer, in the panel's order. The helicopter key takes the first rotorcraft on offer, so a
+## world's own comes before the quadcopter.
+const ORDER := ["lrv", "perseverance", "ingenuity", "dragonfly", "quadcopter"]
 const ABOUT := {"lrv": "Apollo 15–17's rover", "perseverance": "Mars 2020's rover",
-	"ingenuity": "Mars 2020's helicopter", "dragonfly": "Titan's rotorcraft-lander"}
+	"ingenuity": "Mars 2020's helicopter", "dragonfly": "Titan's rotorcraft-lander", "quadcopter": "a 1.4 kg camera drone"}
 ## Speed on the level, m/s, where it is on record: the LRV's 13 km/h as Apollo 15 drove it (rovercheck holds the
 ## model to it). A speed-held drive's is its own stated top.
 const LEVEL_SPEED := {"lrv": 13.0 / 3.6}
@@ -18,10 +19,12 @@ const CAPS := {"Comma": ",", "Period": ".", "Slash": "/", "Semicolon": ";", "Apo
 	"BracketRight": "]", "Minus": "-", "Equal": "=", "QuoteLeft": "`", "BackSlash": "\\"}
 ## A rotorcraft is offered where its rotors at full control lift this much of its weight: to hover, and climb.
 const LIFT_MARGIN := 1.1
-## Where each rotorcraft was built to fly: Jezero's air as NASA measured it during Ingenuity's flights, and Titan's
-## surface (rotorcheck flies both there). Its motors were sized for hovering there.
-const HOME_AIR := {"ingenuity": {"where": "Jezero", "g": 3.71, "rho": 0.0165, "sound": 240.0},
-	"dragonfly": {"where": "Titan", "g": 1.352, "rho": 5.4, "sound": 194.0}}
+## Where each rotorcraft was built to fly: Jezero's air as NASA measured it during Ingenuity's flights, Titan's
+## surface, and the standard atmosphere at sea level (rotorcheck flies each there). Its motors were sized for
+## hovering there.
+const HOME_AIR := {"ingenuity": {"where": "Jezero's air", "g": 3.71, "rho": 0.0165, "sound": 240.0},
+	"dragonfly": {"where": "Titan's air", "g": 1.352, "rho": 5.4, "sound": 194.0},
+	"quadcopter": {"where": "sea-level air", "g": 9.80665, "rho": 1.225, "sound": 340.3}}
 ## ...and it is offered where hovering takes no more than this many times that power: the motors' headroom over
 ## hover (an estimate). Past it a fixed-speed rotor's profile drag alone in thick air is more than they could give.
 const POWER_HEADROOM := 2.0
@@ -35,6 +38,9 @@ const KEYS := ["rover", "helicopter", "flight_camera", "warp_down", "warp_up", "
 const MODES := {"rover": ["chase", "orbit", "eye"], "flyer": ["aim", "chase", "orbit"]}
 ## The aim's pitch, rad, inside which a level aim holds the height rather than climbing.
 const LEVEL := 0.07
+## Point and fly turns toward the aim at 2.5 × the craft's top yaw rate for each radian off it, but at no more than
+## this, 1/s: a craft quick to yaw would otherwise be asked to stop a turn faster than its rotors can.
+const HEADING := 1.5
 ## Mouse aim and drag look, rad per pixel at a 60° field of view.
 const AIM_RATE := 0.0022
 const DRAG_RATE := 0.005
@@ -130,6 +136,7 @@ static func offers(at: SurfaceSite, environment: Dictionary) -> Array:
 				row.note = "no air"
 			else:
 				var lift := lift_fraction(spec, g, float(air.rho), float(air.sound))
+				var idle := idle_fraction(spec, g, float(air.rho), float(air.sound))
 				var hover := hover_watts(spec, g, float(air.rho), float(air.sound))
 				var home: Dictionary = HOME_AIR[k]
 				var at_home := hover_watts(spec, float(home.g), float(home.rho), float(home.sound))
@@ -137,9 +144,13 @@ static func offers(at: SurfaceSite, environment: Dictionary) -> Array:
 					row.ok = false
 					row.why = "%s's rotors at full %s lift %s%% of its weight in %s kg/m³ of air at %s m/s²." % [
 						spec.name, "collective" if str(spec.control) == "collective" else "speed", U.prec(lift * 100.0, 2), U.prec(float(air.rho), 3), U.prec(g, 3)]
+				elif idle >= 1.0:
+					row.ok = false
+					row.why = "%s's rotors at idle would lift %s%% of its weight in %s kg/m³ of air: it could not come down." % [
+						spec.name, U.prec(idle * 100.0, 3), U.prec(float(air.rho), 3)]
 				elif hover > POWER_HEADROOM * at_home:
 					row.ok = false
-					row.why = "%s's motors were sized for %s's air: hovering in %s kg/m³ takes %s, %s× the %s W it hovers on there." % [
+					row.why = "%s's motors were sized for %s: hovering in %s kg/m³ takes %s, %s× the %s W it hovers on there." % [
 						spec.name, home.where, U.prec(float(air.rho), 3), _watts(hover), U.fixed(hover / at_home, 0), U.fixed(at_home, 0)]
 				var minutes := float(spec.battery_wh) * 60.0 / maxf(hover, 1e-6)
 				row.note = "hovers on %s · %s on a charge" % [_watts(hover),
@@ -177,6 +188,15 @@ static func lift_fraction(spec: Dictionary, g: float, rho: float, sound: float) 
 	var thrust := 0.0
 	for r in probe.rotors: thrust += r.thrust
 	return thrust / weight
+
+## The rotors' thrust at their least over the weight: a fixed-pitch rotor idles rather than stops (Rotorcraft.IDLE),
+## and where that alone holds the craft up it cannot descend.
+static func idle_fraction(spec: Dictionary, g: float, rho: float, sound: float) -> float:
+	var probe := Rotorcraft.new(Rover.PlaneGround.new(), g, rho, sound, spec)
+	probe.hover_power(0.0)
+	var thrust := 0.0
+	for r in probe.rotors: thrust += r.thrust
+	return thrust / (float(spec.mass) * g)
 
 ## Electrical power to hover, W: the rotors' shaft power through the motors, and the avionics.
 static func hover_watts(spec: Dictionary, g: float, rho: float, sound: float) -> float:
@@ -349,13 +369,14 @@ func _read_keys() -> void:
 	else:
 		# Point and fly: turn to the aim, and W flies along it, climbing or descending as it points.
 		var err := wrapf(aim_yaw - heli.heading(), -PI, PI)
-		heli.cmd_yaw = clampf(err * 2.5, -1.0, 1.0)
+		heli.cmd_yaw = clampf(err * minf(2.5, HEADING / float(heli.spec.yaw_max)), -1.0, 1.0)
 		var pitch := aim_pitch if absf(aim_pitch) > LEVEL else 0.0
 		var along := fwd * cos(pitch)
 		heli.cmd_fwd = along * cos(err)
 		# cmd_side's full scale is half the craft's top speed.
 		heli.cmd_side = clampf(along * sin(err) * 2.0 + side, -1.0, 1.0)
-		heli.cmd_climb = clampf(fwd * sin(pitch) * float(heli.spec.v_max) / float(heli.spec.climb_max) + climb, -1.0, 1.0)
+		var rise := fwd * sin(pitch) * float(heli.spec.v_max)
+		heli.cmd_climb = clampf(rise / (float(heli.spec.climb_max) if rise > 0.0 else heli.descent_max()) + climb, -1.0, 1.0)
 	# Off the ground first: W on the pad lifts it clear before it goes anywhere.
 	if fwd > 0.0 and heli.cmd_climb <= 0.0 and (heli.landed or heli.height_above_ground() < 1.5):
 		heli.cmd_climb = 0.6

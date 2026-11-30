@@ -1,9 +1,9 @@
 extends Node
 
 # TRAVERSE SHOTS: evidence frames of getting about at a pin (SurfaceTraverse), through the app's own path with its
-# keys held: the LRV on the Moon, Perseverance on Mars, Ingenuity pointed by the mouse, and the vehicles a pin offers
-# with why the rest are refused. Windowed: it judges nothing, it draws.
-#   Godot --path . --resolution 1600x1000 res://tools/traverseshots.tscn -- out=/abs/dir [only=lrv|perseverance|ingenuity|earth]
+# keys held: the LRV on the Moon, Perseverance on Mars, Ingenuity and the quadcopter pointed by the mouse, and the
+# vehicles a pin offers with why the rest are refused. Windowed: it judges nothing, it draws.
+#   Godot --path . --resolution 1600x1000 res://tools/traverseshots.tscn -- out=/abs/dir [only=lrv|perseverance|ingenuity|quadcopter|earth]
 
 var stage: Node
 var args := {}
@@ -23,7 +23,7 @@ func _ready() -> void:
 	for i in 2: await get_tree().process_frame
 	stage._start("sandbox")
 	stage.set_process(false)
-	for key in ["earth", "lrv", "perseverance", "ingenuity"]:
+	for key in ["earth", "lrv", "perseverance", "ingenuity", "quadcopter"]:
 		if args.has("only") and str(args.only) != key: continue
 		await call("_" + key)
 	print("TRAVERSESHOTS DONE")
@@ -168,4 +168,28 @@ func _ingenuity() -> void:
 	t.user_pitch = 0.2
 	await _frames(10)
 	await _save("ingenuity_chase")
+	stage.showcase.leave_surface()
+
+func _quadcopter() -> void:
+	var v := await _stand("Earth", 2, "solar", 0.4, 10.0)
+	v.take_vehicle("quadcopter")
+	await _frames(20)
+	await _save("quadcopter_ready")
+	var t: SurfaceTraverse = v.traverse
+	_hold(KEY_W, true)
+	await _frames(120)
+	# Up and round to the right, as a mouse would point it, then level along the new heading.
+	var px: float = 1.0 / (SurfaceTraverse.AIM_RATE * stage.observer.fov / 60.0)
+	t.aim(Vector2(0.6 * px, -0.3 * px))
+	await _frames(150)
+	t.aim(Vector2(0.0, 0.3 * px))
+	await _frames(60)
+	await _save("quadcopter_point_and_fly")
+	_hold(KEY_W, false)
+	await _frames(90)
+	t.key_action("flight_camera")
+	t.user_yaw = 2.0
+	t.user_pitch = 0.15
+	await _frames(10)
+	await _save("quadcopter_chase")
 	stage.showcase.leave_surface()

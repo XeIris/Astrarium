@@ -18,8 +18,10 @@ func note(name: String, detail: String) -> void:
 func _init() -> void:
 	_mars()
 	_titan()
+	_earth()
 	_fly(Rotorcraft.INGENUITY, 3.71, 0.0165, 230.0, "Ingenuity on Mars")
 	_fly(Rotorcraft.DRAGONFLY, 1.352, 5.4, 194.0, "Dragonfly on Titan")
+	_fly(Rotorcraft.QUADCOPTER, 9.80665, 1.225, 340.3, "the quadcopter at sea level")
 	print("ROTORCHECK DONE checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -85,6 +87,66 @@ func _titan() -> void:
 		"%s against %s m/s" % [U.fixed(c.rotors[0].lam * c.rotors[0].omega * 0.675, 3), U.fixed(vi, 3)])
 	ok("Dragonfly hovers within its rotors' limits on Titan", not c.rotors.any(func(r): return r.saturated) and fm > 0.5 and fm < 1.1 * sqrt(2.0) / 1.28,
 		"%s kW, figure of merit %s, tip Mach %s" % [U.fixed(p / 1000.0, 2), U.fixed(fm, 2), U.fixed(c.tip_mach(), 2)])
+
+# The quadcopter in sea-level air (the standard atmosphere's 1.225 kg/m³ and 340.3 m/s), against what DJI states for
+# its class.
+const SEA_RHO := 1.225
+const SEA_G := 9.80665
+
+func _earth() -> void:
+	var q := Rotorcraft.QUADCOPTER
+	var c := Rotorcraft.new(Rover.PlaneGround.new(), SEA_G, SEA_RHO, 340.3, q)
+	var weight := float(q.mass) * SEA_G
+	var p := c.hover_power(weight)
+	var elec := p / float(q.efficiency) + float(q.avionics)
+	var minutes := float(q.battery_wh) * 60.0 / elec
+	ok("the quadcopter hovers about as long as DJI's 30 minutes", absf(minutes / 30.0 - 1.0) < 0.2,
+		"%s W at the battery (%s W at the shafts), %s min on its 89.2 Wh, at %s rpm" % [U.fixed(elec, 0), U.fixed(p, 0), U.fixed(minutes, 1),
+		U.fixed(c.rotors[0].omega * 60.0 / TAU, 0)])
+	# A single rotor's figure of merit, ideal over actual power, is 0.5–0.75 (Leishman).
+	var ideal := 4.0 * pow(weight / 4.0, 1.5) / sqrt(2.0 * SEA_RHO * PI * pow(float(q.radius), 2.0))
+	ok("its propellers' figure of merit is a rotor's", ideal / p > 0.5 and ideal / p < 0.75,
+		"%s, tip Mach %s" % [U.fixed(ideal / p, 2), U.fixed(c.tip_mach(), 2)])
+	_energy(q, SEA_G, SEA_RHO, 340.3, "the quadcopter")
+	# Its rotors have no partners, so it yaws by moving thrust between those that spin each way. A right turn wants
+	# the body turned clockwise from above, the reaction of the anticlockwise rotors (spin +1): they carry more.
+	var f := Rotorcraft.new(Rover.PlaneGround.new(), SEA_G, SEA_RHO, 340.3, q)
+	f.place(0.0, 0.0, 0.0)
+	f.armed = true
+	f.cmd_climb = 1.0
+	f.advance(3.0)
+	f.cmd_climb = 0.0
+	f.advance(8.0)
+	f.cmd_yaw = 1.0
+	f.advance(8.3)
+	var anti := 0.0
+	var clock := 0.0
+	for r in f.rotors:
+		if r.spin > 0.0: anti += r.thrust
+		else: clock += r.thrust
+	ok("turning right, its anticlockwise rotors carry more thrust", anti > 1.2 * clock,
+		"%s N against %s N" % [U.fixed(anti, 2), U.fixed(clock, 2)])
+	ok("and all four still carry its weight", absf((anti + clock) / weight - 1.0) < 0.03,
+		"%s of it" % U.fixed((anti + clock) / weight, 3))
+	# Its forward vision sees a rise coming: it holds its height over the highest ground ahead and climbs at the rate
+	# its speed meets the slope, so it neither slows for the rise nor sinks toward it.
+	var rise := Rover.PlaneGround.new(deg_to_rad(10.0), 0.0)
+	var r := Rotorcraft.new(rise, SEA_G, SEA_RHO, 340.3, q)
+	r.place(0.0, 0.0, 0.0)
+	r.armed = true
+	r.cmd_climb = 1.0
+	r.advance(1.0)
+	r.cmd_climb = 0.0
+	r.advance(4.0)
+	var hold := r.hold_agl
+	r.cmd_fwd = 1.0
+	var low := INF
+	for i in 20:
+		r.advance(5.0 + i + 1)
+		if i >= 8: low = minf(low, r.pos.y - rise.height(-r.pos.x, r.pos.z))
+	var speed := Vector2(r.vel.x, r.vel.z).length()
+	ok("the quadcopter flies up a 10° rise at its top speed, no lower than it was", speed > 0.85 * float(q.v_max) and low > hold - 0.3,
+		"%s m/s, %s m over the ground at the lowest, held at %s m" % [U.fixed(speed, 1), U.fixed(low, 2), U.fixed(hold, 2)])
 
 # What the rotors do costs at least the work they do: climbing more than hovering by the weight raised, cruising at
 # least what the drag takes, as flown.
@@ -165,25 +227,33 @@ func _fly(spec: Dictionary, g: float, rho: float, a: float, label: String) -> vo
 	var hd := c.heading()
 	ok("%s flies ahead at its top speed" % label, absf(v - float(spec.v_max)) < 0.15 * float(spec.v_max) and absf(hd) < 0.05,
 		"%s m/s against %s, heading %s°" % [U.fixed(v, 2), spec.v_max, U.fixed(rad_to_deg(hd), 1)])
+	# Let go, it comes back to a hover, and turns from there: a rotor's torque for its thrust, which yaws it, is less at speed.
 	c.cmd_fwd = 0.0
+	t_off += reach
+	c.advance(t_off)
+	ok("%s comes to a hover when let go" % label, c.vel.length() < 0.05 * float(spec.v_max), "%s m/s" % U.fixed(c.vel.length(), 2))
 	c.cmd_yaw = 1.0
-	# A quarter turn at its top rate.
-	# Eight fixed-pitch rotors yaw by the difference of their torques alone, and take their time to get there.
-	var t_turn := PI * 0.5 / float(spec.yaw_max) * (1.0 if str(spec.control) == "collective" else 3.0)
+	# A quarter turn at its top rate. Fixed-pitch rotors yaw by their speed and take their time to get there:
+	# Dragonfly's eight by the difference of their torques alone, the quadcopter most of a second to its 150°/s.
+	var by_speed := str(spec.control) != "collective"
+	var coaxial: bool = spec.rotors.size() > 1 + int(spec.rotors.map(func(r: Dictionary) -> int: return int(r.pair)).max())
+	var t_turn := PI * 0.5 / float(spec.yaw_max) * (3.0 if by_speed else 1.0)
 	var peak := 0.0
+	var turned := 0.0
 	var steps := int(ceil(t_turn / 0.05))
 	for i in steps:
+		var was := c.heading()
 		c.advance(t_off + t_turn * (i + 1) / steps)
 		peak = maxf(peak, absf(c.w.y))
-	var turned := rad_to_deg(c.heading())
-	ok("%s turns right when asked" % label, turned > 30.0 and turned < 120.0,
+		turned += rad_to_deg(wrapf(c.heading() - was, -PI, PI))
+	ok("%s turns right when asked" % label, turned > 30.0 and turned < 1.15 * rad_to_deg(float(spec.yaw_max)) * t_turn,
 		"%s° in %s s, at its top %s°/s" % [U.fixed(turned, 0), U.fixed(t_turn, 1), U.fixed(rad_to_deg(float(spec.yaw_max)), 0)])
-	ok("%s turns no faster than its top rate" % label, peak < 1.15 * float(spec.yaw_max),
+	ok("%s turns at its top rate, no faster" % label, peak > 0.85 * float(spec.yaw_max) and peak < 1.15 * float(spec.yaw_max),
 		"%s°/s at most, against %s°/s" % [U.fixed(rad_to_deg(peak), 1), U.fixed(rad_to_deg(float(spec.yaw_max)), 0)])
 	c.cmd_yaw = 0.0
-	# Centred, it stops turning rather than ringing: the yaw split's lead damps it (Rotorcraft.YAW_LEAD). Fixed-pitch
-	# rotors stop as slowly as they started.
-	var settle := 3.0 * (1.0 if str(spec.control) == "collective" else 3.0)
+	# Centred, it stops turning rather than ringing: the yaw split's lead damps it (Rotorcraft.YAW_LEAD). Coaxial
+	# fixed-pitch rotors stop as slowly as they started.
+	var settle := 3.0 * (3.0 if by_speed and coaxial else 1.0)
 	var ring := 0.0
 	for i in 60:
 		c.advance(t_off + t_turn + settle + 0.05 * (i + 1))

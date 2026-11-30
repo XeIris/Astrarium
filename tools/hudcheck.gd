@@ -1185,9 +1185,9 @@ func _showcase_walk() -> void:
 	# The vehicles: every one listed, the usable ones taken by a click, their console along the bottom.
 	var list: Control = hud.ids.scVehicleList
 	var cars: Array = list.get_children().filter(func(c): return c is HudButton and not c.is_queued_for_deletion())
-	check("the vehicles are listed, all four", cars.size() == 4)
+	check("the vehicles are listed, all %d" % SurfaceTraverse.ORDER.size(), cars.size() == SurfaceTraverse.ORDER.size())
 	var usable: Array = cars.filter(func(c): return not (c as HudButton).disabled)
-	if usable.size() < 4: check("and why the others cannot go", hud.ids.scVehicleWhy.is_visible_in_tree() and _find("scVehicleWhy").text != "")
+	if usable.size() < cars.size(): check("and why the others cannot go", hud.ids.scVehicleWhy.is_visible_in_tree() and _find("scVehicleWhy").text != "")
 	await _click(hud.ids.scBack)
 	await _steps(3)
 	check("Back to orbit comes back", main.showcase.visit == null and main.state.cam_mode == "orbit" and hud.ids.scStand.is_visible_in_tree())

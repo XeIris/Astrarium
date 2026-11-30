@@ -61,7 +61,8 @@ func offers() -> void:
 	var moon := await stand_at("Moon")
 	check("the Moon offers the LRV", bool(offer(moon, "lrv").ok))
 	check("and Perseverance, on the Moon's regolith (%s)" % offer(moon, "perseverance").note, bool(offer(moon, "perseverance").ok) and "regolith" in str(offer(moon, "perseverance").note))
-	check("but no rotorcraft without air: %s" % offer(moon, "ingenuity").why, not offer(moon, "ingenuity").ok and not offer(moon, "dragonfly").ok and "air" in str(offer(moon, "dragonfly").why))
+	check("but no rotorcraft without air: %s" % offer(moon, "ingenuity").why, not offer(moon, "ingenuity").ok and not offer(moon, "dragonfly").ok
+		and not offer(moon, "quadcopter").ok and "air" in str(offer(moon, "quadcopter").why))
 	stage.showcase.leave_surface()
 
 	var earth := await stand_at("Earth")
@@ -74,6 +75,9 @@ func offers() -> void:
 	check("Ingenuity's motors cannot hover it in Earth's air: %s" % ing.why, not ing.ok and "motors" in str(ing.why))
 	var df := offer(earth, "dragonfly")
 	check("Dragonfly cannot lift itself in Earth's air at Earth's gravity: %s" % df.why, not df.ok and "lift" in str(df.why))
+	var quad := offer(earth, "quadcopter")
+	check("the quadcopter flies on Earth (%s)" % quad.note, bool(quad.ok) and "min on a charge" in str(quad.note))
+	check("and is the rotorcraft the helicopter key takes there", stage.showcase.vehicle_key("helicopter") and earth.traverse.key == "quadcopter")
 	stage.showcase.leave_surface()
 
 	var sea := await stand_at("Earth", 1, true)
@@ -86,6 +90,14 @@ func offers() -> void:
 	check("Titan offers Dragonfly (%s)" % offer(titan, "dragonfly").note, bool(offer(titan, "dragonfly").ok))
 	check("but not Ingenuity, whose fixed-speed rotors would drag in Titan's thick air: %s" % offer(titan, "ingenuity").why, not offer(titan, "ingenuity").ok)
 	check("and a rover on a soil nobody measured says so (%s)" % offer(titan, "lrv").note, "none measured" in str(offer(titan, "lrv").note))
+	# Titan's air lifts anything with rotors; the quadcopter is offered there too, and its own world's craft comes first.
+	check("the helicopter key takes Dragonfly there, not the quadcopter (%s)" % offer(titan, "quadcopter").note,
+		stage.showcase.vehicle_key("helicopter") and titan.traverse.key == "dragonfly")
+	stage.showcase.leave_surface()
+
+	var venus := await stand_at("Venus")
+	var vq := offer(venus, "quadcopter")
+	check("on Venus the quadcopter's propellers at idle would hold it up: %s" % vq.why, not vq.ok and "could not come down" in str(vq.why))
 	stage.showcase.leave_surface()
 
 	# The threshold is the rotors' own saturation: Ingenuity's margin at Jezero's 0.0165 kg/m³, and none at a tenth.
@@ -165,16 +177,18 @@ func rover() -> void:
 	check("leaving the ground frees it all", s.visit == null and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED)
 	check("and the showcase's clock is back", is_equal_approx(stage.state.time_scale, clock))
 
-# A ROTORCRAFT POINTED BY THE MOUSE
-func flyer() -> void:
-	var v := await stand_at("Mars")
-	if not offer(v, "ingenuity").ok:
-		check("Ingenuity is offered at Mars's first dry pin: %s" % offer(v, "ingenuity").why, false)
+# A ROTORCRAFT POINTED BY THE MOUSE: Ingenuity on Mars and the quadcopter on Earth, each at its first dry pin no
+# steeper than 10°.
+func flyer(world: String, k: String) -> void:
+	var v := await stand_at(world, 1, false, "solar", 10.0)
+	if not offer(v, k).ok:
+		check("%s is offered at %s's first dry pin: %s" % [k, world, offer(v, k).why], false)
 		return
-	v.take_vehicle("ingenuity")
+	v.take_vehicle(k)
 	var t: SurfaceTraverse = v.traverse
 	var h := t.heli
-	check("a rotorcraft starts pointed by the mouse", t.mode == "aim" and t.aiming)
+	var who := "%s on %s" % [h.spec.name, world]
+	check("%s starts pointed by the mouse" % who, t.mode == "aim" and t.aiming)
 	stage.state.paused = false
 	MousePrefs.invert_y = false
 	t.aim(Vector2(0.0, -100.0))
@@ -187,16 +201,23 @@ func flyer() -> void:
 	hold(KEY_W, true)
 	frames(240)
 	check("W on the ground lifts it clear first: %.1f m up" % h.height_above_ground(), h.height_above_ground() > 1.2 and not h.crashed)
-	var y0 := h.pos.y
+	var up0 := h.height_above_ground()
 	# Point 40° to the right and fly there.
 	t.aim(Vector2(0.7 / (SurfaceTraverse.AIM_RATE * stage.observer.fov / 60.0), 0.0))
 	var want := t.aim_yaw
-	frames(360)
-	check("it turns to the aim: %.0f° off" % rad_to_deg(absf(wrapf(want - h.heading(), -PI, PI))), absf(wrapf(want - h.heading(), -PI, PI)) < deg_to_rad(8.0))
+	# Its heading every frame for 6 s: it should come round onto the aim and stay there.
+	var off := []
+	for i in 360:
+		frames(1)
+		off.append(absf(wrapf(want - h.heading(), -PI, PI)))
+	var last: float = off.slice(240).max()
+	check("%s turns to the aim and holds it: %.1f° off at most over the last 2 s" % [who, rad_to_deg(last)], last < deg_to_rad(8.0))
+	check("without swinging past it: %.0f° at most after first coming within 4°" % rad_to_deg(_after_within(off, deg_to_rad(4.0))),
+		_after_within(off, deg_to_rad(4.0)) < deg_to_rad(10.0))
 	var vel := h.vel.to_v3()
 	var along := Vector2(vel.x, vel.z).dot(Vector2(-sin(want), cos(want)))
 	check("and flies along it: %.1f m/s" % along, along > 0.6 * float(h.spec.v_max))
-	check("a level aim holds the height (%.1f m)" % (h.pos.y - y0), absf(h.pos.y - y0) < 3.0)
+	check("a level aim holds the height over the ground (%.1f m then %.1f m)" % [up0, h.height_above_ground()], absf(h.height_above_ground() - up0) < 3.0)
 	t.aim_pitch = 0.4
 	var y1 := h.pos.y
 	frames(180)
@@ -216,6 +237,12 @@ func flyer() -> void:
 	check("the readout reads its battery: %s" % t.readout(), "battery" in t.readout())
 	stage.state.paused = true
 	stage.showcase.leave_surface()
+
+## The largest of `off` after it first falls within `within`: an overshoot past the aim.
+static func _after_within(off: Array, within: float) -> float:
+	var i := 0
+	while i < off.size() and float(off[i]) > within: i += 1
+	return 0.0 if i >= off.size() else float(off.slice(i).max())
 
 # THE WATER'S EDGE: a rover driving at a shore stops short of it.
 class Shore:
@@ -297,7 +324,8 @@ func _ready() -> void:
 	settings()
 	await offers()
 	await rover()
-	await flyer()
+	await flyer("Mars", "ingenuity")
+	await flyer("Earth", "quadcopter")
 	await shore()
 	await leaves_nothing()
 	for i in 3: await get_tree().process_frame
