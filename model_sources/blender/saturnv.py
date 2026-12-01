@@ -7,12 +7,12 @@
 import sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from math import pi, cos, sin
+from math import pi, cos, sin, atan2
 from lib import (revolve, cyl, lathe, tank, box, torus_z, dish, disc, empty,
                  finish, smooth, strut, bell, ball, ogive, lattice, wing,
                  stripe, rcs_ring, TAU)
 from common import build, stage, ring_radius, vehicle_stages
-from craft_materials import palette, assign_craft_uvs
+from craft_materials import palette, assign_craft_uvs, bell_contour
 
 S = vehicle_stages("saturnv")
 
@@ -35,25 +35,29 @@ def engines(M, g, key, count, spread, exit_d, ratio, z=-0.02, seg=32, f1_detail=
         piv = empty(nm, (x, y, z), g)
         b = bell(f'{key}_e{i}', exit_d, M['nozzle'], ratio=ratio, seg=seg, parent=piv)
         finish(b, 0.012, 2, 50)
-        # Keep manifold/stiffening hoops inside the upper bell radius so engine spacing stays untouched.
+        # Place manifold/hoops on lib.bell()'s rotated (-Z) contour, strictly inside exit_d.
         if f1_detail:
             # Iconic F-1 turbine exhaust manifold wrapping mid-bell plus regenerative hoop rings.
-            m_z = exit_d * 0.56
-            man = torus_z(f'{key}_e{i}_man', exit_d * 0.39, exit_d * 0.055, m_z, M['hot'],
+            r_m, z_m = bell_contour(exit_d, ratio, 0.50)
+            man = torus_z(f'{key}_e{i}_man', r_m, exit_d * 0.036, z_m, M['hot'],
                           seg=seg, minor=10, parent=piv)
             smooth(man, 30)
-            for k, (fz, fr) in enumerate(((0.22, 0.475), (0.86, 0.30))):
-                hp = torus_z(f'{key}_e{i}_hp{k}', exit_d * fr, exit_d * 0.018, exit_d * fz,
+            for k, u in enumerate((0.25, 0.78)):
+                r_h, z_h = bell_contour(exit_d, ratio, u)
+                hp = torus_z(f'{key}_e{i}_hp{k}', r_h, exit_d * 0.015, z_h,
                              M['hot'], seg=seg, minor=8, parent=piv)
                 smooth(hp, 30)
-            # Gas-generator turbopump exhaust duct feeding the manifold on the inner side.
+            # Gas-generator turbopump exhaust duct feeding the manifold outside the upper bell.
+            r_top, z_top = bell_contour(exit_d, ratio, 0.08)
             ang = pi + (i * pi * 0.5) if i > 0 else 0.4
-            strut(f'{key}_e{i}_gg', (cos(ang) * exit_d * 0.30, sin(ang) * exit_d * 0.30, exit_d * 1.15),
-                  (cos(ang) * exit_d * 0.38, sin(ang) * exit_d * 0.38, m_z),
-                  exit_d * 0.055, M['hot'], seg=10, parent=piv)
+            strut(f'{key}_e{i}_gg',
+                  (cos(ang) * max(r_top + exit_d * 0.08, r_m * 0.86), sin(ang) * max(r_top + exit_d * 0.08, r_m * 0.86), z_top),
+                  (cos(ang) * r_m, sin(ang) * r_m, z_m),
+                  exit_d * 0.036, M['hot'], seg=10, parent=piv)
         else:
-            for k, (fz, fr) in enumerate(((0.26, 0.46), (0.64, 0.34))):
-                hp = torus_z(f'{key}_e{i}_hp{k}', exit_d * fr, exit_d * 0.014, exit_d * fz,
+            for k, u in enumerate((0.30, 0.70)):
+                r_h, z_h = bell_contour(exit_d, ratio, u)
+                hp = torus_z(f'{key}_e{i}_hp{k}', r_h, exit_d * 0.013, z_h,
                              M['alu'], seg=seg, minor=8, parent=piv)
                 smooth(hp, 30)
         return piv
@@ -318,14 +322,17 @@ def build_csm(M, root):
     tun = cyl('cm_tunnel', cm_r * 0.28, cm_r * 0.26, cm_z + cm_h, cm_z + cm_h + 0.42,
               M['alu'], seg=28, parent=g)
     finish(tun, 0.012, 2, 45)
-    # Crew hatch frame and three recessed windows.
-    hf = box('cm_hatch', (0.72, 0.08, 0.72), (0, -cm_r * 0.72, cm_z + cm_h * 0.34),
-             M['dirty'], rot=(0.56, 0, 0), parent=g)
+    # Crew hatch frame and three recessed windows seated flush on the CM cone slope.
+    cm_tilt = atan2(cm_r * 0.72, cm_h)
+    r_hatch = cm_r * (1.0 - 0.72 * 0.34) - 0.01
+    hf = box('cm_hatch', (0.72, 0.08, 0.72), (0, -r_hatch, cm_z + cm_h * 0.34),
+             M['dirty'], rot=(-cm_tilt, 0, 0), parent=g)
     finish(hf, 0.012, 2, 40)
+    r_win = cm_r * (1.0 - 0.72 * 0.52) - 0.01
     for k, a in enumerate((-0.52, 0.0, 0.52)):
-        w = box(f'cm_win{k}', (0.38, 0.10, 0.34),
-                (sin(a) * cm_r * 0.76, -cos(a) * cm_r * 0.76, cm_z + cm_h * 0.52),
-                M['glass'], rot=(0.56, 0, a), parent=g)
+        box(f'cm_win{k}', (0.38, 0.08, 0.34),
+            (sin(a) * r_win, -cos(a) * r_win, cm_z + cm_h * 0.52),
+            M['glass'], rot=(-cm_tilt, 0, a), parent=g)
 
     # ---- launch escape system: tower, motor, canted nozzles, Q-ball tip.
     tow_z, tow_h = cm_z + cm_h + 0.40, 3.05
@@ -359,10 +366,11 @@ def build_saturnv(_M):
     build_sivb(M, root)
     build_csm(M, root)
     assign_craft_uvs(
-        cyl_prefixes=('sic_body', 'sic_intertank', 'sic_aft', 'sic_fwd', 'sic_q',
-                      'sic_usa', 'sic_flag', 'sii_aft_ring', 'sii_body', 'sii_fwd_corr',
-                      'sii_is', 'sivb_body', 'sivb_band', 'sivb_iu', 'sivb_skirt',
+        cyl_prefixes=('sic_body', 'sic_intertank', 'sic_aft', 'sic_fwd',
+                      'sii_aft_ring', 'sii_body', 'sii_fwd_corr', 'sii_is',
+                      'sivb_body', 'sivb_band', 'sivb_iu', 'sivb_skirt',
                       'sla', 'sm', 'cm', 'les_motor'),
+        cyl_axes={'sic_q': (0.0, 0.0), 'sic_usa': (0.0, 0.0), 'sic_flag': (0.0, 0.0), 'sm_rad': (0.0, 0.0)},
         bake_modifiers=True,
     )
 

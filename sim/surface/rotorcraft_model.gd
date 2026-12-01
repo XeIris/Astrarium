@@ -65,7 +65,7 @@ func _ingenuity(spec: Dictionary) -> void:
 			_rod(Vector3(sx * sz.x * 0.49, -0.02 - sz.y * 0.48, sz_s * sz.z * 0.49),
 				Vector3(sx * sz.x * 0.49, -0.02 + sz.y * 0.48, sz_s * sz.z * 0.49), 0.006, alu, 8)
 	_part(RoverModel._cyl(0.022, 0.025, 14), dark, Vector3(0.0, -0.02 - sz.y * 0.52, 0.02), group)
-	_part(RoverModel._cyl(0.015, 0.012, 14), glass, Vector3(0.0, -0.02 - sz.y * 0.535, 0.02), group)
+	_part(RoverModel._cyl(0.015, 0.004, 14), glass, Vector3(0.0, -0.02 - sz.y * 0.52 - 0.0135, 0.02), group)
 	# Carbon-fiber landing legs with upper hinge collars, flex braces & small flared footpads.
 	for leg: Vector3 in spec.legs:
 		var root_p := Vector3(leg.x * 0.28, -0.02 - sz.y * 0.32, leg.z * 0.28)
@@ -145,9 +145,10 @@ func _quadcopter(spec: Dictionary) -> void:
 	lens.name = "Camera"
 	_part(RoverModel._cyl(0.013, 0.006, 14), glass, Vector3(0.0, -0.06, 0.114), group, Basis(Vector3.RIGHT, PI * 0.5))
 
-# Tapered, twisted airfoil-profiled rotor blade mesh (replaces flat rectangular boxes!).
-static func _blade_mesh(R: float, chord: float, thick: float) -> ArrayMesh:
-	var key := "blade_%d_%d_%d" % [roundi(R * 1000.0), roundi(chord * 1000.0), roundi(thick * 1000.0)]
+# Tapered, twisted airfoil-profiled rotor blade mesh; handedness follows rotor spin direction.
+static func _blade_mesh(R: float, chord: float, thick: float, handedness := 1.0) -> ArrayMesh:
+	var h_sign := -1.0 if handedness < 0.0 else 1.0
+	var key := "blade_%d_%d_%d_%d" % [roundi(R * 1000.0), roundi(chord * 1000.0), roundi(thick * 1000.0), int(h_sign)]
 	if _blade_cache.has(key): return _blade_cache[key]
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -160,12 +161,12 @@ static func _blade_mesh(R: float, chord: float, thick: float) -> ArrayMesh:
 			var x := side * lerpf(R * 0.06, R, u)
 			var c := chord * (0.45 + 0.72 * sin(PI * (0.15 + 0.75 * u)))
 			var th := thick * (1.2 - 0.65 * u)
-			var twist := deg_to_rad(lerpf(14.0, 4.0, u)) * side
+			var twist := deg_to_rad(lerpf(14.0, 4.0, u)) * side * h_sign
 			var ct := cos(twist); var stw := sin(twist)
 			# 4-point diamond-airfoil cross-section (leading edge, upper camber, trailing edge, lower camber).
 			var pts := [
-				Vector2(c * 0.5, 0.0), Vector2(0.08 * c, th * 0.7),
-				Vector2(-c * 0.5, 0.0), Vector2(0.08 * c, -th * 0.45),
+				Vector2(c * 0.5 * h_sign, 0.0), Vector2(0.08 * c * h_sign, th * 0.7),
+				Vector2(-c * 0.5 * h_sign, 0.0), Vector2(0.08 * c * h_sign, -th * 0.45),
 			]
 			var ring: Array[Vector3] = []
 			for p2: Vector2 in pts:
@@ -195,7 +196,6 @@ func _rotors(spec: Dictionary) -> void:
 	var R := float(spec.radius)
 	var chord := float(spec.solidity) * PI * R / float(spec.blades)
 	var thick := 0.008 * maxf(R / 0.6, 1.0)
-	var bm := _blade_mesh(R, chord, thick)
 	var disc_mesh := RoverModel._cyl(R, 0.002, 28)
 	var hub_mesh := RoverModel._cyl(maxf(R * 0.055, 0.015), maxf(thick * 2.5, 0.016), 14)
 	for r: Dictionary in spec.rotors:
@@ -203,6 +203,7 @@ func _rotors(spec: Dictionary) -> void:
 		hub.position = r.at
 		group.add_child(hub)
 		_part(hub_mesh, alu, Vector3.ZERO, hub)
+		var bm := _blade_mesh(R, chord, thick, float(r.spin))
 		for b in int(spec.blades):
 			var bl := _part(bm, blade_m, Vector3.ZERO, hub, Basis(Vector3.UP, PI * b / float(spec.blades)))
 			bl.name = "blade_%d" % b

@@ -379,8 +379,20 @@ def palette(keys=None, density_scale=None):
     return mats
 
 
-def assign_craft_uvs(cyl_prefixes=(), bake_modifiers=True):
-    """Assign metre-scaled UVs: seamless cylindrical wrap on listed prefixes, box projection elsewhere."""
+def bell_contour(exit_d, ratio, u):
+    """Exact (radius, z) in the gimbal pivot frame along lib.bell()'s rotated (-Z) expansion."""
+    re = exit_d * 0.5
+    rt = re / math.sqrt(ratio)
+    return rt + (re - rt) * (u ** 0.62), -re * 2.6 * u
+
+
+def assign_craft_uvs(cyl_prefixes=(), cyl_axes=None, bake_modifiers=True):
+    """Assign metre-scaled UVs: seamless cylindrical wrap on listed prefixes, box projection elsewhere.
+
+    For partial cylindrical sweeps (stripes, fairing halves, tiled half-shells), pass
+    ``cyl_axes={prefix: (cx, cy)}`` or ``(cx, cy, r_ref)`` so angle and circumference scale
+    use the supporting cylinder's revolution axis rather than the strip's own bounding box.
+    """
     if bake_modifiers:
         bpy.ops.object.select_all(action='DESELECT')
         meshes = [o for o in bpy.context.scene.objects if o.type == 'MESH']
@@ -392,6 +404,7 @@ def assign_craft_uvs(cyl_prefixes=(), bake_modifiers=True):
         bpy.ops.object.select_all(action='DESELECT')
     bpy.context.view_layer.update()
 
+    axes = cyl_axes or {}
     for ob in bpy.context.scene.objects:
         if ob.type != 'MESH' or not ob.data.materials:
             continue
@@ -417,15 +430,19 @@ def assign_craft_uvs(cyl_prefixes=(), bake_modifiers=True):
         uv.active_render = True
         mw = ob.matrix_world
         normal_matrix = mw.to_3x3().inverted().transposed()
-        use_cyl = any(ob.name.startswith(p) for p in cyl_prefixes)
+        axis_spec = next((spec for p, spec in axes.items() if ob.name.startswith(p)), None)
+        use_cyl = axis_spec is not None or any(ob.name.startswith(p) for p in cyl_prefixes)
 
         if use_cyl and len(ob.data.vertices) > 0:
-            # Compute centreline (cx, cy) and mean radius in world XY for seamless integer wrap.
             pts = [mw @ v.co for v in ob.data.vertices]
-            cx = 0.5 * (min(p.x for p in pts) + max(p.x for p in pts))
-            cy = 0.5 * (min(p.y for p in pts) + max(p.y for p in pts))
-            r_max = max(math.hypot(p.x - cx, p.y - cy) for p in pts)
-            n_tiles = max(1, int(round(2.0 * math.pi * max(r_max, 0.2) * density)))
+            if axis_spec is not None:
+                cx, cy = axis_spec[0], axis_spec[1]
+                r_ref = axis_spec[2] if len(axis_spec) > 2 else max(math.hypot(p.x - cx, p.y - cy) for p in pts)
+            else:
+                cx = 0.5 * (min(p.x for p in pts) + max(p.x for p in pts))
+                cy = 0.5 * (min(p.y for p in pts) + max(p.y for p in pts))
+                r_ref = max(math.hypot(p.x - cx, p.y - cy) for p in pts)
+            n_tiles = max(1, int(round(2.0 * math.pi * max(r_ref, 0.2) * density)))
             for face in ob.data.polygons:
                 normal = (normal_matrix @ face.normal).normalized()
                 if abs(normal.z) > 0.78:
@@ -462,4 +479,4 @@ def assign_craft_uvs(cyl_prefixes=(), bake_modifiers=True):
                     uv.data[li].uv = (u * density, v * density)
 
 
-__all__ = ['palette', 'assign_craft_uvs']
+__all__ = ['palette', 'assign_craft_uvs', 'bell_contour']

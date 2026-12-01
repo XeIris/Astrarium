@@ -27,6 +27,7 @@ uniform float uTop = 1.0e4;
 uniform float uSunAng = 0.00465;
 // Site group's orthonormal basis in LocalView world space (identity during SurfaceVisit, rotated during landings).
 uniform mat3 uSiteBasis = mat3(1.0);
+uniform vec3 uSiteOrigin = vec3(0.0);
 
 varying vec3 vObjPos;
 varying vec3 vSitePos;
@@ -129,10 +130,11 @@ void vertex() {
 	vRockUv = UV;
 	vCustom = INSTANCE_CUSTOM;
 	vInstTint = COLOR.rgb;
-	vec3 inst_world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz - NODE_POSITION_WORLD;
+	vec3 inst_world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz - uSiteOrigin;
 	mat3 inv_site = transpose(uSiteBasis);
 	vSitePos = inv_site * inst_world;
-	vSiteNormal = normalize(inv_site * mat3(MODEL_MATRIX) * NORMAL);
+	mat3 normal_world = transpose(inverse(mat3(MODEL_MATRIX)));
+	vSiteNormal = normalize(inv_site * (normal_world * NORMAL));
 	vSunVis = rock_terrain_vis(vSitePos, normalize(uSunDir));
 }
 
@@ -144,17 +146,23 @@ void fragment() {
 	vec3 q = vObjPos * 1.35 + seed_off;
 	float tilt = vCustom.w;
 
+	// Screen-space procedural footprint so unresolved noise fades cleanly toward its mean on tiny rocks.
+	float q_fw = max(length(fwidth(q)), 1e-4);
+	float strata_keep = 1.0 - smoothstep(0.18, 0.55, q_fw * 1.35);
+	float grain_keep = 1.0 - smoothstep(0.22, 0.70, q_fw * 7.5);
+	float pits_keep = 1.0 - smoothstep(0.20, 0.65, q_fw * 14.5);
+
 	float detail_k = 1.0 - smoothstep(14.0, 55.0, dist);
 	float macro_var = fbm3(q * 1.4 + vec3(4.1, 8.3, 2.7));
 	// Sparse natural fracture seams (2-4 per boulder, NOT a cobblestone grid) + subtle sedimentary bedding.
 	float seam_f = ridged3(q * vec3(1.15, 0.85, 1.15) + vec3(macro_var * 0.55));
-	float crack = smoothstep(0.04, 0.24, seam_f);
+	float crack = mix(0.85, smoothstep(0.04, 0.24, seam_f), strata_keep);
 	float strata_coord = (vObjPos.y * cos(tilt) + vObjPos.x * sin(tilt)) * 8.5 + macro_var * 3.8;
-	float strata = sin(strata_coord) * 0.5 + 0.5;
-	float grain = fbm3(q * 7.5);
+	float strata = mix(0.5, sin(strata_coord) * 0.5 + 0.5, strata_keep);
+	float grain = mix(0.5, fbm3(q * 7.5), grain_keep);
 	// Fine basalt vesicles / weathered micro-pitting (subtle dark pores, never loud outlines).
 	float pit_n = vnoise3(q * 14.5 + vec3(2.3, 6.7, 1.1));
-	float pits = smoothstep(0.18, 0.42, pit_n);
+	float pits = mix(0.92, smoothstep(0.18, 0.42, pit_n), pits_keep);
 	float h0 = 0.34 * crack + 0.26 * strata + 0.22 * grain + 0.18 * pits;
 
 	if (detail_k > 0.01) {

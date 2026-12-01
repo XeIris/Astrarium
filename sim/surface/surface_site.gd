@@ -595,6 +595,7 @@ func light_terrain(sun_l: Vector3, eye_y: float, cover: float, sun_ang := 0.0046
 		rm.set_shader_parameter("uEye", maxf(eye_y - patch_y, 1.0))
 		rm.set_shader_parameter("uSkyI", sky_i)
 		rm.set_shader_parameter("uSiteBasis", group.basis)
+		rm.set_shader_parameter("uSiteOrigin", group.global_position)
 		for p in ["uHaze", "uDensity", "uScaleH", "uHasAir"]:
 			rm.set_shader_parameter(p, gm.get_shader_parameter(p))
 	# The planet's patch past the grids stands in the same light, or it reads as dark water. Its shading

@@ -225,13 +225,14 @@ func _build_lrv() -> void:
 	# ---- Control & Display Console on tubular pedestal + textured instrument faceplate + T-hand controller.
 	_tube(Vector3(0.0, deck_y + 0.04, 0.58), Vector3(0.0, deck_y + 0.52, 0.62), 0.022, alu, group, 12)
 	var console_basis := Basis(Vector3.RIGHT, -0.52)
-	_part(_chamfer_box(0.42, 0.34, 0.11, 0.014), dark, Vector3(0.0, deck_y + 0.64, 0.62), group, console_basis)
+	var console_center := Vector3(0.0, deck_y + 0.64, 0.62)
+	_part(_chamfer_box(0.42, 0.34, 0.11, 0.014), dark, console_center, group, console_basis)
 	# Sunshade brow over the gauges.
-	_part(_box(0.42, 0.015, 0.12), dark, Vector3(0.0, deck_y + 0.80, 0.56), group, console_basis)
-	# Textured instrument faceplate facing the driver (-Z).
+	_part(_box(0.42, 0.015, 0.12), dark, console_center + console_basis * Vector3(0.0, 0.175, -0.055), group, console_basis)
+	# Textured instrument faceplate seated flush outside the rotated front face (-Z local).
 	var face := QuadMesh.new()
 	face.size = Vector2(0.37, 0.29)
-	_part(face, console_m, Vector3(0.0, deck_y + 0.64, 0.56), group, console_basis * Basis(Vector3.UP, PI))
+	_part(face, console_m, console_center + console_basis * Vector3(0.0, 0.0, -0.056), group, console_basis * Basis(Vector3.UP, PI))
 	# Center armrest & T-shaped drive/steering hand controller.
 	_part(_chamfer_box(0.14, 0.30, 0.34, 0.014), grey, Vector3(0.0, deck_y + 0.18, 0.12), group)
 	_tube(Vector3(0.0, deck_y + 0.33, 0.18), Vector3(0.0, deck_y + 0.45, 0.22), 0.014, alu, group)

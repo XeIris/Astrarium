@@ -13,7 +13,7 @@ from lib import (revolve, cyl, lathe, tank, box, torus_z, dish, disc, empty,
                  finish, smooth, strut, bell, ball, ogive, grid_fin,
                  landing_leg, solar_array, stripe, rcs_ring, TAU)
 from common import build, stage, hinge, ring_radius, vehicle_stages
-from craft_materials import palette, assign_craft_uvs
+from craft_materials import palette, assign_craft_uvs, bell_contour
 
 S = vehicle_stages("falcon9")
 
@@ -64,8 +64,9 @@ def build_s1(M, root):
         piv = empty(f'gimbal_f9s1_{i}', (x, y, -0.02), g)
         b = bell(f'merlin{i}', exd, M['nozzle'], ratio=16, seg=26, parent=piv)
         finish(b, 0.006, 2, 50)
-        # Stiffening hoop on upper bell (strictly inside exit radius).
-        smooth(torus_z(f'merlin{i}_hp', exd * 0.38, 0.018, exd * 0.52,
+        # Stiffening hoop on lib.bell()'s rotated (-Z) contour, strictly inside exit_d.
+        r_h, z_h = bell_contour(exd, 16, 0.48)
+        smooth(torus_z(f'merlin{i}_hp', r_h, 0.016, z_h,
                        M['hot'], seg=24, minor=6, parent=piv), 30)
         return piv
     place(0, 0, 0)
@@ -241,7 +242,8 @@ def build_falcon9(_M):
     build_payload(M, root)
     assign_craft_uvs(
         cyl_prefixes=('s1_body', 'soot', 's1_upper_clean', 'interstage',
-                      's2_body', 's2_skirt', 'fairhalf', 'padapter'),
+                      's2_body', 's2_skirt', 'padapter'),
+        cyl_axes={'fairhalf': (0.0, 0.0)},
         bake_modifiers=True,
     )
 

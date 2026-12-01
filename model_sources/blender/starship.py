@@ -21,7 +21,7 @@ from math import pi, cos, sin
 from lib import (revolve, cyl, lathe, tank, box, torus_z, disc, empty, finish,
                  smooth, strut, bell, ogive, rcs_ring, ring_on, _obj, TAU)
 from common import build, stage, hinge, vehicle_stages
-from craft_materials import palette, assign_craft_uvs
+from craft_materials import palette, assign_craft_uvs, bell_contour
 
 S = vehicle_stages("starship")
 
@@ -290,9 +290,10 @@ def build_ss(M, root):
         a = i / 3 * TAU + 0.5 + pi / 3
         piv = empty(f'gimbal_ss_{i + 3}_fixed', (cos(a) * SS_VAC_R, sin(a) * SS_VAC_R, -0.02), g)
         finish(bell(f'ssrvac{i}', RVAC_D, M['nozzle'], ratio=90, seg=30, parent=piv), 0.010, 2, 50)
-        # Regenerative cooling stiffening hoops on the big Raptor Vac bells.
-        for k, (fz, fr) in enumerate(((0.25, 0.45), (0.58, 0.34))):
-            smooth(torus_z(f'ssrvac{i}_hp{k}', RVAC_D * fr, 0.03, RVAC_D * fz,
+        # Regenerative cooling stiffening hoops along lib.bell()'s rotated (-Z) contour.
+        for k, u in enumerate((0.32, 0.68)):
+            r_h, z_h = bell_contour(RVAC_D, 90, u)
+            smooth(torus_z(f'ssrvac{i}_hp{k}', r_h, 0.028, z_h,
                            M['hot'], seg=28, minor=8, parent=piv), 30)
     finish(cyl('ss_skirt', R, R * 0.99, 0.0, 1.6, M['soot'], seg=80, parent=g), 0.02, 2, 45)
 
@@ -325,7 +326,8 @@ def build_starship(_M):
     build_sh(M, root)
     build_ss(M, root)
     assign_craft_uvs(
-        cyl_prefixes=('sh_body', 'sh_skirt', 'ss_body', 'ss_nose', 'ss_tiles', 'ss_tipcap', 'ss_skirt'),
+        cyl_prefixes=('sh_body', 'sh_skirt', 'ss_body', 'ss_nose', 'ss_tipcap', 'ss_skirt'),
+        cyl_axes={'ss_tiles': (0.0, 0.0)},
         bake_modifiers=True,
     )
 

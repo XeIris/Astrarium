@@ -296,8 +296,15 @@ vec3 smooth_terrain(vec2 en) {
 	float edge = max(abs(en.x), abs(en.y));
 	if (edge < uNearHalf * 0.9) return bicubic_grid(uNearH, uNearHalf, en);
 	if (edge < uNearHalf) {
-		float u = smoothstep(0.9, 1.0, edge / uNearHalf);
-		return mix(bicubic_grid(uNearH, uNearHalf, en), bicubic_grid(uFarH, uFarHalf, en), u);
+		float t = clamp((edge / uNearHalf - 0.9) / 0.1, 0.0, 1.0);
+		float u = t * t * (3.0 - 2.0 * t);
+		vec3 hn = bicubic_grid(uNearH, uNearHalf, en);
+		vec3 hf = bicubic_grid(uFarH, uFarHalf, en);
+		float du = 60.0 * t * (1.0 - t) / uNearHalf;
+		vec2 dedge = abs(en.x) >= abs(en.y) ? vec2(sign(en.x), 0.0) : vec2(0.0, sign(en.y));
+		vec3 r = mix(hn, hf, u);
+		r.yz += (hf.x - hn.x) * du * dedge;
+		return r;
 	}
 	return bicubic_grid(uFarH, uFarHalf, en);
 }

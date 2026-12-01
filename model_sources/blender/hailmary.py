@@ -403,7 +403,7 @@ def build_hailmary(_M):
     build_structure(root)
     build_modules(root)
     build_wings(root)
-    assign_craft_uvs(cyl_prefixes=('t0_', 't1_', 't2_', 'drum', 'mod'), bake_modifiers=True)
+    assign_craft_uvs(cyl_prefixes=('tank0_', 'tank1_', 'tank2_', 'drum', 'mod'), bake_modifiers=True)
 
 
 build('hailmary', build_hailmary)
