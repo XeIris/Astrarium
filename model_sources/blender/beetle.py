@@ -11,6 +11,7 @@ from math import pi, cos, sin
 from lib import (revolve, cyl, lathe, tank, box, torus_z, dish, disc, empty, group,
                  finish, smooth, strut, ball, ring_on, TAU)
 from common import build, stage, vehicle_stages
+from craft_materials import palette, assign_craft_uvs
 
 S = vehicle_stages("beetle")
 
@@ -92,7 +93,11 @@ def spin_drive(name, r, parent, loc):
 MM = {}
 
 
-def build_beetle(M):
+def build_beetle(_M):
+    M = palette(
+        keys=('gold', 'white', 'dirty', 'alu', 'steel', 'soot', 'nozzle', 'mesh', 'black'),
+        density_scale={'gold': 1.15, 'white': 1.45, 'dirty': 1.40, 'mesh': 1.25},
+    )
     MM.update(M)
     root = stage('beetle')
 
@@ -184,7 +189,7 @@ def build_beetle(M):
     aim.rotation_euler = (0, 0.62, 0)          # outboard and AHEAD
     rd = D * 0.33
     d = revolve('hga_dish', [(rd * (i / 12), rd * 0.30 * (i / 12) ** 2) for i in range(13)],
-                M['white'], seg=36, parent=aim)
+                M['mesh'], seg=44, parent=aim)
     finish(d, 0.008, 2, 40)
     # Backing structure behind the reflector (lower z at the same radius).
     def back_z(u):
@@ -254,6 +259,8 @@ def build_beetle(M):
                             M['nozzle'], seg=8, parent=q)
                 n.rotation_euler = rot
                 n.location = ((0.06, 0, 0.13), (0.06, 0, -0.13), (0.17, 0, 0))[j]
+
+    assign_craft_uvs(cyl_prefixes=('hull', 'mli', 'fuelbay', 'skirt'), bake_modifiers=True)
 
 
 build('beetle', build_beetle)

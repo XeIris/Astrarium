@@ -4,8 +4,11 @@ extends RefCounted
 # The rocks about a site on a lifeless dry world, drawn only: Golombek & Rapp's (1997) model of the rocks at the
 # Viking sites and their terrestrial analogues, the cumulative fractional area covered by rocks of diameter D or
 # more F(D) = k e^(−q D) with q = 1.79 + 0.152/k, k the area all of them cover. Scattered on the drawn ground's
-# triangles about the site's middle, part-buried, one lumpy mesh in many rotations and proportions.
+# triangles about the site's middle, part-buried, an angular fractured mesh in many rotations, proportions and
+# per-instance 3D procedural strata/fractures/dust.
 # Contact is the grid's: a gear or a wheel does not meet them. docs/physics/surface.md#the-ground-close-up.
+
+const ROCK_SHADER := preload("res://shaders/surface/rock.gdshader")
 
 ## k by world. Mars: the modal 8% of Golombek & Rapp (Viking 1 without its outcrops). The Moon and Titan are
 ## estimates: a mare's coarse fragments cover a few per cent (Shoemaker & Morris 1970 found the Surveyor sites
@@ -53,6 +56,7 @@ const REFRESH_M := 40.0
 const KEPT := 4000
 
 var node: MultiMeshInstance3D
+var material: ShaderMaterial
 var _relief: SurfaceRelief
 var _patch_y := 0.0
 var _classes := []
@@ -71,20 +75,18 @@ static func build(b: Body, relief: SurfaceRelief, patch_y: float, colour: Vector
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = true
+	mm.use_custom_data = true
 	mm.mesh = _rock_mesh()
 	r.node = MultiMeshInstance3D.new()
 	r.node.name = "rocks"
 	r.node.multimesh = mm
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(colour.x, colour.y, colour.z).linear_to_srgb()
-	mat.vertex_color_use_as_albedo = true
-	mat.roughness = 0.95
-	mat.normal_enabled = true
-	mat.normal_texture = _pit_normals()
-	mat.normal_scale = 0.6
-	mat.uv1_triplanar = true
-	mat.uv1_scale = Vector3(1.6, 1.6, 1.6)
-	r.node.material_override = mat
+	r.material = ShaderMaterial.new()
+	r.material.shader = ROCK_SHADER
+	r.material.set_shader_parameter("uRockA", colour)
+	r.material.set_shader_parameter("uRockB", colour * 0.72)
+	r.material.set_shader_parameter("uSoil", colour * 1.15)
+	r.node.material_override = r.material
+	r.node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	r.node.visibility_range_end = SHOWN_M
 	r.follow(0.0, 0.0, 0.0)
 	return r
@@ -115,10 +117,10 @@ static func cell_rocks(seed_: int, ci: int, cj: int, which: int, tab: Array) -> 
 		var pe := (ci + rng.randf()) * CELL_M
 		var pn := (cj + rng.randf()) * CELL_M
 		var d := ds[mini(cum.bsearch(rng.randf() * cum[-1]), ds.size() - 1)]
-		var sx := d * rng.randf_range(0.8, 1.2)
-		var sz := d * rng.randf_range(0.7, 1.1)
-		var sy := d * rng.randf_range(0.45, 0.75)
-		out.append([pe, pn, sx, sy, sz, rng.randf() * TAU, rng.randf_range(-0.3, 0.3), rng.randf_range(0.75, 1.1), rng.randf(), d])
+		var sx := d * rng.randf_range(0.75, 1.25)
+		var sz := d * rng.randf_range(0.68, 1.15)
+		var sy := d * rng.randf_range(0.38, 0.72)
+		out.append([pe, pn, sx, sy, sz, rng.randf() * TAU, rng.randf_range(-0.35, 0.35), rng.randf_range(0.68, 1.12), rng.randf(), d])
 	return out
 
 ## The diameters, m, of the rocks of `d_min` or more within `radius` of (east, north), as they are drawn. Cells are
@@ -168,85 +170,130 @@ func follow(e: float, n: float, over: float) -> void:
 	mm.instance_count = buf.size() / ROW
 	if not buf.is_empty(): mm.buffer = buf
 
-## An instance's row in a MultiMesh's buffer: its 3 × 4 transform and its colour.
-const ROW := 16
+## An instance's row in a MultiMesh's buffer: 12 floats transform + 4 colour + 4 custom data.
+const ROW := 20
 
 func _lay(key: Vector3i) -> Array:
 	var rows := PackedFloat32Array()
 	var rolls := PackedFloat32Array()
+	var idx := 0
 	for rock: Array in cell_rocks(_relief.seed, key.x, key.y, key.z, _classes[key.z]):
 		var pe: float = rock[0]; var pn: float = rock[1]
 		var g := SiteScene.drawn_height(_relief.grids, pe, pn, _patch_y, _relief.radius_m, false)
 		# Heights are over the sea where there is one.
 		if is_nan(g) or (_relief.has_sea and g <= 0.0): continue
-		# Rocks are wider than tall, and sit part in the ground.
+		# Rocks are wider than tall, and sit deeply part-buried in the regolith.
 		var size := Vector3(rock[2], rock[3], rock[4])
-		var b := Basis(Vector3.UP, rock[5]) * Basis(Vector3.RIGHT, rock[6]) * Basis.from_scale(size * 0.5)
-		var y := g + size.y * 0.15
+		var roll_a := fposmod(float(rock[5]) * 1.73 + float(idx) * 0.618, 0.5) - 0.25
+		var b := Basis(Vector3.UP, rock[5]) * Basis(Vector3.RIGHT, rock[6]) * Basis(Vector3.FORWARD, roll_a) * Basis.from_scale(size * 0.5)
+		var y := g + size.y * 0.12
 		var shade: float = rock[7]
-		rows.append_array(PackedFloat32Array([b.x.x, b.y.x, b.z.x, -pe, b.x.y, b.y.y, b.z.y, y, b.x.z, b.y.z, b.z.z, pn, shade, shade, shade, 1.0]))
+		# Subtle natural mineral hue variation (cooler dark basalt vs warmer iron-oxide dust).
+		var warm := fposmod(float(rock[8]) * 7.31 + float(idx) * 0.37, 1.0) - 0.5
+		var cr := shade * (1.0 + 0.08 * warm)
+		var cg := shade * (1.0 + 0.02 * warm)
+		var cb := shade * (1.0 - 0.09 * warm)
+		var sx_seed := fposmod(absf(pe * 0.173 + pn * 0.291), 10.0)
+		var sy_seed := fposmod(absf(pn * 0.137 - pe * 0.233), 10.0)
+		var dust_bias := lerpf(0.35, 0.90, fposmod(float(rock[5]) * 0.318 + float(rock[8]), 1.0))
+		var strata_tilt := (fposmod(float(rock[5]) * 2.13, 1.0) - 0.5) * 1.1
+		rows.append_array(PackedFloat32Array([
+			b.x.x, b.y.x, b.z.x, -pe,
+			b.x.y, b.y.y, b.z.y, y,
+			b.x.z, b.y.z, b.z.z, pn,
+			cr, cg, cb, 1.0,
+			sx_seed, sy_seed, dust_bias, strata_tilt
+		]))
 		rolls.append(rock[8])
+		idx += 1
 	return [rows, rolls]
 
-# A unit rock: an icosahedron split once, its 42 corners pushed in and out at random and shaded smooth, the
-# underside flattened where it sits in the ground: the rounded, irregular stones of PIA24424 and PIA24429.
+# A fractured angular planetary boulder (162 vertices / 320 faces): twice-subdivided icosahedron carved by
+# natural cleavage planes and multi-frequency crags so it reads as broken basalt/sedimentary rock rather than
+# a smooth rounded pebble. UV.x stores geometric ridge convexity (for edge wear), UV.y stores normalized
+# height above the buried base (for sand-burial collar & contact AO).
+static var _cached_mesh: ArrayMesh = null
 static func _rock_mesh() -> ArrayMesh:
+	if _cached_mesh != null: return _cached_mesh
 	var t := (1.0 + sqrt(5.0)) / 2.0
 	var v: Array[Vector3] = [Vector3(-1, t, 0), Vector3(1, t, 0), Vector3(-1, -t, 0), Vector3(1, -t, 0), Vector3(0, -1, t),
 		Vector3(0, 1, t), Vector3(0, -1, -t), Vector3(0, 1, -t), Vector3(t, 0, -1), Vector3(t, 0, 1), Vector3(-t, 0, -1), Vector3(-t, 0, 1)]
-	var f := [[0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11], [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8],
+	var faces := [[0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11], [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8],
 		[3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9], [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1]]
 	for i in v.size(): v[i] = v[i].normalized()
-	# Split each face in four, sharing the new mid-edge corners.
-	var mids := {}
-	var faces := []
-	for tri: Array in f:
-		var m := []
-		for k in 3:
-			var a: int = tri[k]; var b: int = tri[(k + 1) % 3]
-			var key := Vector2i(mini(a, b), maxi(a, b))
-			if not mids.has(key):
-				mids[key] = v.size()
-				v.append(((v[a] + v[b]) * 0.5).normalized())
-			m.append(mids[key])
-		faces.append_array([[tri[0], m[0], m[2]], [tri[1], m[1], m[0]], [tri[2], m[2], m[1]], [m[0], m[1], m[2]]])
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 4242
-	# Two scales of lumpiness: the corners' own, and a broad squash that keeps it from being a ball.
-	var squash := Vector3(rng.randf_range(0.85, 1.15), 1.0, rng.randf_range(0.8, 1.1))
+	# Two subdivision passes -> 162 vertices, 320 faces: enough resolution for crisp angular fracture facets.
+	for _sub in 2:
+		var mids := {}
+		var next_f := []
+		for tri: Array in faces:
+			var m := []
+			for k in 3:
+				var a: int = tri[k]; var b: int = tri[(k + 1) % 3]
+				var key := Vector2i(mini(a, b), maxi(a, b))
+				if not mids.has(key):
+					mids[key] = v.size()
+					v.append(((v[a] + v[b]) * 0.5).normalized())
+				m.append(mids[key])
+			next_f.append_array([[tri[0], m[0], m[2]], [tri[1], m[1], m[0]], [tri[2], m[2], m[1]], [m[0], m[1], m[2]]])
+		faces = next_f
+	# Natural cleavage planes (normal, cut distance) that slice crisp angular basalt/sandstone facets.
+	var planes := [
+		[Vector3(0.74, 0.56, 0.37).normalized(), 0.68],
+		[Vector3(-0.68, 0.50, 0.54).normalized(), 0.64],
+		[Vector3(0.16, 0.40, -0.90).normalized(), 0.66],
+		[Vector3(-0.84, 0.15, -0.52).normalized(), 0.70],
+		[Vector3(0.42, 0.87, -0.25).normalized(), 0.62],
+		[Vector3(-0.22, 0.28, 0.93).normalized(), 0.72],
+		[Vector3(0.88, -0.14, -0.45).normalized(), 0.74],
+		[Vector3(-0.18, 0.94, 0.28).normalized(), 0.64],
+	]
+	var noise := FastNoiseLite.new()
+	noise.seed = 4242
+	noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	noise.fractal_type = FastNoiseLite.FRACTAL_RIDGED
+	noise.fractal_octaves = 3
+	noise.frequency = 1.65
+	var squash := Vector3(1.18, 0.80, 0.92)
+	var conv := PackedFloat32Array()
+	conv.resize(v.size())
+	var y_min := INF
+	var y_max := -INF
 	for i in v.size():
 		var u := v[i]
-		var r := rng.randf_range(0.82, 1.12) * (1.0 + 0.12 * sin(u.x * 3.1 + 1.3) * cos(u.z * 2.7))
-		var p := u * r * squash
-		if p.y < -0.35: p.y = -0.35 - (p.y + 0.35) * 0.3
+		var r := 0.98 + 0.26 * noise.get_noise_3d(u.x, u.y, u.z)
+		var p := u * r
+		var edge_hit := 0.0
+		for pl: Array in planes:
+			var pn: Vector3 = pl[0]
+			var pd: float = pl[1]
+			var over := p.dot(pn) - pd
+			if over > 0.0:
+				p -= pn * (over * 0.90)
+				edge_hit += over
+		p *= squash
+		# Flatten the buried underside so the boulder sits deeply anchored in regolith.
+		if p.y < -0.28:
+			p.y = -0.28 + (p.y + 0.28) * 0.22
 		v[i] = p
+		conv[i] = clampf(edge_hit * 2.2 + 0.35 * maxf(noise.get_noise_3d(u.x * 2.1, u.y * 2.1, u.z * 2.1), 0.0), 0.0, 1.0)
+		y_min = minf(y_min, p.y)
+		y_max = maxf(y_max, p.y)
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for p in v:
-		st.set_uv(Vector2(atan2(p.z, p.x) / TAU + 0.5, p.y * 0.5 + 0.5))
+	var span_y := maxf(y_max - y_min, 1e-4)
+	# Compute slightly crisper normals by using unshared-ish weighted smoothing: keep indexed smooth mesh,
+	# where cleavage planes naturally create crisp specular-free tonal breaks reinforced by the shader's 3D bump.
+	for i in v.size():
+		var p := v[i]
+		var h_norm := clampf((p.y - y_min) / span_y, 0.0, 1.0)
+		st.set_uv(Vector2(conv[i], h_norm))
 		st.add_vertex(p)
 	for tri: Array in faces:
-		# Wound to face out (Godot's front faces wind clockwise seen from the front).
 		var a: Vector3 = v[tri[0]]; var b: Vector3 = v[tri[1]]; var c: Vector3 = v[tri[2]]
 		if (b - a).cross(c - a).dot(a + b + c) < 0.0:
 			st.add_index(tri[0]); st.add_index(tri[1]); st.add_index(tri[2])
 		else:
 			st.add_index(tri[0]); st.add_index(tri[2]); st.add_index(tri[1])
 	st.generate_normals()
-	return st.commit()
-
-# Pits and grain on the faces: cellular noise as a normal map, mapped triplanar so a stretched rock is not smeared.
-static var _pits: NoiseTexture2D = null
-static func _pit_normals() -> NoiseTexture2D:
-	if _pits != null: return _pits
-	var fn := FastNoiseLite.new()
-	fn.noise_type = FastNoiseLite.TYPE_CELLULAR
-	fn.cellular_return_type = FastNoiseLite.RETURN_DISTANCE
-	fn.frequency = 0.06
-	_pits = NoiseTexture2D.new()
-	_pits.noise = fn
-	_pits.width = 256; _pits.height = 256
-	_pits.seamless = true
-	_pits.as_normal_map = true
-	_pits.bump_strength = 4.0
-	return _pits
+	_cached_mesh = st.commit()
+	return _cached_mesh
