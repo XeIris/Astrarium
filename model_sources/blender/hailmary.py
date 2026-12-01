@@ -14,6 +14,7 @@ from mathutils import Vector
 
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 from common import build, stage, vehicle_stages
+from craft_materials import palette, assign_craft_uvs
 
 S = vehicle_stages("hailmary")
 from lib import (material, revolve, tube, ring_on, box, strut, fin, finish, empty,
@@ -75,15 +76,11 @@ def tank_radius(z):
 # MATERIALS
 M = {}
 def build_materials():
-    M['white']  = material('white',  (0.86, 0.86, 0.88), 0.62, 0.04)
-    M['dirty']  = material('dirty',  (0.60, 0.60, 0.63), 0.78, 0.05)
-    M['alu']    = material('alu',    (0.42, 0.45, 0.48), 0.40, 0.30)
-    M['steel']  = material('steel',  (0.55, 0.59, 0.63), 0.30, 0.32)
-    M['gold']   = material('gold',   (0.62, 0.40, 0.09), 0.46, 0.35)
-    M['soot']   = material('soot',   (0.045, 0.045, 0.055), 0.80, 0.03)
-    M['nozzle'] = material('nozzle', (0.16, 0.155, 0.145), 0.38, 0.30)
-    M['solar']  = material('solar',  (0.016, 0.030, 0.13), 0.28, 0.22)
-    M['glass']  = material('glass',  (0.01, 0.02, 0.035), 0.10, 0.20)
+    M.clear()
+    M.update(palette(
+        keys=('white', 'dirty', 'alu', 'steel', 'gold', 'soot', 'nozzle', 'solar'),
+        density_scale={'white': 0.85, 'dirty': 0.90, 'gold': 0.85, 'solar': 0.55},
+    ))
     # Emitters light themselves at HDR values (the drive faces point away from every
     # light). Astrophage fires in the infrared, so the visible tail is deep red.
     M['emitPlate'] = material('emitPlate', (0.10, 0.09, 0.085), 0.52, 0.15,
@@ -406,6 +403,7 @@ def build_hailmary(_M):
     build_structure(root)
     build_modules(root)
     build_wings(root)
+    assign_craft_uvs(cyl_prefixes=('t0_', 't1_', 't2_', 'drum', 'mod'), bake_modifiers=True)
 
 
 build('hailmary', build_hailmary)

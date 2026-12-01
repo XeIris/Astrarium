@@ -24,6 +24,7 @@ import bmesh
 from lib import (revolve, cyl, lathe, box, torus_z, disc, empty, finish, smooth,
                  strut, bell, ogive, _obj, TAU)
 from common import build, stage, vehicle_stages
+from craft_materials import palette, assign_craft_uvs
 
 S = vehicle_stages("shuttle")
 IN = 0.0254
@@ -1277,11 +1278,28 @@ def build_srb(M, root):
     return g
 
 
-def build_shuttle(M):
+def build_shuttle(_M):
+    M = palette(
+        keys=('white', 'shuttle_blanket', 'shuttle_tiles', 'foam', 'carbon',
+              'dirty', 'alu', 'steel', 'hot', 'nozzle', 'soot'),
+        density_scale={'foam': 0.90, 'shuttle_tiles': 1.10, 'shuttle_blanket': 1.05},
+    )
+    # Orbiter uses quilted FRSI/LRSI thermal blanket white, HRSI brick black tiles,
+    # and RCC carbon-carbon trim; SRBs keep riveted aerospace white paint.
+    M_srb = dict(M)
+    M_srb['black'] = M['carbon']
+    M_orb = dict(M)
+    M_orb['white'] = M['shuttle_blanket']
+    M_orb['tiles'] = M['shuttle_tiles']
+    M_orb['black'] = M['carbon']
     root = empty('Shuttle', (0, 0, 0))
-    build_srb(M, root)
-    build_et(M, root)
-    build_orbiter(M, root)
+    build_srb(M_srb, root)
+    build_et(M_srb, root)
+    build_orbiter(M_orb, root)
+    assign_craft_uvs(
+        cyl_prefixes=('et_body', 'intertank', 'feedline', 'case', 'skirt', 'fwdskirt', 'frustum', 'cap'),
+        bake_modifiers=True,
+    )
 
 
 build('shuttle', build_shuttle)
