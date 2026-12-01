@@ -107,6 +107,8 @@ original. A loaded flight comes back bit for bit, and under power it stays withi
   Saves says which.
 - **Dropped stages** still falling, and a **deployed rover or rotorcraft**, are not saved.
   After a load the rover or rotorcraft is back aboard its lander.
+- A **vehicle at a pin** is not saved. A save made at its controls stands at the pin, on the
+  showcase's own clock.
 - A **mission in progress** is planned again from where the craft is. A **running
   program** is engaged again on the restored state, so its internal filters start
   fresh. The guidance laws are closed loops on the vehicle's own state.

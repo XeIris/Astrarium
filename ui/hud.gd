@@ -60,6 +60,8 @@ signal model_fly()
 signal panel_changed(id: String, open: bool)
 ## Settings › Developer: the switch, and the page's controls (main.dev_action).
 signal dev_toggled(on: bool)
+## Settings › Controls › Mouse: pointing a rotorcraft pulls the nose up as the mouse comes toward you.
+signal invert_y_toggled(on: bool)
 signal dev_action(action: String, arg)
 ## The lesson card's own buttons (the course UI, written elsewhere, listens).
 signal lesson_back()
@@ -157,6 +159,9 @@ var plate_a: PlateView
 var plate_b: PlateView
 ## The flight console's place along the bottom (ui/flight_console.gd lives in it).
 var flight_console_host: Control
+## A vehicle's console at a pin (ui/drive_console.gd), and its reticle over the whole frame.
+var drive_console_host: Control
+var drive_reticle_host: Control
 var tab_col: VBoxContainer
 var tab_right: HudButton
 var readout: VBoxContainer
@@ -682,6 +687,12 @@ func _build_settings() -> void:
 		reg("[data-app-icon=%s]" % icon[0], b)
 		b.pressed.connect(func(): app_icon_chosen.emit(icon[0]))
 	_note(controls, "Mouse: drag to look or orbit, scroll to zoom, click to focus an object.")
+	_h3(controls, "Mouse")
+	_note(controls, "At a pin, a rotorcraft flies where the mouse points it. Invert Y to pull the nose up as the mouse comes toward you, as a flight stick does.")
+	var inv_btn := B(controls, "Toggle", "☐ Invert mouse Y when flying", "invertYToggle")
+	inv_btn.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	m(inv_btn, 0.0, 10.0).pressed.connect(func(): invert_y_toggled.emit(not MousePrefs.invert_y))
+	_h3(controls, "Keys")
 	_note(controls, "Select a key to change it. Bindings are saved automatically. Esc always opens Settings.")
 	reg("bindingList", stack(controls))
 	m(B(controls, "Ghost", "Reset all bindings", "bindingsReset"), 0.0, 10.0).pressed.connect(func(): bindings_reset.emit())
@@ -760,6 +771,10 @@ func _find_sel(sel: String) -> Control:
 	return sels[sel][0] if sels.has(sel) else null
 
 ## Show or hide the Developer page and its tab, and tick the switch.
+func set_invert_y(on: bool) -> void:
+	set_active("invertYToggle", on)
+	set_button_text("invertYToggle", ("☑" if on else "☐") + " Invert mouse Y when flying")
+
 func set_dev_mode(on: bool) -> void:
 	dev_mode = on
 	_hide(_find_sel("[data-set=dev]"), "dev", not on)
@@ -1257,7 +1272,15 @@ func _build_showcase(b: Node) -> void:
 		var cell := _stat(fg, kv[0], kv[1])
 		# Only a sea has waves and a tide to read.
 		if kv[1] in ["ssWaves", "ssTide"]: reg(kv[1] + "Row", cell)
-	var fr := grid(on_foot, [1.0, 1.0], 6.0, 6.0, 0.0, 8.0)
+	_h3(on_foot, "Vehicles")
+	reg("scVehicleList", stack(on_foot, 0.0, 6.0))
+	m(L(on_foot, "", {"fs": 9.5, "c": T.TEXT_DIM, "lh": 1.5}, "scVehicleWhy", true), 0.0, 8.0)
+	_hide(ids.scVehicleWhy, "inline", true)
+	m(B(on_foot, "Action", "Leave the controls", "scVehicleLeave", "Stand at the pin again; the vehicle stays where you left it."), 0.0, 8.0).pressed.connect(func(): showcase_action.emit("vehicle_leave"))
+	m(B(on_foot, "Toggle", "Take the controls", "scVehicleTake", "Back to the vehicle where you left it."), 0.0, 8.0).pressed.connect(func(): showcase_action.emit("vehicle_take"))
+	_hide(ids.scVehicleLeave, "inline", true)
+	_hide(ids.scVehicleTake, "inline", true)
+	var fr := grid(on_foot, [1.0, 1.0], 6.0, 6.0, 4.0, 8.0)
 	B(fr, "Toggle", "To daylight", "scDaylight", "Turn the world until the Sun is up here. A display shift: nothing physical moves.").pressed.connect(func(): showcase_action.emit("day"))
 	B(fr, "Toggle", "Back to orbit", "scBack").pressed.connect(func(): showcase_action.emit("back"))
 	_hide(on_foot, "inline", true)
@@ -1544,6 +1567,16 @@ func _build_flight_panel() -> void:
 	flight_console_host.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(flight_console_host)
 	reg("flightConsole", flight_console_host)
+	drive_console_host = Control.new()
+	drive_console_host.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(drive_console_host)
+	reg("driveConsole", drive_console_host)
+	drive_reticle_host = Control.new()
+	drive_reticle_host.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(drive_reticle_host)
+	reg("driveReticle", drive_reticle_host)
+	_hide(drive_console_host, "drive", true)
+	_hide(drive_reticle_host, "drive", true)
 
 # tabs
 func _tab(text: String, id: String) -> HudButton:
@@ -1761,7 +1794,8 @@ func _apply_body_classes() -> void:
 	var hh := body.has("hud-hidden")
 	var ob := body.has("observatory-mode")
 	var at_desk := ob and not body.has("obs-picking")
-	for r in [scenario_panel, course_panel, lesson_card, control_panel, model_panel, xsec_panel, flight_panel, instrument_panel, tab_col, tab_right, readout, flight_console_host]:
+	for r in [scenario_panel, course_panel, lesson_card, control_panel, model_panel, xsec_panel, flight_panel, instrument_panel, tab_col, tab_right, readout, flight_console_host,
+			drive_console_host, drive_reticle_host]:
 		_hide(r, "hud", hh)
 	_hide(flight_console_host, "cls", not fl or mo)
 	# The console takes the bottom of the frame in flight.
@@ -1845,6 +1879,55 @@ func set_hud_hidden(hidden: bool) -> void:
 
 func mount(n: String) -> Control:
 	return _mounts.get(n, ids.get(n))
+
+## At a vehicle's controls: its console along the bottom, in place of the readout.
+func set_drive_console(on: bool) -> void:
+	_hide(drive_console_host, "drive", not on)
+	_hide(drive_reticle_host, "drive", not on)
+	_hide(readout, "drive", on)
+
+## The vehicles a pin offers (SurfaceTraverse.offers): a button each, and why a refused one is refused.
+func set_vehicles(rows: Array) -> void:
+	var host: Control = ids.scVehicleList
+	for c in host.get_children(): c.queue_free()
+	for key in sels.keys():
+		if str(key).begins_with("[data-vehicle="): sels.erase(key)
+	var why := []
+	for r: Dictionary in rows:
+		var content := VBoxContainer.new()
+		content.add_theme_constant_override("separation", 2)
+		var b := BoxButton.new("Craft", content, str(r.why) if not r.ok else "%s, %s. Put it down at the pin and take the controls." % [r.name, r.about])
+		var head := hbox(content, 8.0)
+		b.tint(label(head, str(r.name), {"fs": 10.5, "c": T.TEXT, "ls": 0.6}))
+		var about := label(head, str(r.about), {"fs": 9.0, "c": T.TEXT_DIM})
+		about.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		about.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		label(content, str(r.note) if r.ok else "cannot work here", {"fs": 9.0, "c": T.ACCENT_2 if r.ok else T.TEXT_DIM})
+		host.add_child(m(b, 0.0, 4.0))
+		reg("[data-vehicle=%s]" % r.key, b)
+		b.set_enabled(bool(r.ok))
+		var k: String = r.key
+		b.pressed.connect(func(): showcase_action.emit("vehicle:" + k))
+		if not r.ok:
+			# One reason for every vehicle it stops.
+			var at := -1
+			for i in why.size():
+				if why[i][1] == str(r.why): at = i
+			if at < 0: why.append([[str(r.name)], str(r.why)])
+			else: (why[at][0] as Array).append(str(r.name))
+	var lines := []
+	for w in why: lines.append("%s: %s" % [" and ".join(w[0]), w[1]] if (w[0] as Array).size() > 1 or not str(w[1]).begins_with(str(w[0][0])) else str(w[1]))
+	set_prose("scVehicleWhy", " ".join(lines))
+	_hide(ids.scVehicleWhy, "inline", why.is_empty())
+
+## Which vehicle is down at the pin ("" none) and whether you are at its controls.
+func set_vehicle_state(down: String, at_controls: bool) -> void:
+	for e in _targets("scVehicleList"):
+		for b in (e as Control).get_children():
+			if b is HudButton: (b as HudButton).set_active(false)
+	if down != "": set_active("[data-vehicle=%s]" % down, true)
+	_hide(ids.scVehicleLeave, "inline", not at_controls)
+	_hide(ids.scVehicleTake, "inline", at_controls or down == "")
 
 ## On foot, the surface's own readouts replace the pin's buttons.
 func set_surface_shown(on: bool) -> void:
@@ -2360,9 +2443,10 @@ func _process(dt: float) -> void:
 			fb.modulate.a = 1.0 - 0.55 * ease
 	# Once a frame at most: a panel's height feeds back into its width (a
 	# scrollbar), and a re-placement inside the same message flush could cycle.
-	if not _layout_pending and flight_console_host.visible and flight_console_host.get_child_count() > 0:
-		var con: Control = flight_console_host.get_child(0)
-		if absf(float(con.call("height")) - flight_console_host.size.y) > 0.5: _layout_pending = true
+	for host: Control in [flight_console_host, drive_console_host]:
+		if not _layout_pending and host.visible and host.get_child_count() > 0:
+			var con: Control = host.get_child(0)
+			if absf(float(con.call("height")) - host.size.y) > 0.5: _layout_pending = true
 	if _layout_pending:
 		_layout_all()
 
@@ -2448,6 +2532,19 @@ func _layout_all() -> void:
 		flight_console_host.position = Vector2(roundf((W - cw) * 0.5), roundf(H - 14.0 - ch))
 		flight_console_host.size = Vector2(cw, ch)
 		con.size = Vector2(cw, ch)
+	# A vehicle's console sits under the free band, clear of the control column.
+	if drive_console_host.visible and drive_console_host.get_child_count() > 0:
+		var dc: Control = drive_console_host.get_child(0)
+		var right := W - 18.0 - 300.0 - 16.0 if _shown(control_panel) else W - 20.0
+		var dw := roundf(minf(980.0, right - 20.0))
+		dc.size.x = dw
+		var dh: float = dc.call("height")
+		drive_console_host.position = Vector2(roundf(20.0 + (right - 20.0 - dw) * 0.5), roundf(H - 14.0 - dh))
+		drive_console_host.size = Vector2(dw, dh)
+		dc.size = Vector2(dw, dh)
+	drive_reticle_host.position = Vector2.ZERO
+	drive_reticle_host.size = Vector2(W, H)
+	for c: Control in drive_reticle_host.get_children(): c.size = Vector2(W, H)
 	# The column's own top and bottom edges are measured, not assumed.
 	var col_top := 18.0
 	var hud_bottom := roundf(readout.size.y) + 30.0 if _shown(readout) else 30.0

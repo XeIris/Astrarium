@@ -49,7 +49,15 @@ const VEHICLES := {"lrv": LRV, "perseverance": PERSEVERANCE}
 ## is what the values for dry sand beside it make sense as).
 const LUNAR_SOIL := {"kc": 1400.0, "kphi": 820000.0, "n": 1.0, "c": 520.0, "phi": 0.733, "K": 0.018}
 const MARS_SAND := {"kc": 572100.0, "kphi": 4915300.0, "n": 1.3, "c": 2000.0, "phi": 0.6109, "K": 0.0254}
-const SOILS := {"Moon": LUNAR_SOIL, "Mars": MARS_SAND}
+## Earth's dry sand, Bekker's Land Locomotion Laboratory values as Wong's "Theory of Ground Vehicles" (Table 2.3)
+## gives them: n 1.1, kc 0.99 kN/m^(n+1), kφ 1528.43 kN/m^(n+2), c 1.04 kPa, φ 28°. K, 2.5 cm, is an estimate for
+## loose sand.
+const DRY_SAND := {"kc": 990.0, "kphi": 1528430.0, "n": 1.1, "c": 1040.0, "phi": 0.4887, "K": 0.025}
+const SOILS := {"Moon": LUNAR_SOIL, "Mars": MARS_SAND, "Earth": DRY_SAND}
+
+## The soil a vehicle drives on at `world`: the world's measured one, or else the one the vehicle was built for.
+static func soil_for(world: String, vehicle: Dictionary) -> Dictionary:
+	return SOILS.get(world, MARS_SAND if str(vehicle.name) == "Perseverance" else LUNAR_SOIL)
 
 ## The integration step, s, and the speed under which slip is measured against this instead, m/s, for a vehicle of
 ## SLIP_TOP or more; a slower one's is in proportion to its own top speed.

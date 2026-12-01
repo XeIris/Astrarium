@@ -18,6 +18,9 @@ const KAPPA_COAX := COAX_OVER_ISOLATED / 1.4142135623730951
 const PROFILE_MU := 4.65
 ## A fixed-pitch rotor idles at this fraction of its top speed rather than stopping (an estimate).
 const IDLE := 0.1
+## The yaw split's proportional part beside its integral (4 /s): with the integral alone the yaw rate rings undamped,
+## past its top rate and on after the stick is centred (rotorcheck).
+const YAW_LEAD := 16.0
 
 ## Ingenuity, from NASA: 1.8 kg, two coaxial counter-rotating rotors of 0.605 m radius, two blades each, a
 ## blade area of 0.170 m² a rotor (solidity 0.148; Koning et al., NASA TM 2024), held at a constant 2537 rpm and
@@ -50,7 +53,25 @@ const DRAGONFLY := {
 	"cda": 0.8, "efficiency": 0.8, "avionics": 150.0, "battery_wh": 14000.0,
 	"v_max": 10.0, "climb_max": 3.0, "tilt_max": 0.35, "yaw_max": 0.3,
 }
-const VEHICLES := {"ingenuity": INGENUITY, "dragonfly": DRAGONFLY}
+## A camera quadcopter of the DJI Phantom 4 Pro's class, from DJI's specifications: 1.388 kg with its battery, rotors
+## on a 350 mm diagonal, 9450 propellers (9.4 in across, 5.0 in of pitch, taken at three quarters of the radius), a
+## 15.2 V, 89.2 Wh battery, forward vision that sees obstacles 0.7–30 m ahead, and the limits of its P-mode, which
+## holds the velocity asked as this flight software does: 50 km/h, 25° of tilt (0.436 rad), 5 m/s up and 3 down.
+## Its yaw is A-mode's 150°/s, as DJI gives none for P-mode. Estimates: the inertia, the blades' solidity and
+## airfoil (a Reynolds number near 70,000), the hubs' height, the legs, the body's drag, the motors' top speed under
+## load (80% of the Phantom 4's 800 KV at 15.2 V) and efficiency, and the camera and avionics.
+const QUADCOPTER := {
+	"name": "Quadcopter", "mass": 1.388, "inertia": Vector3(0.009, 0.014, 0.009), "size": Vector3(0.49, 0.2, 0.49),
+	"control": "rpm", "rpm_max": 9700.0, "radius": 0.1194, "solidity": 0.10, "blades": 2,
+	"cl_alpha": 5.5, "cd0": 0.02, "theta": 0.222, "cyclic_max": 0.0,
+	"rotors": [
+		{"at": Vector3(0.1237, 0.04, 0.1237), "pair": 0, "spin": 1.0}, {"at": Vector3(-0.1237, 0.04, 0.1237), "pair": 1, "spin": -1.0},
+		{"at": Vector3(0.1237, 0.04, -0.1237), "pair": 2, "spin": -1.0}, {"at": Vector3(-0.1237, 0.04, -0.1237), "pair": 3, "spin": 1.0}],
+	"legs": [Vector3(0.085, -0.11, 0.09), Vector3(-0.085, -0.11, 0.09), Vector3(0.085, -0.11, -0.09), Vector3(-0.085, -0.11, -0.09)],
+	"cda": 0.025, "efficiency": 0.75, "avionics": 12.0, "battery_wh": 89.2,
+	"v_max": 50.0 / 3.6, "climb_max": 5.0, "descent_max": 3.0, "tilt_max": 0.436, "yaw_max": 2.618, "sees_ahead": 30.0,
+}
+const VEHICLES := {"ingenuity": INGENUITY, "dragonfly": DRAGONFLY, "quadcopter": QUADCOPTER}
 
 class Rotor:
 	var at := Vector3.ZERO
@@ -98,6 +119,8 @@ var landed := true
 ## Leg compression, for drawing and checks.
 var leg_load := PackedFloat64Array()
 var _split := PackedFloat64Array()
+## 1 for a pair of one rotor.
+var _alone := PackedByteArray()
 var _acc := 0.0
 
 func _init(on_ground_: Variant, gravity: float, density: float, speed_of_sound: float, vehicle: Dictionary) -> void:
@@ -116,6 +139,8 @@ func _init(on_ground_: Variant, gravity: float, density: float, speed_of_sound: 
 	leg_load.resize(vehicle.legs.size())
 	_split.resize(_pairs())
 	_split.fill(0.0)
+	_alone.resize(_pairs())
+	for p in _pairs(): _alone[p] = 1 if rotors.filter(func(r: Rotor) -> bool: return r.pair == p).size() == 1 else 0
 
 func _upper_spin(p: int) -> float:
 	for r in rotors:
@@ -156,6 +181,30 @@ func run(dt: float) -> void:
 func heading() -> float:
 	var f := DQuat.rotate(DVec3.new(0.0, 0.0, 1.0), q)
 	return atan2(-f.x, f.z)
+
+## What a craft that sees ahead (`sees_ahead`, m) sees along its `track` (m/s over the ground) from ground at `under`:
+## Vector2(the least clearance of its centre over the ground ahead, m; the climb rate that keeps it, m/s). It climbs at
+## the rate its speed meets the highest ground it sees, so a rise does not catch up with it, and a farther drop cannot
+## pull it down onto a nearer rise. With nothing ahead higher than under it, it follows the farthest ground down.
+func seen_ahead(under: float, track: Vector2) -> Vector2:
+	var sees := float(spec.get("sees_ahead", 0.0))
+	var d := track.normalized()
+	var clear := INF
+	var top := -INF
+	var top_at := 0.0
+	var last := NAN
+	for i in [1, 2, 3]:
+		var h := float(ground.height(-(pos.x + d.x * sees * i / 3.0), pos.z + d.y * sees * i / 3.0))
+		if is_nan(h): continue
+		clear = minf(clear, pos.y - h)
+		if h > top:
+			top = h
+			top_at = sees * i / 3.0
+		last = h
+	var follow := 0.0
+	if not is_nan(under) and top > under: follow = (top - under) / top_at * track.length()
+	elif not is_nan(under) and not is_nan(last): follow = (last - under) / sees * track.length()
+	return Vector2(clear, follow)
 
 ## Height of the body's lowest leg over the ground under it, m.
 func height_above_ground() -> float:
@@ -251,6 +300,10 @@ func hover_power(weight: float) -> float:
 	for r in rotors: total += r.power
 	return total
 
+## The fastest it descends, m/s: its own where stated, else its climb rate.
+func descent_max() -> float:
+	return float(spec.get("descent_max", spec.climb_max))
+
 ## Tip Mach number of the fastest rotor.
 func tip_mach() -> float:
 	var m := 0.0
@@ -275,13 +328,20 @@ func _step() -> void:
 		var thrust_total: float = ctl.thrust
 		var tau: Vector3 = ctl.torque
 		var per := _pair_thrusts(thrust_total, tau, pairs)
+		var ks := PackedFloat64Array()
+		ks.resize(pairs)
 		for p in pairs:
 			# Yaw from the difference between a pair's upper and lower rotor torques: more on the rotor that
 			# turns against the wanted yaw, whose reaction then turns the body with it.
 			# Held at zero while the rotors are not carrying the craft, so a creep on the ground does not wind it up.
 			if thrust_total < 0.3 * mass * g: _split[p] = 0.0
 			else: _split[p] = clampf(_split[p] - _upper_spin(p) * tau.y * DT * 4.0 / maxf(thrust_total * float(spec.radius), 1e-3), -0.4, 0.4)
-			_pair_state(p, per[p], _split[p], v_axial, v_disc)
+			var lead := 0.0 if thrust_total < 0.3 * mass * g else -_upper_spin(p) * tau.y * YAW_LEAD / maxf(thrust_total * float(spec.radius), 1e-3)
+			ks[p] = clampf(_split[p] + lead, -0.4, 0.4)
+		var shares := lone_shares(per, ks)
+		for p in pairs:
+			if _alone[p]: _pair_state(p, shares[p], 0.0, v_axial, v_disc)
+			else: _pair_state(p, per[p], ks[p], v_axial, v_disc)
 		var tilt: Vector2 = ctl.cyclic
 		for r in rotors:
 			var dir := Vector3(tilt.x, 1.0, tilt.y).normalized()
@@ -342,18 +402,26 @@ func _control(up_b: DVec3, mass: float, inertia: Vector3) -> Dictionary:
 	var fwd := Vector3(-sin(hd), 0.0, cos(hd))
 	var left := Vector3(cos(hd), 0.0, sin(hd))
 	var v_want := fwd * clampf(cmd_fwd, -1.0, 1.0) * float(spec.v_max) - left * clampf(cmd_side, -1.0, 1.0) * float(spec.v_max) * 0.5
-	v_want.y = clampf(cmd_climb, -1.0, 1.0) * float(spec.climb_max)
-	# A laser altimeter, as both craft fly with: with the stick centred, hold the height over the ground
+	var down := descent_max()
+	v_want.y = clampf(cmd_climb, -1.0, 1.0) * (float(spec.climb_max) if cmd_climb > 0.0 else down)
+	# An altimeter under it, as each of these craft flies with: with the stick centred, hold the height over the ground
 	# below the centre of mass, so rising ground lifts the craft rather than meets it.
 	if on_ground and cmd_climb <= 0.0: landed = true
 	if cmd_climb > 0.0: landed = false
 	if cmd_climb != 0.0 or landed:
 		hold_agl = -1.0
 	else:
-		var below := pos.y - float(ground.height(-pos.x, pos.z))
+		var under := float(ground.height(-pos.x, pos.z))
+		var below := pos.y - under
 		if is_nan(below): below = maxf(hold_agl, 1.0)
 		if hold_agl < 0.0: hold_agl = below
-		v_want.y = clampf((hold_agl - below) * 0.8, -float(spec.climb_max), float(spec.climb_max))
+		var follow := 0.0
+		var track := Vector2(vel.x, vel.z)
+		if float(spec.get("sees_ahead", 0.0)) > 0.0 and track.length() > 0.5:
+			var seen := seen_ahead(under, track)
+			below = minf(below, seen.x)
+			follow = seen.y
+		v_want.y = clampf((hold_agl - below) * 0.8 + follow, -down, float(spec.climb_max))
 		# Where the ground rises faster than it can climb, it slows across it.
 		var keep := clampf(below / maxf(hold_agl, 1.0) * 2.0 - 1.0, 0.1, 1.0)
 		v_want.x *= keep
@@ -368,6 +436,8 @@ func _control(up_b: DVec3, mass: float, inertia: Vector3) -> Dictionary:
 	var v := vel.to_v3()
 	# On the ground a craft asked to stay down sits there; a climb command lifts it off.
 	var a := (v_want - v) * Vector3(1.2, 2.5, 1.2)
+	# It leans into its own drag too: held by the error alone, the speed falls short in thick air (rotorcheck).
+	a += v * (0.5 * rho * float(spec.cda) * v.length() / mass)
 	if landed: a = Vector3(0.0, -1.0, 0.0)
 	var want := a + Vector3(0.0, g, 0.0)
 	var tilt_max := float(spec.tilt_max)
@@ -398,6 +468,21 @@ func _control(up_b: DVec3, mass: float, inertia: Vector3) -> Dictionary:
 			clampf(tau.x / (h * tt), -float(spec.cyclic_max), float(spec.cyclic_max)))
 		tau.x = 0.0; tau.z = 0.0
 	return {"thrust": thrust, "torque": tau, "cyclic": cyc}
+
+## A rotor alone has no partner to split with: its pair's split `ks` moves thrust between the rotors that turn each way.
+## Each share is an increment on the mean, the same size on every pair and no bigger than the least loaded pair carries,
+## so alike-spinning diagonals shift together and the total, roll and pitch hold. Coaxial pairs keep `per`.
+func lone_shares(per: PackedFloat64Array, ks: PackedFloat64Array) -> PackedFloat64Array:
+	var out := per.duplicate()
+	var total := 0.0
+	var least := INF
+	for p in per.size():
+		total += per[p]
+		least = minf(least, per[p])
+	var mean := total / maxf(per.size(), 1)
+	for p in per.size():
+		if _alone[p]: out[p] = per[p] + clampf(ks[p] * mean, -least, least)
+	return out
 
 # Each pair's share of the thrust, less or more to make the roll and pitch torques with their arms.
 func _pair_thrusts(total: float, tau: Vector3, pairs: int) -> PackedFloat64Array:

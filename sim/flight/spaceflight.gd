@@ -1435,8 +1435,7 @@ func deploy_rover() -> bool:
 	var g: SurfaceGround = vessel.ground
 	var at := g.site_point(vessel, vessel.r)
 	var spec: Dictionary = Rover.VEHICLES.get(str(vessel.vehicle.rover), Rover.LRV)
-	# A world whose soil has not been measured drives on the stated one its vehicle was built for.
-	var soil: Dictionary = Rover.SOILS.get(vessel.parent.name, Rover.MARS_SAND if str(spec.name) == "Perseverance" else Rover.LUNAR_SOIL)
+	var soil: Dictionary = Rover.soil_for(vessel.parent.name, spec)
 	rover = Rover.new(Rover.SiteGround.new(g.relief.grids, g.patch_y, g.relief.radius_m, g.relief.stated != ""), float(vessel.env.gSurf), spec, soil)
 	var offset := float(vessel.vehicle.get("roverOffset", 7.0))
 	if offset > 0.0: rover.obstacles = [[Vector2(at.x, at.z), maxf(float(vessel.diameter) * 0.6, 1.0)]]

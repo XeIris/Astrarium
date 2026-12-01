@@ -1,8 +1,8 @@
 class_name RotorcraftModel
 extends RefCounted
 
-# A Rotorcraft drawn: Ingenuity or Dragonfly, procedural, in the body frame Rotorcraft flies (origin at the
-# centre of mass, y up, z ahead). Its rotors sit where the physics puts them; blades turn at a rate the eye can
+# A Rotorcraft drawn: Ingenuity, Dragonfly or the quadcopter, procedural, in the body frame Rotorcraft flies (origin
+# at the centre of mass, y up, z ahead). Its rotors sit where the physics puts them; blades turn at a rate the eye can
 # follow, with a faint disc once they are fast, since 2537 rpm strobes against any frame rate.
 
 const SHOWN_RATE := 30.0
@@ -15,8 +15,10 @@ static func build(spec: Dictionary) -> RotorcraftModel:
 	var m := RotorcraftModel.new()
 	m.group = Node3D.new()
 	m.group.name = str(spec.name)
-	if str(spec.name) == "Ingenuity": m._ingenuity(spec)
-	else: m._dragonfly(spec)
+	match str(spec.name):
+		"Ingenuity": m._ingenuity(spec)
+		"Quadcopter": m._quadcopter(spec)
+		_: m._dragonfly(spec)
 	m._rotors(spec)
 	return m
 
@@ -93,6 +95,34 @@ func _dragonfly(spec: Dictionary) -> void:
 	dish.position = Vector3(0.0, 0.62, 0.3)
 	dish.rotation = Vector3(PI, 0.0, 0.0)
 	group.add_child(dish)
+
+# A camera quadcopter: the shell, four arms out to the motors on the 350 mm diagonal, two landing legs with skids, and
+# the gimbal camera slung under the nose. Sized by eye to its class.
+func _quadcopter(spec: Dictionary) -> void:
+	var shell := _mat(Color(0.9, 0.9, 0.88), 0.0, 0.35)
+	var grey := _mat(Color(0.55, 0.56, 0.58), 0.3, 0.45)
+	var dark := _mat(Color(0.1, 0.1, 0.11), 0.2, 0.4)
+	_box(Vector3(0.11, 0.07, 0.2), Vector3(0.0, 0.0, 0.0), shell)
+	var top := MeshInstance3D.new()
+	var dome := SphereMesh.new()
+	dome.radius = 0.07; dome.height = 0.07; dome.is_hemisphere = true
+	top.mesh = dome
+	top.material_override = shell
+	top.position = Vector3(0.0, 0.035, 0.0)
+	top.scale = Vector3(0.85, 0.6, 1.4)
+	group.add_child(top)
+	for r: Dictionary in spec.rotors:
+		var hub: Vector3 = r.at
+		_rod(Vector3(hub.x * 0.25, 0.015, hub.z * 0.25), Vector3(hub.x, hub.y - 0.02, hub.z), 0.012, shell)
+		_rod(Vector3(hub.x, hub.y - 0.035, hub.z), Vector3(hub.x, hub.y - 0.002, hub.z), 0.014, grey)
+	for leg: Vector3 in spec.legs:
+		_rod(Vector3(leg.x * 0.55, -0.03, leg.z * 0.75), leg, 0.005, shell)
+	for side in [-1.0, 1.0]:
+		var foot: Vector3 = spec.legs[0]
+		_rod(Vector3(side * absf(foot.x), foot.y, absf(foot.z) + 0.02), Vector3(side * absf(foot.x), foot.y, -absf(foot.z) - 0.02), 0.006, shell)
+	_box(Vector3(0.05, 0.05, 0.045), Vector3(0.0, -0.06, 0.075), grey)
+	var lens := _rod(Vector3(0.0, -0.06, 0.095), Vector3(0.0, -0.06, 0.11), 0.014, dark)
+	lens.name = "Camera"
 
 func _rotors(spec: Dictionary) -> void:
 	var blade_m := _mat(Color(0.12, 0.12, 0.13), 0.1, 0.5)
