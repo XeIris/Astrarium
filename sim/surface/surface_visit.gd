@@ -47,6 +47,7 @@ func _arrive() -> void:
 	state.home_id = body.id
 	if not state.true_scale: stage.set_true_scale(true)
 	stage.flight.local.root.visible = true
+	stage.flight.local.set_ground_shadows(true)
 	stage.observer.fov = EYE_FOV
 	stage.set_cam_mode("surface")
 	stage.observer.elevation = 0.06
@@ -81,6 +82,7 @@ func end() -> void:
 		stage.observer.azimuth = float(_prev.get("azimuth", 0.0))
 		stage.observer.elevation = float(_prev.get("elevation", 0.25))
 		SkyModel.apply_day_gain(stage.pipe.sky_materials, 1.0)
+		stage.flight.local.set_ground_shadows(bool(stage.lighting_effects.shadows))
 		if body != null and body.viz != null: body.viz.group.visible = true
 	var viz = PlanetPin._viz(body) if body != null and body.viz != null else null
 	if viz != null and "display_turn" in viz: viz.display_turn = 0.0

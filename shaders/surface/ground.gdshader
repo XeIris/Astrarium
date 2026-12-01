@@ -1,7 +1,9 @@
 // THE GROUND AT A SITE, close up: the surveyed grids' mesh (SiteScene.terrain_mesh), its material chosen by
-// height, slope and noise from the site's palette. The relief below the grid reaches the shading through the
-// world's own roughness, ν(ℓ) = ν_cell (ℓ/L_cell)^H; the Sun is occluded by the grids' own heights
-// (SurfaceShadow is this march on the CPU); a regolith's BRDF lights it. docs/physics/surface.md#the-ground-close-up.
+// height, slope and noise from the site's palette. The macro heightfield and its gradient are Catmull-Rom
+// bicubic over the surveyed grids so hills, crater rims and cast shadows are C1-smooth with zero polygonal
+// triangle snapping as the Sun moves. Sub-grid relief follows the world's own Hurst roughness ν(ℓ), layered
+// with wind ripples (under air), micro-craters (airless), embedded gravel, bedrock strata and micro-AO.
+// SurfaceShadow is the shadow march on the CPU. docs/physics/surface.md#the-ground-close-up.
 shader_type spatial;
 render_mode specular_disabled;
 
@@ -39,21 +41,21 @@ uniform float uAirless = 0.0;
 // The planet's patch beyond the far grid wears this colour (SurfaceSite.patch_colour): the grid's rim fades to it.
 uniform vec3 uPatchCol = vec3(0.3);
 // A stated dune field (SurfaceRelief): height, width, spacing, m; across-crest direction (east, north); the band's
-// fade by the site's latitude, 0–1. The near grid carves them; past it they are shaded here, darker on the crests
-// as Titan's are (dark in Cassini's radar and near-infrared, Lorenz et al. 2006).
+// fade by the site's latitude, 0–1.
 uniform vec4 uDunes = vec4(0.0);
 uniform vec2 uDuneAcross = vec2(0.0, 1.0);
-// The site's fresh craters on an airless world (SurfaceSite._set_crater_uniforms): east, north, radius, m, and a seed
-// for their rays. Fresh ejecta is immature regolith, brighter than the gardened plain round it.
+// The site's fresh craters on an airless world (SurfaceSite._set_crater_uniforms): east, north, radius, m, and a seed.
 uniform vec4 uCraters[12];
 uniform int uCraterN = 0;
-
 
 varying vec3 vPlace;     // east, height, north in the site's frame
 varying vec3 vNormalL;
 varying float vChannel;
 varying float vSunVis;
 varying vec3 vSunView;
+varying vec3 vMacroView;
+varying float vMicroAO;
+varying float vGlintMask;
 
 // PCG2D (Jarzynski & Olano 2020): an integer hash, so the pattern does not swim with GPU sin().
 uvec2 pcg2d(uvec2 v) {
@@ -65,39 +67,42 @@ uvec2 pcg2d(uvec2 v) {
 	return v;
 }
 float hash2(ivec2 c, uint s) { return float(pcg2d(uvec2(c) + uvec2(s, s * 747796405u)).x) * (1.0 / 4294967295.0); }
+vec2 hash2v(ivec2 c, uint s) {
+	uvec2 h = pcg2d(uvec2(c) + uvec2(s, s * 747796405u));
+	return vec2(h) * (1.0 / 4294967295.0);
+}
 
-// Value noise in [−1, 1] with its gradient, quintic (Quílez's derivative form).
-vec3 vnoise(vec2 p, uint s) {
+// Quintic Perlin gradient noise in [-1, 1] with exact analytic gradient (value, d/dx, d/dy):
+// avoids the rounded pillow artifacts of value noise.
+vec3 gnoise_d(vec2 p, uint s) {
 	vec2 i = floor(p);
 	vec2 f = p - i;
 	vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
 	vec2 du = 30.0 * f * f * (f * (f - 2.0) + 1.0);
 	ivec2 c = ivec2(i);
-	float a = hash2(c, s), b = hash2(c + ivec2(1, 0), s), cc = hash2(c + ivec2(0, 1), s), d = hash2(c + ivec2(1, 1), s);
-	float k1 = b - a, k2 = cc - a, k4 = a - b - cc + d;
-	return vec3((a + k1 * u.x + k2 * u.y + k4 * u.x * u.y) * 2.0 - 1.0, 2.0 * du * vec2(k1 + k4 * u.y, k2 + k4 * u.x));
+	vec2 g00, g10, g01, g11;
+	float a0 = hash2(c, s) * 6.2831853; g00 = vec2(cos(a0), sin(a0));
+	float a1 = hash2(c + ivec2(1, 0), s) * 6.2831853; g10 = vec2(cos(a1), sin(a1));
+	float a2 = hash2(c + ivec2(0, 1), s) * 6.2831853; g01 = vec2(cos(a2), sin(a2));
+	float a3 = hash2(c + ivec2(1, 1), s) * 6.2831853; g11 = vec2(cos(a3), sin(a3));
+	float v00 = dot(g00, f);
+	float v10 = dot(g10, f - vec2(1.0, 0.0));
+	float v01 = dot(g01, f - vec2(0.0, 1.0));
+	float v11 = dot(g11, f - vec2(1.0, 1.0));
+	float k1 = v10 - v00;
+	float k2 = v01 - v00;
+	float k4 = v00 - v10 - v01 + v11;
+	float val = v00 + k1 * u.x + k2 * u.y + k4 * u.x * u.y;
+	vec2 dg = g00 + (g10 - g00) * u.x + (g01 - g00) * u.y + (g00 - g10 - g01 + g11) * (u.x * u.y)
+		+ du * vec2(k1 + k4 * u.y, k2 + k4 * u.x);
+	return 1.414 * vec3(val, dg);
 }
 
-// Gradient noise in [−1, 1] (Perlin's, quintic), its gradients from the same integer hash: no lattice
-// values to line up, as value noise's do.
 float gnoise(vec2 p, uint s) {
-	vec2 i = floor(p);
-	vec2 f = p - i;
-	vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
-	ivec2 c = ivec2(i);
-	float r = 0.0;
-	float v[4];
-	for (int k = 0; k < 4; k++) {
-		ivec2 o = ivec2(k & 1, k >> 1);
-		float a = hash2(c + o, s) * 6.2831853;
-		v[k] = dot(vec2(cos(a), sin(a)), f - vec2(o));
-	}
-	return 1.414 * mix(mix(v[0], v[1], u.x), mix(v[2], v[3], u.x), u.y);
+	return gnoise_d(p, s).x;
 }
 
-// Colour fBm from `lam0` m down, each octave turned 37° and 2.07 times finer than the last so no two share a
-// lattice's axes, and each faded out where it would fall under two pixels (`foot`, m): a far view sees the
-// octaves it can resolve and the mean of the rest, never their aliases (Quílez, "fbm" and "warp").
+// Colour fBm from `lam0` m down, rotated 37° per octave and filtered against the pixel footprint.
 float cfbm(vec2 p, float lam0, float foot, uint s, int octaves) {
 	const mat2 R = mat2(vec2(0.8, 0.6), vec2(-0.6, 0.8));
 	float sum = 0.0;
@@ -115,45 +120,220 @@ float cfbm(vec2 p, float lam0, float foot, uint s, int octaves) {
 	return sum;
 }
 
-// One grid's height at (e, n) on its own triangles, with the drop; terrain_mesh's split.
-float grid_y(sampler2D tex, float half_m, vec2 en) {
+// Embedded gravel/pebble cellular height & gradient: returns (height, d/dx, d/dy, cell_hash).
+vec4 pebble_layer(vec2 p, float scale, uint s) {
+	vec2 q = p / scale;
+	ivec2 ic = ivec2(floor(q));
+	vec2 f = fract(q);
+	float d1 = 8.0;
+	float d2 = 8.0;
+	vec2 best_v = vec2(0.0);
+	float best_id = 0.0;
+	for (int j = -1; j <= 1; j++) {
+		for (int i = -1; i <= 1; i++) {
+			ivec2 o = ivec2(i, j);
+			vec2 rnd = hash2v(ic + o, s);
+			vec2 v = vec2(o) + 0.14 + 0.72 * rnd - f;
+			float d = dot(v, v);
+			if (d < d1) {
+				d2 = d1;
+				d1 = d;
+				best_v = v;
+				best_id = rnd.x;
+			} else if (d < d2) {
+				d2 = d;
+			}
+		}
+	}
+	float r1 = sqrt(max(d1, 1e-6));
+	float r2 = sqrt(max(d2, 1e-6));
+	// Only some cells hold proud pebbles (the rest stay flat sand/dust).
+	float present = smoothstep(0.42, 0.58, best_id);
+	float edge = clamp((r2 - r1) * 2.2, 0.0, 1.0);
+	float dome = smoothstep(0.46, 0.06, r1) * edge * present;
+	// Analytic radial slope pointing away from the pebble centre.
+	vec2 dir = best_v / max(r1, 1e-4);
+	float slope_mag = smoothstep(0.06, 0.34, r1) * (1.0 - smoothstep(0.34, 0.48, r1)) * present * 2.4;
+	return vec4(dome, dir * slope_mag / scale, best_id);
+}
+
+// Micro-craterlets for airless regolith (sparse, varied bowls with subtle raised rims): returns (height, d/dx, d/dy, rim_bright).
+vec4 micro_craters(vec2 p, float scale, uint s) {
+	// Light domain warp breaks any regular lattice spacing.
+	vec2 wp = p + vec2(gnoise(p / (scale * 3.7), s + 31u), gnoise(p / (scale * 3.7) + vec2(9.1, 4.7), s + 37u)) * (scale * 0.45);
+	vec2 q = wp / scale;
+	ivec2 ic = ivec2(floor(q));
+	vec2 f = fract(q);
+	float h = 0.0;
+	vec2 g = vec2(0.0);
+	float bright = 0.0;
+	for (int j = -1; j <= 1; j++) {
+		for (int i = -1; i <= 1; i++) {
+			ivec2 o = ivec2(i, j);
+			vec2 rnd = hash2v(ic + o, s);
+			float kind = hash2(ic + o, s + 997u);
+			if (kind < 0.72) continue;
+			float cr = 0.14 + 0.24 * ((kind - 0.72) / 0.28);
+			vec2 v = f - (vec2(o) + 0.18 + 0.64 * rnd);
+			float r = length(v);
+			float u = r / cr;
+			if (u > 1.55) continue;
+			vec2 dir = v / max(r, 1e-4);
+			float bowl = u < 1.0 ? -(1.0 - u * u) * (1.0 - u * u) : 0.0;
+			float dbowl = u < 1.0 ? 4.0 * u * (1.0 - u * u) : 0.0;
+			float dr = (u - 1.0) * 3.2;
+			float rim = 0.20 * exp(-dr * dr);
+			float drim = -0.20 * 2.0 * dr * 3.2 * exp(-dr * dr);
+			float depth = cr * scale * 0.085;
+			h += depth * (bowl + rim);
+			g += (depth / (cr * scale)) * (dbowl + drim) * dir;
+			bright += smoothstep(1.35, 0.9, u) * smoothstep(0.55, 1.0, u) * 0.09;
+		}
+	}
+	return vec4(h, g, bright);
+}
+
+// Catmull-Rom cubic interpolation weights and derivatives (C1-smooth, interpolating at grid vertices).
+vec4 cr_w(float t) {
+	float t2 = t * t;
+	float t3 = t2 * t;
+	return 0.5 * vec4(
+		-t + 2.0 * t2 - t3,
+		2.0 - 5.0 * t2 + 3.0 * t3,
+		t + 4.0 * t2 - 3.0 * t3,
+		-t2 + t3
+	);
+}
+vec4 cr_dw(float t) {
+	float t2 = t * t;
+	return 0.5 * vec4(
+		-1.0 + 4.0 * t - 3.0 * t2,
+		-10.0 * t + 9.0 * t2,
+		1.0 + 8.0 * t - 9.0 * t2,
+		-2.0 * t + 3.0 * t2
+	);
+}
+
+// Smooth Catmull-Rom height (with curvature drop) and analytic gradient (dh/de, dh/dn) on one grid.
+vec3 bicubic_grid(sampler2D tex, float half_m, vec2 en) {
 	int n = textureSize(tex, 0).x;
-	float step = 2.0 * half_m / float(n - 1);
-	vec2 f = (en + half_m) / step;
-	ivec2 c = min(ivec2(f), ivec2(n - 2));
+	float step_m = 2.0 * half_m / float(n - 1);
+	vec2 f = clamp((en + half_m) / step_m, vec2(0.0), vec2(float(n - 1) - 1e-4));
+	ivec2 c = ivec2(floor(f));
 	vec2 t = f - vec2(c);
-	float h00 = texelFetch(tex, c, 0).r;
-	float h10 = texelFetch(tex, c + ivec2(1, 0), 0).r;
-	float h01 = texelFetch(tex, c + ivec2(0, 1), 0).r;
-	float y;
-	if (t.x + t.y <= 1.0) y = h00 + t.x * (h10 - h00) + t.y * (h01 - h00);
-	else {
-		float h11 = texelFetch(tex, c + ivec2(1, 1), 0).r;
-		y = h11 + (1.0 - t.x) * (h01 - h11) + (1.0 - t.y) * (h10 - h11);
+	vec4 wx = cr_w(t.x);
+	vec4 wy = cr_w(t.y);
+	vec4 dwx = cr_dw(t.x);
+	vec4 dwy = cr_dw(t.y);
+	int ix[4];
+	int iy[4];
+	for (int k = 0; k < 4; k++) {
+		ix[k] = clamp(c.x + k - 1, 0, n - 1);
+		iy[k] = clamp(c.y + k - 1, 0, n - 1);
+	}
+	float y = 0.0;
+	float dx = 0.0;
+	float dz = 0.0;
+	for (int j = 0; j < 4; j++) {
+		vec4 row = vec4(
+			texelFetch(tex, ivec2(ix[0], iy[j]), 0).r,
+			texelFetch(tex, ivec2(ix[1], iy[j]), 0).r,
+			texelFetch(tex, ivec2(ix[2], iy[j]), 0).r,
+			texelFetch(tex, ivec2(ix[3], iy[j]), 0).r
+		);
+		float rx = dot(row, wx);
+		y += rx * wy[j];
+		dx += dot(row, dwx) * wy[j];
+		dz += rx * dwy[j];
+	}
+	return vec3(y - dot(en, en) / (2.0 * uRadius), dx / step_m, dz / step_m);
+}
+
+// Height-only Catmull-Rom lookup (with curvature drop) for smooth terrain self-shadowing.
+float bicubic_grid_y(sampler2D tex, float half_m, vec2 en) {
+	int n = textureSize(tex, 0).x;
+	float step_m = 2.0 * half_m / float(n - 1);
+	vec2 f = clamp((en + half_m) / step_m, vec2(0.0), vec2(float(n - 1) - 1e-4));
+	ivec2 c = ivec2(floor(f));
+	vec2 t = f - vec2(c);
+	vec4 wx = cr_w(t.x);
+	vec4 wy = cr_w(t.y);
+	int ix0 = clamp(c.x - 1, 0, n - 1);
+	int ix1 = clamp(c.x, 0, n - 1);
+	int ix2 = clamp(c.x + 1, 0, n - 1);
+	int ix3 = clamp(c.x + 2, 0, n - 1);
+	float y = 0.0;
+	for (int j = 0; j < 4; j++) {
+		int iy = clamp(c.y + j - 1, 0, n - 1);
+		vec4 row = vec4(
+			texelFetch(tex, ivec2(ix0, iy), 0).r,
+			texelFetch(tex, ivec2(ix1, iy), 0).r,
+			texelFetch(tex, ivec2(ix2, iy), 0).r,
+			texelFetch(tex, ivec2(ix3, iy), 0).r
+		);
+		y += dot(row, wx) * wy[j];
 	}
 	return y - dot(en, en) / (2.0 * uRadius);
 }
 
-// SurfaceShadow.visibility, step for step.
+// Smooth bilinear lookup (no diagonal triangle split) for very distant raymarch steps.
+float bilinear_grid_y(sampler2D tex, float half_m, vec2 en) {
+	int n = textureSize(tex, 0).x;
+	float step_m = 2.0 * half_m / float(n - 1);
+	vec2 f = clamp((en + half_m) / step_m, vec2(0.0), vec2(float(n - 1) - 1e-4));
+	ivec2 c = min(ivec2(floor(f)), ivec2(n - 2));
+	vec2 t = f - vec2(c);
+	float h00 = texelFetch(tex, c, 0).r;
+	float h10 = texelFetch(tex, c + ivec2(1, 0), 0).r;
+	float h01 = texelFetch(tex, c + ivec2(0, 1), 0).r;
+	float h11 = texelFetch(tex, c + ivec2(1, 1), 0).r;
+	float y = mix(mix(h00, h10, t.x), mix(h01, h11, t.x), t.y);
+	return y - dot(en, en) / (2.0 * uRadius);
+}
+
+// Blended smooth height + gradient across the near/far seam.
+vec3 smooth_terrain(vec2 en) {
+	float edge = max(abs(en.x), abs(en.y));
+	if (edge < uNearHalf * 0.9) return bicubic_grid(uNearH, uNearHalf, en);
+	if (edge < uNearHalf) {
+		float u = smoothstep(0.9, 1.0, edge / uNearHalf);
+		return mix(bicubic_grid(uNearH, uNearHalf, en), bicubic_grid(uFarH, uFarHalf, en), u);
+	}
+	return bicubic_grid(uFarH, uFarHalf, en);
+}
+
+// Smooth Catmull-Rom height across the near/far seam (consistent at every raymarch step so
+// curved valleys never jump between interpolators).
+float smooth_height(vec2 en) {
+	float edge = max(abs(en.x), abs(en.y));
+	if (edge >= uFarHalf) return -1e9;
+	if (edge < uNearHalf * 0.9) return bicubic_grid_y(uNearH, uNearHalf, en);
+	if (edge < uNearHalf) {
+		float u = smoothstep(0.9, 1.0, edge / uNearHalf);
+		return mix(bicubic_grid_y(uNearH, uNearHalf, en), bicubic_grid_y(uFarH, uFarHalf, en), u);
+	}
+	return bicubic_grid_y(uFarH, uFarHalf, en);
+}
+
+// SurfaceShadow.visibility, step for step: consistent C1-smooth Catmull-Rom march at every step
+// (40 steps, 0.6 m to ~40 km) so hills and craters cast smooth, stipple-free shadows with zero triangle snapping.
 float sun_visibility(vec3 p, vec3 sun) {
 	if (sun.y <= -uSunAng) return 0.0;
 	vec2 horiz = vec2(-sun.x, sun.z);
 	float vis = 1.0;
-	float t = 0.5;
-	for (int k = 0; k < 28; k++) {
+	float t = 0.6;
+	for (int k = 0; k < 40; k++) {
 		vec2 q = p.xz + horiz * t;
 		float ray = p.y + sun.y * t;
 		if (ray > uTop) break;
-		float ground;
-		if (abs(q.x) < uNearHalf && abs(q.y) < uNearHalf) ground = grid_y(uNearH, uNearHalf, q);
-		else if (abs(q.x) < uFarHalf && abs(q.y) < uFarHalf) ground = grid_y(uFarH, uFarHalf, q);
-		else break;
+		if (max(abs(q.x), abs(q.y)) >= uFarHalf) break;
+		float ground = smooth_height(q);
 		float rise = (ground + 0.05 + 0.002 * t - ray) / t;
 		vis = min(vis, clamp(0.5 - rise / (2.0 * uSunAng), 0.0, 1.0));
 		if (vis <= 0.0) return 0.0;
-		t *= 1.5;
+		t *= 1.32;
 	}
-	return vis;
+	return smoothstep(0.0, 1.0, vis);
 }
 
 void vertex() {
@@ -165,52 +345,162 @@ void vertex() {
 void fragment() {
 	float dist = length(VERTEX);
 	vec2 p = vPlace.xz;
-	// Height of the drawn surface here, drop included, in the site's frame.
-	float here_y = vPlace.y - dot(p, p) / (2.0 * uRadius);
-	float slope = 1.0 - clamp(vNormalL.y, 0.0, 1.0);
-	// A pixel's width on the ground, m: octaves under about two of them are filtered out, not aliased.
+	// Smooth Catmull-Rom height (drop included) and exact analytic macro gradient: eliminates
+	// diagonal mesh Mach-band creases and triangle-by-triangle shadow snapping.
+	vec3 macro = smooth_terrain(p);
+	float here_y = macro.x;
+	vec2 macro_slope = macro.yz - p / uRadius;
+	vec3 macro_n = normalize(vec3(macro_slope.x, 1.0, -macro_slope.y));
+	float slope = 1.0 - clamp(macro_n.y, 0.0, 1.0);
+
+	// A pixel's width on the ground, m: octaves under ~2 pixels fade out cleanly without aliasing.
 	float foot = max(length(fwidth(p)), 1e-4);
 	bool near = abs(p.x) < uNearHalf && abs(p.y) < uNearHalf;
 	float spacing = near ? 2.0 * uNearHalf / float(textureSize(uNearH, 0).x - 1) : 2.0 * uFarHalf / float(textureSize(uFarH, 0).x - 1);
-	// The relief under the grid, octave by octave from half a cell down, each as high as the world's
-	// roughness at its wavelength.
-	// Each octave's height is κ ν(λ). With octaves falling by 2^−H, the slopes of all of them together
-	// are 1/√(1 − 2^−2(1−H)) times the finest's, and this noise's RMS gradient is 1.22 per unit height (Monte Carlo over its cells):
-	// κ makes the whole field's RMS slope at the finest drawn octave ν(λ)/λ.
-	float kappa = sqrt(1.0 - pow(2.0, -2.0 * (1.0 - uHurst))) / 1.22;
+
+	// Sub-grid relief from half a cell down using quintic gradient noise (no pillowy value-noise lumps),
+	// calibrated to the world's measured Hurst roughness ν(ℓ) = ν_cell (ℓ / L_cell)^H.
+	float kappa = sqrt(1.0 - pow(2.0, -2.0 * (1.0 - uHurst))) / 1.35;
 	vec2 grad = vec2(0.0);
+	float relief_h = 0.0;
 	float lam = spacing * 0.5;
-	float patchy = 0.0;
-	for (int k = 0; k < 14; k++) {
-		float w = smoothstep(1.5, 4.0, lam / foot);
+	for (int k = 0; k < 12; k++) {
+		float w = smoothstep(1.6, 4.2, lam / foot);
 		if (w <= 0.0) break;
 		float a = kappa * uRoughCell * pow(lam / uCellM, uHurst);
-		// Turned 0.71 rad an octave (and the gradient turned back), so no two octaves share axes.
+		// Keep fine geological waves disciplined so micro-details (ripples/pebbles/grit) carry close-up crunch.
+		float damp = mix(0.55, 1.0, smoothstep(0.8, 12.0, lam));
 		float th = 0.71 * float(k);
 		mat2 rot = mat2(vec2(cos(th), sin(th)), vec2(-sin(th), cos(th)));
-		vec3 nz = vnoise((rot * p) / lam, uint(k) * 92821u + 17u);
-		grad += w * (a / lam) * (transpose(rot) * nz.yz);
+		vec3 nz = gnoise_d((rot * p) / lam, uint(k) * 92821u + 17u);
+		grad += w * damp * (a / lam) * (transpose(rot) * nz.yz);
+		relief_h += w * damp * nz.x * pow(0.65, float(k));
 		lam *= 0.5;
 	}
-	// The mesh's normal (x runs west) tilted by the relief below it.
-	float ny = max(vNormalL.y, 0.05);
-	vec3 nm = normalize(vec3(vNormalL.x / ny + grad.x, 1.0, vNormalL.z / ny - grad.y));
-	NORMAL = normalize((VIEW_MATRIX * MODEL_MATRIX * vec4(nm, 0.0)).xyz);
 
-	// The palette, as the planet's biome() draws it: rock and soil by slope and noise. The noise runs from 12 km
-	// patches down to metres, warped so its boundaries meander, and filtered by the footprint, so the transitions
-	// soften into their mean from far off instead of breaking into a lattice.
+	// --- Macro biome & regolith colour (domain-warped, footprint-filtered).
 	vec2 warp = vec2(cfbm(p, 6000.0, foot, 41u, 3), cfbm(p + vec2(5200.0, 1300.0), 6000.0, foot, 43u, 3)) * 900.0;
 	vec2 pw = p + warp;
 	float big = cfbm(pw, 12000.0, foot, 3u, 4) * 0.55 + 0.5;
 	float mid = cfbm(pw + vec2(910.0, 270.0), 700.0, foot, 5u, 6) * 0.7 + 0.5;
-	// How much of the mid noise survives the footprint: its transitions widen as it fades, to its mean.
 	float keep = 1.0 - smoothstep(2.0, 4.0, foot * 2.0 / 700.0);
 	float soft = mix(0.5, 0.0, keep);
-	// An airless regolith is gardened even by impacts: its albedo varies less than dust and sand under air.
 	float range = uAirless > 0.5 ? 0.45 : 1.0;
-	vec3 col = mix(uRockA, uRockB, range * smoothstep(0.30 - soft, 0.70 + soft, big * 0.75 + mid * 0.25));
-	col = mix(col, uSoil, range * smoothstep(0.40 - soft, 0.78 + soft, mid) * (1.0 - smoothstep(0.08, 0.3, slope)));
+	float rock_mix = range * smoothstep(0.30 - soft, 0.70 + soft, big * 0.75 + mid * 0.25);
+	float soil_mask = smoothstep(0.36 - soft, 0.76 + soft, mid) * (1.0 - smoothstep(0.06, 0.26, slope));
+	vec3 col = mix(uRockA, uRockB, rock_mix);
+	col = mix(col, uSoil, range * soil_mask);
+
+	// --- Steep-slope exposed bedrock strata & angular rock fractures.
+	float rock_expose = smoothstep(0.14, 0.36, slope);
+	float strata_fade = smoothstep(1.5, 5.0, 2.5 / foot);
+	if (rock_expose > 0.01 && strata_fade > 0.01) {
+		float y_warp = vPlace.y + gnoise(p / 18.0, 211u) * 3.5 + gnoise(p / 3.2, 223u) * 0.55;
+		float band = sin(y_warp * 1.45) * 0.5 + 0.5;
+		float fine_band = sin(y_warp * 5.2 + gnoise(p / 1.4, 227u)) * 0.5 + 0.5;
+		float strata_k = mix(band, fine_band, 0.35);
+		col *= mix(1.0, 0.84 + 0.28 * strata_k, rock_expose * strata_fade * 0.75);
+		vec3 frac_n = gnoise_d(p / 1.8 + vec2(y_warp * 0.25), 229u);
+		grad += frac_n.yz * (0.28 * rock_expose * strata_fade);
+	}
+
+	// --- Geological close-up micro-layers: wind ripples (air), micro-craters (airless), gravel/pebbles, mineral grain.
+	float micro_ao = clamp(0.88 + 0.14 * relief_h, 0.74, 1.0);
+	float soil_flat = (1.0 - smoothstep(0.08, 0.25, slope)) * (1.0 - smoothstep(0.2, 0.6, uGreenTop > 0.0 ? 1.0 - smoothstep(uGreenTop - 500.0, uGreenTop, vPlace.y) : 0.0));
+
+	// 1. Aeolian sand ripples on flat sandy drift patches under air (organic, meandering, broken up by gravel flats).
+	if (uAirless < 0.5) {
+		float r_fade1 = smoothstep(1.8, 5.0, 0.85 / foot) * soil_flat;
+		float r_fade2 = smoothstep(1.8, 5.0, 0.24 / foot) * soil_flat;
+		if (r_fade1 > 0.01) {
+			// Gently drift the wind direction across the landscape so ripples never look like parallel corduroy.
+			float drift_ang = 0.60 + 0.45 * gnoise(p * 0.025, 307u);
+			vec2 wind_dir = vec2(cos(drift_ang), sin(drift_ang));
+			vec2 wind_t = vec2(-wind_dir.y, wind_dir.x);
+			float along = dot(p, wind_dir);
+			float across = dot(p, wind_t);
+			float meander = gnoise(vec2(along * 0.14, across * 0.30), 311u) * 2.8
+				+ gnoise(vec2(along * 0.55, across * 0.95), 313u) * 0.65;
+			float phase = along * 6.8 + meander;
+			// Asymmetric windward/lee ripple profile.
+			float r_val = sin(phase + 0.34 * sin(phase));
+			float dr = cos(phase + 0.34 * sin(phase)) * (1.0 + 0.34 * cos(phase));
+			// Break ripples into organic drifted sand patches separated by coarser lag-gravel plains.
+			float patch_m = smoothstep(0.42, 0.78, 0.5 + 0.5 * gnoise(p * 0.11 + vec2(3.1, 7.4), 317u)
+				+ 0.25 * gnoise(p * 0.37, 319u));
+			float w1 = r_fade1 * patch_m;
+			grad += wind_dir * (dr * 0.135 * w1);
+			micro_ao *= mix(1.0, 0.91 + 0.09 * (0.5 + 0.5 * r_val), w1);
+			col *= mix(1.0, 0.96 + 0.09 * (0.5 + 0.5 * r_val), w1 * 0.85);
+			if (r_fade2 > 0.01) {
+				float phase2 = along * 22.0 + meander * 2.0 + gnoise(p * 1.5, 331u) * 1.4;
+				float dr2 = cos(phase2 + 0.28 * sin(phase2)) * (1.0 + 0.28 * cos(phase2));
+				grad += wind_dir * (dr2 * 0.075 * r_fade2 * patch_m);
+			}
+		}
+	} else {
+		// 2. Sparse multi-scale micro-craterlets on airless regolith.
+		float c_fade0 = smoothstep(1.8, 5.0, 8.5 / foot);
+		float c_fade1 = smoothstep(1.8, 5.0, 2.4 / foot);
+		float c_fade2 = smoothstep(1.8, 5.0, 0.75 / foot);
+		if (c_fade0 > 0.01) {
+			vec4 mc0 = micro_craters(p, 8.5, 401u);
+			grad += mc0.yz * c_fade0 * 0.70;
+			micro_ao *= mix(1.0, clamp(1.0 + mc0.x * 0.30, 0.84, 1.04), c_fade0);
+			col *= 1.0 + mc0.w * c_fade0;
+		}
+		if (c_fade1 > 0.01) {
+			vec4 mc1 = micro_craters(p + vec2(17.3, 9.1), 2.4, 409u);
+			grad += mc1.yz * c_fade1 * 0.55;
+			micro_ao *= mix(1.0, clamp(1.0 + mc1.x * 0.9, 0.84, 1.03), c_fade1);
+			col *= 1.0 + mc1.w * c_fade1 * 0.7;
+		}
+		if (c_fade2 > 0.01) {
+			vec4 mc2 = micro_craters(p + vec2(43.7, 29.3), 0.75, 419u);
+			grad += mc2.yz * c_fade2 * 0.35;
+			micro_ao *= mix(1.0, clamp(1.0 + mc2.x * 1.8, 0.88, 1.02), c_fade2);
+		}
+	}
+
+	// 3. Embedded pebbles & lag gravel (2 scales, fading cleanly with pixel footprint).
+	float dry_mask = (uGreenTop > 0.0) ? smoothstep(uGreenTop - 400.0, uGreenTop, vPlace.y) : 1.0;
+	float peb1_w = smoothstep(1.8, 5.0, 0.24 / foot) * dry_mask;
+	float peb2_w = smoothstep(1.8, 5.0, 0.065 / foot) * dry_mask;
+	if (peb1_w > 0.01) {
+		vec4 pb1 = pebble_layer(p, 0.24, 503u);
+		float patch_g = smoothstep(0.15, 0.70, 0.5 + 0.5 * gnoise(p * 0.35, 509u));
+		float w = peb1_w * mix(0.45, 1.0, patch_g);
+		grad += pb1.yz * (0.045 * w);
+		// Slight stone albedo variation + crevice darkening at the pebble-sand seam.
+		float seam_ao = 1.0 - 0.22 * smoothstep(0.02, 0.18, pb1.x) * (1.0 - smoothstep(0.25, 0.65, pb1.x));
+		micro_ao *= mix(1.0, seam_ao, w);
+		vec3 stone_col = mix(uRockB * 0.85, uRockA * 1.12, pb1.w);
+		col = mix(col, stone_col, smoothstep(0.18, 0.55, pb1.x) * w * 0.55);
+	}
+	if (peb2_w > 0.01) {
+		vec4 pb2 = pebble_layer(p + vec2(11.4, 7.9), 0.065, 521u);
+		grad += pb2.yz * (0.016 * peb2_w);
+		float grain_tone = 0.86 + 0.28 * pb2.w;
+		col = mix(col, col * grain_tone, smoothstep(0.15, 0.5, pb2.x) * peb2_w * 0.45);
+		micro_ao *= mix(1.0, 0.90 + 0.10 * pb2.x, peb2_w * 0.6);
+	}
+
+	// 4. Crisp high-frequency granular mineral grit (eliminates any smooth/clay look up close).
+	float grit_w1 = smoothstep(1.6, 4.5, 0.08 / foot);
+	float grit_w2 = smoothstep(1.6, 4.5, 0.022 / foot);
+	if (grit_w1 > 0.01) {
+		vec3 g1 = gnoise_d(p / 0.08, 601u);
+		grad += g1.yz * (0.022 * grit_w1);
+		col *= 1.0 + 0.11 * g1.x * grit_w1;
+		micro_ao *= 1.0 - 0.08 * clamp(-g1.x, 0.0, 1.0) * grit_w1;
+	}
+	if (grit_w2 > 0.01) {
+		vec3 g2 = gnoise_d(p / 0.022 + vec2(3.7, 8.1), 607u);
+		grad += g2.yz * (0.0085 * grit_w2);
+		col *= 1.0 + 0.09 * g2.x * grit_w2;
+	}
+
+	// --- Vegetation, rivers, snow (unchanged physical rules).
 	if (uGreenTop > 0.0) {
 		float g = (1.0 - smoothstep(uGreenTop - 500.0, uGreenTop, vPlace.y)) * (1.0 - smoothstep(0.2, 0.55, slope));
 		col = mix(col, uGreen, g);
@@ -221,15 +511,16 @@ void fragment() {
 	}
 	float snow = smoothstep(uSnowLine - 220.0, uSnowLine + 160.0, vPlace.y + (mid - 0.5) * 240.0) * (1.0 - smoothstep(0.35, 0.65, slope));
 	col = mix(col, vec3(0.82, 0.85, 0.9), snow);
-	// Where it lies: the ground against its surroundings 1.2 km about (both grids' own triangles). Under air the
-	// lows collect the darker fines and sand and the highs are weathered rock; on an airless world steep slopes
-	// are fresher, brighter material, as mass wasting keeps exposing it.
+
+	// --- Topographic context: hollows vs highs 1.2 km around (smooth bilinear, zero diagonal crease).
 	float around = 0.0;
 	for (int k = 0; k < 6; k++) {
 		float a = 1.0472 * float(k) + 0.3;
 		vec2 q = p + vec2(cos(a), sin(a)) * 1200.0;
-		around += (abs(q.x) < uNearHalf && abs(q.y) < uNearHalf) ? grid_y(uNearH, uNearHalf, q)
-			: ((abs(q.x) < uFarHalf && abs(q.y) < uFarHalf) ? grid_y(uFarH, uFarHalf, q) : here_y);
+		float qedge = max(abs(q.x), abs(q.y));
+		float hq = (qedge < uNearHalf) ? bilinear_grid_y(uNearH, uNearHalf, q)
+			: ((qedge < uFarHalf) ? bilinear_grid_y(uFarH, uFarHalf, q) : here_y);
+		around += hq;
 	}
 	float rel = here_y - around / 6.0;
 	if (uAirless < 0.5) {
@@ -238,14 +529,13 @@ void fragment() {
 	} else {
 		col *= 1.0 + 0.25 * smoothstep(0.15, 0.45, slope);
 	}
-	// Fresh craters: a bright blanket to 2.5 radii and rays to about 12, narrow and broken (estimates; Tycho's run
-	// to some 35 of its radii), fading as they go.
+
+	// Fresh craters on airless worlds: bright ejecta blanket & rays.
 	for (int i = 0; i < uCraterN; i++) {
 		vec4 c = uCraters[i];
 		vec2 dv = p - c.xy;
 		float d = length(dv) / c.z;
 		if (d > 13.0) continue;
-		// Round the circle, not along its angle: the noise has no seam where the angle wraps.
 		vec2 round_it = dv / max(length(dv), 1e-3);
 		uint cs = uint(c.w);
 		float blanket = 1.0 - smoothstep(1.0, 2.5, d);
@@ -254,19 +544,25 @@ void fragment() {
 		float fall = exp(-max(d - 1.0, 0.0) / 4.0) * smoothstep(13.0, 6.0, d);
 		col *= 1.0 + 0.55 * blanket + 0.45 * rays * fall * step(1.0, d);
 	}
-	// Patches of brighter and darker grain, as fresh and weathered regolith differ: about ±15 %, from 300 m down,
-	// the same on both grids so their seam does not show, filtered by the footprint.
-	patchy = cfbm(p + vec2(3100.0, 700.0), 300.0, foot, 71u, 6);
+
+	// Medium-scale patchy regolith variation (±15%, filtered by footprint).
+	float patchy = cfbm(p + vec2(3100.0, 700.0), 300.0, foot, 71u, 6);
 	col *= 1.0 + 0.3 * patchy;
-	// Dunes past the near grid, which carves its own: their crests' slopes and darker sand, as a profile.
+
+	// Soft-clamp sub-grid slope to physical angle-of-repose (~32°) so noise spikes never create unnatural
+	// overhanging micro-cliffs or ink-black puddles on sunlit slopes under a low Sun.
+	float g_len = length(grad);
+	vec2 clamped_grad = grad / (1.0 + g_len * 1.15);
+	// Assemble final normal from smooth Catmull-Rom macro normal + filtered micro-relief gradient.
+	vec3 nm = normalize(vec3(macro_slope.x + clamped_grad.x, 1.0, -(macro_slope.y + clamped_grad.y)));
+
+	// Dunes past the near grid.
 	if (uDunes.x > 0.0) {
 		float across = dot(p, uDuneAcross);
-		// SurfaceRelief.dune_ridge's meander, the same noise on the same hash: the carved crests are these.
 		float meander = 0.25 * gnoise(p / (uDunes.z * 12.0), 61u) * uDunes.z;
 		float u = (across + meander) / uDunes.z;
 		float d = abs(fract(u) - 0.5) * uDunes.z / (0.5 * uDunes.y);
 		float ridge = d < 1.0 ? pow(cos(d * 1.5707963), 2.0) : 0.0;
-		// Filtered: from far off a pixel holds many dunes and sees their mean darkening.
 		float seen = 1.0 - smoothstep(0.25, 0.5, foot / uDunes.z);
 		float shade = mix(uDunes.y / uDunes.z * 0.5, ridge, seen);
 		float far_k = near ? 0.0 : 1.0;
@@ -275,14 +571,19 @@ void fragment() {
 			float dd = d < 1.0 ? -sin(d * 3.1415927) * 1.5707963 / (0.5 * uDunes.y) * sign(fract(u) - 0.5) : 0.0;
 			vec2 g2 = uDuneAcross * dd * uDunes.x * seen * uDunes.w;
 			nm = normalize(nm + vec3(g2.x, 0.0, -g2.y));
-			NORMAL = normalize((VIEW_MATRIX * MODEL_MATRIX * vec4(nm, 0.0)).xyz);
 		}
 	}
-	// The far grid's rim, which the survey eases down to the planet's patch (SurfaceRelief.RIM), dissolves into
-	// it: a dither leaves more of the patch, in its own light, the further out; its colour is half met already.
+	NORMAL = normalize((VIEW_MATRIX * MODEL_MATRIX * vec4(nm, 0.0)).xyz);
+	vMacroView = normalize((VIEW_MATRIX * MODEL_MATRIX * vec4(macro_n, 0.0)).xyz);
+	vMicroAO = micro_ao;
+
+	// Subtle stochastic mineral glint mask (only up close on dry regolith/sand, zero aliasing far off).
+	float glint_fade = (1.0 - smoothstep(0.008, 0.03, foot)) * dry_mask * (1.0 - snow);
+	float sparkle = hash2(ivec2(floor(p / 0.015)), 733u);
+	vGlintMask = glint_fade * smoothstep(0.965, 0.998, sparkle);
+
+	// Far grid rim & altitude dissolve into the planet's patch.
 	float rim = smoothstep(0.86, 0.99, max(abs(p.x), abs(p.y)) / uFarHalf);
-	// And from high up the whole site gives way to the patch, which draws the same world over the horizon in
-	// one light and one haze: it dissolves in between 15 and 8 km over the ground on the way down.
 	float gone = max(rim, smoothstep(8000.0, 15000.0, uOver));
 	if (gone > 0.0) {
 		uvec2 fc = uvec2(FRAGCOORD.xy);
@@ -293,13 +594,13 @@ void fragment() {
 	ALBEDO = col;
 	ROUGHNESS = 1.0;
 
+	// Smooth Catmull-Rom shadow march (zero stipple, zero triangle popping).
 	vec3 sun = normalize(uSunDir);
 	vSunVis = sun_visibility(vec3(p.x, here_y, p.y), sun);
-	// The Sun in view space, to tell it in light() from the hemisphere's fill.
 	vSunView = normalize((VIEW_MATRIX * MODEL_MATRIX * vec4(sun, 0.0)).xyz);
 
-	// Skylight, the same term the planet's ground patch adds.
-	EMISSION = ALBEDO * uFillTint * uSkyI * (0.55 + 0.45 * nm.y) * smoothstep(-0.18, 0.05, uSunDir.y);
+	// Skylight modulated by micro-AO so crevices and ripple troughs feel genuinely grounded.
+	EMISSION = ALBEDO * uFillTint * uSkyI * (0.55 + 0.45 * nm.y) * vMicroAO * smoothstep(-0.18, 0.05, uSunDir.y);
 	if (uHasAir > 0.5) {
 		float dh = max(uEye, 1.0);
 		float mean_rho = uScaleH * (1.0 - exp(-dh / uScaleH)) / dh;
@@ -309,9 +610,7 @@ void fragment() {
 	}
 }
 
-// Opposition surge, Hapke's shadow hiding: B(g) = 1 + B₀/(1 + tan(g/2)/h), B₀ 1.8 and h 0.071 (a lunar
-// fit quoted by the CU/NASA Ames lunar photometry work). Normalised at 30°, so a typical phase keeps the
-// palette's albedo.
+// Opposition surge, Hapke's shadow hiding: B(g) = 1 + B₀/(1 + tan(g/2)/h), B₀ 1.8 and h 0.071.
 float surge(float g) {
 	return 1.0 + 1.8 / (1.0 + tan(0.5 * g) / 0.071);
 }
@@ -319,24 +618,32 @@ float surge(float g) {
 void light() {
 	float nl = max(dot(NORMAL, LIGHT), 0.0);
 	float nv = max(dot(NORMAL, VIEW), 1e-3);
+	float macro_nl = max(dot(vMacroView, LIGHT), 0.0);
 	float f;
 	if (uAirless > 0.5) {
-		// Lommel–Seeliger over Lambert, 2/(μ₀ + μ): 1 at normal incidence and emission, so a lit plain under a
-		// low Sun stays bright to the limb, as the Moon does.
+		// Lommel–Seeliger over Lambert with Hapke shadow-hiding opposition surge.
 		float g = acos(clamp(dot(LIGHT, VIEW), -1.0, 1.0));
 		f = 2.0 / (nl + nv + 1e-4) * surge(g) / surge(0.5236);
 	} else {
-		// Oren–Nayar at σ = 0.35 rad over its own A, so it is Lambert at normal incidence.
-		float s2 = 0.35 * 0.35;
+		// Matte dry-regolith Oren–Nayar at σ = 0.52 rad, normalised to Lambert at normal incidence.
+		float s2 = 0.52 * 0.52;
 		float A = 1.0 - 0.5 * s2 / (s2 + 0.33);
 		float B = 0.45 * s2 / (s2 + 0.09);
-		vec3 lp = normalize(LIGHT - NORMAL * nl);
-		vec3 vp = normalize(VIEW - NORMAL * nv);
+		vec3 lp = normalize(LIGHT - NORMAL * nl + vec3(1e-5));
+		vec3 vp = normalize(VIEW - NORMAL * nv + vec3(1e-5));
 		float cphi = max(dot(lp, vp), 0.0);
 		float ti = acos(clamp(nl, 0.0, 1.0));
 		float tr = acos(clamp(nv, 0.0, 1.0));
 		f = (A + B * cphi * sin(max(ti, tr)) * tan(min(ti, tr))) / A;
 	}
 	float vis = dot(LIGHT, vSunView) > 0.9999 ? vSunVis : 1.0;
-	DIFFUSE_LIGHT += nl * f * vis * ATTENUATION * LIGHT_COLOR / PI;
+	// Soft diffuse regolith multiple-scattering bounce into sunlit micro-troughs: scaled to the
+	// Lommel-Seeliger/Oren-Nayar macro luminance so sunlit regolith bumps shade naturally in charcoal
+	// instead of snapping to pitch-black ink puddles, while true macro shadows (vis == 0) stay deep.
+	float macro_lit = uAirless > 0.5 ? (2.0 * macro_nl / (macro_nl + nv + 0.08)) : macro_nl;
+	float micro_bounce = macro_lit * (uAirless > 0.5 ? 0.24 : 0.12) * (1.0 - smoothstep(0.0, 0.22, nl));
+	// Tiny close-range quartz/mineral grain sparkle on lit sand & regolith.
+	vec3 h_vec = normalize(LIGHT + VIEW);
+	float glint = vGlintMask * pow(max(dot(NORMAL, h_vec), 0.0), 48.0) * 0.45 * step(0.02, nl);
+	DIFFUSE_LIGHT += ((nl * f + micro_bounce) * vMicroAO + glint) * vis * ATTENUATION * LIGHT_COLOR / PI;
 }

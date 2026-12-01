@@ -406,7 +406,15 @@ func set_ground_shadows(on: bool) -> void:
 	sun.shadow_enabled = on
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 	sun.directional_shadow_max_distance = GROUND_SHADOW_REACH
-	sun.shadow_blur = 1.0
+	# Pack the near cascades tight around foreground vehicles and rocks, fading smoothly across splits.
+	sun.directional_shadow_split_1 = 0.03
+	sun.directional_shadow_split_2 = 0.12
+	sun.directional_shadow_split_3 = 0.36
+	sun.directional_shadow_blend_splits = true
+	sun.directional_shadow_fade_start = 0.85
+	sun.shadow_bias = 0.03
+	sun.shadow_normal_bias = 0.65
+	sun.shadow_blur = 1.15
 
 func set_render_quality(q: String) -> void:
 	render_quality = q

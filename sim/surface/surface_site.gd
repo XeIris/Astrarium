@@ -282,7 +282,15 @@ func _build_scene() -> void:
 	var lum := stone.dot(Vector3(0.2126, 0.7152, 0.0722))
 	# None in the open sea, or on ice.
 	if not str(pin.ground.get("kind", "")) in ["sea", "sea ice", "ice sheet"]: rocks = SiteRocks.build(body, relief, patch_y, stone.lerp(Vector3(lum, lum, lum), 0.45) * 1.15, crust.biota)
-	if rocks != null: group.add_child(rocks.node)
+	if rocks != null:
+		var rm := rocks.material
+		rm.set_shader_parameter("uRockA", SiteScene._lin(int(pal.a)).lerp(Vector3(lum, lum, lum), 0.32))
+		rm.set_shader_parameter("uRockB", SiteScene._lin(int(pal.b)).lerp(Vector3(lum, lum, lum), 0.38))
+		rm.set_shader_parameter("uSoil", SiteScene._lin(int(pal.soil)))
+		rm.set_shader_parameter("uFillTint", fill_tint())
+		for k in ["uNearH", "uFarH", "uNearHalf", "uFarHalf", "uRadius", "uTop", "uAirless"]:
+			rm.set_shader_parameter(k, _mat.get_shader_parameter(k))
+		group.add_child(rocks.node)
 	# The sea's own temperature, at its level here, not the mountain's.
 	var freeze := float(Liquid.of(body.name).get("freeze_k", Climate.freezing_point(climate.salinity)))
 	frozen_sea = has_sea and crust.temperature(sin(pin.lat), 0.0) < freeze - 4.0
@@ -335,7 +343,8 @@ func _set_dune_uniforms() -> void:
 func _set_ground_uniforms() -> void:
 	var grids: Array = relief.grids
 	_mat.set_shader_parameter("uNearH", _height_texture(grids[0]))
-	_mat.set_shader_parameter("uFarH", _height_texture(grids[1], float(grids[0].half)))
+	# Untucked far heights keep the bicubic normal and shadow march free of a 6 m step at the near seam.
+	_mat.set_shader_parameter("uFarH", _height_texture(grids[1], 0.0))
 	_mat.set_shader_parameter("uNearHalf", float(grids[0].half))
 	_mat.set_shader_parameter("uFarHalf", float(grids[1].half))
 	_mat.set_shader_parameter("uRadius", relief.radius_m)
@@ -577,7 +586,17 @@ func light_terrain(sun_l: Vector3, eye_y: float, cover: float, sun_ang := 0.0046
 	var fill: float = float(gm.get_shader_parameter("uSkyI")) * (1.0 + OVERCAST_FILL * cover)
 	# Under a haze like Titan's the engine's ambient carries some of that skylight already (LocalView's haze fill),
 	# so the site's own term gives way to it, or it stands brighter than the patch beside it.
-	_mat.set_shader_parameter("uSkyI", maxf(fill - local.haze_ambient(), 0.0))
+	var sky_i := maxf(fill - local.haze_ambient(), 0.0)
+	_mat.set_shader_parameter("uSkyI", sky_i)
+	if rocks != null and rocks.material != null:
+		var rm := rocks.material
+		rm.set_shader_parameter("uSunDir", sun_l)
+		rm.set_shader_parameter("uSunAng", maxf(sun_ang, 1e-4))
+		rm.set_shader_parameter("uEye", maxf(eye_y - patch_y, 1.0))
+		rm.set_shader_parameter("uSkyI", sky_i)
+		rm.set_shader_parameter("uSiteBasis", group.basis)
+		for p in ["uHaze", "uDensity", "uScaleH", "uHasAir"]:
+			rm.set_shader_parameter(p, gm.get_shader_parameter(p))
 	# The planet's patch past the grids stands in the same light, or it reads as dark water. Its shading
 	# divides by π; the site's emission does not.
 	gm.set_shader_parameter("uSkyI", fill * PI)
