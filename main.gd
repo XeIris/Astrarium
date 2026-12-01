@@ -1239,8 +1239,12 @@ func _unhandled_input(e: InputEvent) -> void:
 
 func _input(e: InputEvent) -> void:
 	if not e is InputEventKey: return
-	# The save card takes the keyboard whole: its own Esc, and a name being typed.
-	if saves_open(): return
+	# The save card takes the keyboard whole: its own Esc, and a name being typed. A key let go meanwhile is still let
+	# go, or a vehicle would read it as held once the card closes.
+	if saves_open():
+		var up := e as InputEventKey
+		if not up.pressed: keys[up.physical_keycode if up.physical_keycode != 0 else up.keycode] = false
+		return
 	var key := e as InputEventKey
 	if voyager_replay != null:
 		if key.pressed and not key.echo and key.keycode == KEY_ESCAPE:

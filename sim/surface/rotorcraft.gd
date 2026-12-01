@@ -182,6 +182,30 @@ func heading() -> float:
 	var f := DQuat.rotate(DVec3.new(0.0, 0.0, 1.0), q)
 	return atan2(-f.x, f.z)
 
+## What a craft that sees ahead (`sees_ahead`, m) sees along its `track` (m/s over the ground) from ground at `under`:
+## Vector2(the least clearance of its centre over the ground ahead, m; the climb rate that keeps it, m/s). It climbs at
+## the rate its speed meets the highest ground it sees, so a rise does not catch up with it, and a farther drop cannot
+## pull it down onto a nearer rise. With nothing ahead higher than under it, it follows the farthest ground down.
+func seen_ahead(under: float, track: Vector2) -> Vector2:
+	var sees := float(spec.get("sees_ahead", 0.0))
+	var d := track.normalized()
+	var clear := INF
+	var top := -INF
+	var top_at := 0.0
+	var last := NAN
+	for i in [1, 2, 3]:
+		var h := float(ground.height(-(pos.x + d.x * sees * i / 3.0), pos.z + d.y * sees * i / 3.0))
+		if is_nan(h): continue
+		clear = minf(clear, pos.y - h)
+		if h > top:
+			top = h
+			top_at = sees * i / 3.0
+		last = h
+	var follow := 0.0
+	if not is_nan(under) and top > under: follow = (top - under) / top_at * track.length()
+	elif not is_nan(under) and not is_nan(last): follow = (last - under) / sees * track.length()
+	return Vector2(clear, follow)
+
 ## Height of the body's lowest leg over the ground under it, m.
 func height_above_ground() -> float:
 	var low := INF
@@ -304,6 +328,8 @@ func _step() -> void:
 		var thrust_total: float = ctl.thrust
 		var tau: Vector3 = ctl.torque
 		var per := _pair_thrusts(thrust_total, tau, pairs)
+		var ks := PackedFloat64Array()
+		ks.resize(pairs)
 		for p in pairs:
 			# Yaw from the difference between a pair's upper and lower rotor torques: more on the rotor that
 			# turns against the wanted yaw, whose reaction then turns the body with it.
@@ -311,11 +337,11 @@ func _step() -> void:
 			if thrust_total < 0.3 * mass * g: _split[p] = 0.0
 			else: _split[p] = clampf(_split[p] - _upper_spin(p) * tau.y * DT * 4.0 / maxf(thrust_total * float(spec.radius), 1e-3), -0.4, 0.4)
 			var lead := 0.0 if thrust_total < 0.3 * mass * g else -_upper_spin(p) * tau.y * YAW_LEAD / maxf(thrust_total * float(spec.radius), 1e-3)
-			var k := clampf(_split[p] + lead, -0.4, 0.4)
-			# A rotor alone has no partner to split with: the same split moves thrust between the rotors that turn
-			# each way, which holds the total where the spins balance (a quadcopter's diagonals).
-			if _alone[p]: _pair_state(p, per[p] * (1.0 + k), 0.0, v_axial, v_disc)
-			else: _pair_state(p, per[p], k, v_axial, v_disc)
+			ks[p] = clampf(_split[p] + lead, -0.4, 0.4)
+		var shares := lone_shares(per, ks)
+		for p in pairs:
+			if _alone[p]: _pair_state(p, shares[p], 0.0, v_axial, v_disc)
+			else: _pair_state(p, per[p], ks[p], v_axial, v_disc)
 		var tilt: Vector2 = ctl.cyclic
 		for r in rotors:
 			var dir := Vector3(tilt.x, 1.0, tilt.y).normalized()
@@ -390,17 +416,11 @@ func _control(up_b: DVec3, mass: float, inertia: Vector3) -> Dictionary:
 		if is_nan(below): below = maxf(hold_agl, 1.0)
 		if hold_agl < 0.0: hold_agl = below
 		var follow := 0.0
-		var sees := float(spec.get("sees_ahead", 0.0))
 		var track := Vector2(vel.x, vel.z)
-		if sees > 0.0 and track.length() > 0.5:
-			# A craft that sees ahead holds its height over the highest ground it sees along its track, and climbs at
-			# the rate its speed meets that ground's slope, so a rise does not catch up with it.
-			var d := track.normalized()
-			for i in [1, 2, 3]:
-				var h := float(ground.height(-(pos.x + d.x * sees * i / 3.0), pos.z + d.y * sees * i / 3.0))
-				if is_nan(h): continue
-				below = minf(below, pos.y - h)
-				if i == 3 and not is_nan(under): follow = (h - under) / sees * track.length()
+		if float(spec.get("sees_ahead", 0.0)) > 0.0 and track.length() > 0.5:
+			var seen := seen_ahead(under, track)
+			below = minf(below, seen.x)
+			follow = seen.y
 		v_want.y = clampf((hold_agl - below) * 0.8 + follow, -down, float(spec.climb_max))
 		# Where the ground rises faster than it can climb, it slows across it.
 		var keep := clampf(below / maxf(hold_agl, 1.0) * 2.0 - 1.0, 0.1, 1.0)
@@ -448,6 +468,21 @@ func _control(up_b: DVec3, mass: float, inertia: Vector3) -> Dictionary:
 			clampf(tau.x / (h * tt), -float(spec.cyclic_max), float(spec.cyclic_max)))
 		tau.x = 0.0; tau.z = 0.0
 	return {"thrust": thrust, "torque": tau, "cyclic": cyc}
+
+## A rotor alone has no partner to split with: its pair's split `ks` moves thrust between the rotors that turn each way.
+## Each share is an increment on the mean, the same size on every pair and no bigger than the least loaded pair carries,
+## so alike-spinning diagonals shift together and the total, roll and pitch hold. Coaxial pairs keep `per`.
+func lone_shares(per: PackedFloat64Array, ks: PackedFloat64Array) -> PackedFloat64Array:
+	var out := per.duplicate()
+	var total := 0.0
+	var least := INF
+	for p in per.size():
+		total += per[p]
+		least = minf(least, per[p])
+	var mean := total / maxf(per.size(), 1)
+	for p in per.size():
+		if _alone[p]: out[p] = per[p] + clampf(ks[p] * mean, -least, least)
+	return out
 
 # Each pair's share of the thrust, less or more to make the roll and pitch torques with their arms.
 func _pair_thrusts(total: float, tau: Vector3, pairs: int) -> PackedFloat64Array:

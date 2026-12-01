@@ -147,6 +147,60 @@ func _earth() -> void:
 	var speed := Vector2(r.vel.x, r.vel.z).length()
 	ok("the quadcopter flies up a 10° rise at its top speed, no lower than it was", speed > 0.85 * float(q.v_max) and low > hold - 0.3,
 		"%s m/s, %s m over the ground at the lowest, held at %s m" % [U.fixed(speed, 1), U.fixed(low, 2), U.fixed(hold, 2)])
+	_yaw_shares(q)
+	_drop_beyond_rise(q)
+
+# Yawing while it pitches and rolls: the shares that yaw it move the same thrust on alike-spinning diagonals, so the
+# total and both moments are the ones asked for; even with the yaw asked past what the least loaded rotor can give.
+func _yaw_shares(q: Dictionary) -> void:
+	var c := Rotorcraft.new(Rover.PlaneGround.new(), SEA_G, SEA_RHO, 340.3, q)
+	var per := PackedFloat64Array([3.0, 4.5, 2.0, 5.5])
+	var moments := func(t: PackedFloat64Array) -> Vector3:
+		var m := Vector3.ZERO
+		for p in t.size():
+			var at := Vector3.ZERO
+			var n := 0
+			for r in c.rotors:
+				if r.pair == p: at += r.at; n += 1
+			at /= maxf(n, 1)
+			m += Vector3(t[p] * at.z, t[p], t[p] * at.x)
+		return m
+	var want: Vector3 = moments.call(per)
+	for k in [0.2, 0.4]:
+		var ks := PackedFloat64Array()
+		for p in per.size(): ks.append(-(c.rotors.filter(func(r): return r.pair == p)[0] as Rotorcraft.Rotor).spin * k)
+		var got: PackedFloat64Array = c.lone_shares(per, ks)
+		var m: Vector3 = moments.call(got)
+		var moved := 0.0
+		var least := INF
+		for p in per.size():
+			moved = maxf(moved, absf(got[p] - per[p]))
+			least = minf(least, got[p])
+		ok("yawing at split %s it keeps its total, roll and pitch" % k, m.is_equal_approx(want) and moved > 0.1 and least >= 0.0,
+			"total %s against %s, moments %s against %s; %s N moved" % [U.fixed(m.y, 3), U.fixed(want.y, 3), str(Vector2(m.x, m.z)), str(Vector2(want.x, want.z)), U.fixed(moved, 2)])
+
+# A rise near and a drop beyond it: the rise sets the clearance and the rate, and the drop cannot pull it down onto it.
+class DropBeyondRise:
+	var at := 0.0
+	func height(_e: float, n: float) -> float:
+		var ahead := n - at
+		if ahead < 1.0: return 0.0
+		if ahead < 12.0: return 4.0
+		if ahead < 22.0: return 0.0
+		return -30.0
+
+func _drop_beyond_rise(q: Dictionary) -> void:
+	var g := DropBeyondRise.new()
+	var c := Rotorcraft.new(g, SEA_G, SEA_RHO, 340.3, q)
+	c.pos = DVec3.new(0.0, 5.0, 0.0)
+	var seen := c.seen_ahead(0.0, Vector2(0.0, 10.0))
+	ok("the quadcopter climbs for a rise ahead though the ground drops beyond it", seen.x < 1.5 and seen.y > 0.0,
+		"%s m clear of the rise, %s m/s" % [U.fixed(seen.x, 2), U.fixed(seen.y, 2)])
+	var down := Rotorcraft.new(Rover.PlaneGround.new(deg_to_rad(-10.0), 0.0), SEA_G, SEA_RHO, 340.3, q)
+	down.pos = DVec3.new(0.0, 5.0, 0.0)
+	var follow := down.seen_ahead(0.0, Vector2(0.0, 10.0))
+	ok("and follows ground falling away with nothing in the way", follow.y < -1.0,
+		"%s m/s at 10 m/s down a 10° slope" % U.fixed(follow.y, 2))
 
 # What the rotors do costs at least the work they do: climbing more than hovering by the weight raised, cruising at
 # least what the drag takes, as flown.

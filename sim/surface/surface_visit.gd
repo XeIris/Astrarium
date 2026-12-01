@@ -117,6 +117,7 @@ func take_vehicle(k: String) -> bool:
 	for r: Dictionary in offers:
 		if r.key == k: ok = bool(r.ok)
 	if not ok: return false
+	if traverse != null and traverse.held_aloft(): return false
 	if traverse == null: traverse = SurfaceTraverse.new(stage, site, env)
 	# Facing a little off the way away from the Sun, so the side the camera sees is lit; at night, the way the eye looks.
 	var heading: float = -stage.observer.azimuth

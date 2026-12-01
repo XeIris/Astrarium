@@ -245,11 +245,15 @@ func take() -> void:
 	if heli != null: heli.armed = true
 	_set_clock()
 
+## A rotorcraft in the air cannot be left or replaced: true, with the reason toasted.
+func held_aloft() -> bool:
+	if heli == null or heli.crashed or (heli.on_ground and heli.landed): return false
+	stage.toast("Set %s down first (%s)" % [str(heli.spec.name), _key("descend")], 2600)
+	return true
+
 ## Leave it where it is. A rotorcraft must be down first. False, with the reason toasted, if it cannot be left.
 func leave() -> bool:
-	if heli != null and not heli.crashed and not (heli.on_ground and heli.landed):
-		stage.toast("Set %s down first (%s)" % [str(heli.spec.name), _key("descend")], 2600)
-		return false
+	if held_aloft(): return false
 	driving = false
 	if rover != null:
 		rover.throttle = 0.0
@@ -259,8 +263,10 @@ func leave() -> bool:
 	stage.showcase.restore_clock()
 	return true
 
+# The stage steps time_scale × Sim Speed: the vehicle's rate is the warp shown, whatever that slider says. At nought the
+# stage stands still, and so does the vehicle.
 func _set_clock() -> void:
-	stage.state.time_scale = float(WARPS[warp_i]) / Rocketry.YR_S
+	stage.state.time_scale = float(WARPS[warp_i]) / (Rocketry.YR_S * maxf(float(stage.state.speed), 1e-3))
 
 func warp() -> int:
 	return int(WARPS[warp_i])
@@ -387,7 +393,8 @@ func _read_keys() -> void:
 func _guard_water() -> void:
 	water_ahead = false
 	if not ground.sea: return
-	var dir := signf(rover.throttle) if absf(rover.throttle) > 0.05 else signf(rover.speed())
+	# Along the way it is going; from rest, the way it is asked to go.
+	var dir := signf(rover.speed()) if absf(rover.speed()) > 0.05 else signf(rover.throttle)
 	if dir == 0.0: return
 	var reach := absf(float(rover.spec.axles[0])) + float(rover.spec.wheel_r) + 0.5 + absf(rover.speed()) * 1.5
 	var f := DQuat.rotate(DVec3.new(0.0, 0.0, dir * reach), rover.q).add_in(rover.pos)

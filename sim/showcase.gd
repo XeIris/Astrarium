@@ -117,7 +117,8 @@ func vehicle_key(action: String) -> bool:
 	var want := "rover" if action == "rover" else "flyer"
 	for r: Dictionary in visit.offers:
 		if r.ok and r.kind == want:
-			return visit.take_vehicle(str(r.key))
+			visit.take_vehicle(str(r.key))
+			return true
 	stage.toast("No %s can work here" % ("rover" if want == "rover" else "rotorcraft"), 2200)
 	return true
 

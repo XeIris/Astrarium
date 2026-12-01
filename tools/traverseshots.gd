@@ -26,19 +26,26 @@ func _ready() -> void:
 	for key in ["earth", "lrv", "perseverance", "ingenuity", "quadcopter"]:
 		if args.has("only") and str(args.only) != key: continue
 		await call("_" + key)
-	print("TRAVERSESHOTS DONE")
-	get_tree().quit(0)
+	print("TRAVERSESHOTS DONE failures=%d" % failures)
+	get_tree().quit(1 if failures else 0)
 
 func _frames(n: int) -> void:
 	for i in n:
 		stage.animate(1.0 / 60.0)
 		await get_tree().process_frame
 
+## Frames that could not be written: the run exits 1 if any were.
+var failures := 0
+
 func _save(name: String) -> void:
 	var path: String = str(args.out).path_join(name + ".png")
-	DirAccess.make_dir_recursive_absolute(path.get_base_dir())
+	var made := DirAccess.make_dir_recursive_absolute(path.get_base_dir())
 	RenderingServer.force_draw(true, 1.0 / 60.0)
-	get_viewport().get_texture().get_image().save_png(path)
+	var err := get_viewport().get_texture().get_image().save_png(path) if made == OK else made
+	if err != OK:
+		failures += 1
+		printerr("TRAVERSESHOTS FAIL %s not written: %s" % [path, error_string(err)])
+		return
 	print("TRAVERSESHOTS saved %s" % path)
 
 ## The first pin from `pin` on dry ground no steeper than `flat` degrees across 40 m, stood on in a low Sun.

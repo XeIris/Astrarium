@@ -33,8 +33,10 @@ The craft control their rotors differently:
   unevenly to roll and pitch them. A fixed-pitch rotor idles at a tenth of its top speed rather than stopping.
 - **Yaw**, on a coaxial craft, comes from the difference between each pair's upper and lower torque. A rotor alone has
   no partner, so the same split moves thrust from the rotors that turn one way to those that turn the other: more
-  on the rotors whose reaction turns the body as asked. A quadcopter's diagonal rotors turn the same way, so the
-  total and the roll and pitch moments hold.
+  on the rotors whose reaction turns the body as asked. Each rotor's share changes by the same amount, the split times
+  the mean thrust, no more than the least loaded rotor carries (`lone_shares`). A quadcopter's diagonal rotors turn
+  the same way and shift together, so the total and the roll and pitch moments hold. A share scaled on each rotor's
+  own thrust would roll the craft whenever it pitches.
 
 The battery pays the shaft power over the motors' efficiency, plus the avionics.
 
@@ -46,7 +48,9 @@ thrust vector within the craft's tilt limit and the attitude that points it.
   Dragonfly do with their laser altimeters, and slows where the ground rises faster than it can climb.
 - **Seeing ahead:** a craft with forward vision (`sees_ahead`, the quadcopter's 30 m) holds its height over the
   highest ground it sees along its track. It also climbs at the rate its speed meets that ground's slope, so a rise
-  neither catches up with it nor slows it. Without it, the hold lags a steady slope by speed × slope ÷ 0.8 /s: 3 m on
+  neither catches up with it nor slows it. The highest ground sets the rate as well as the clearance, so a drop
+  beyond a rise cannot pull the craft down onto it; with nothing ahead higher than the ground under it, it follows
+  the farthest ground it sees down (`seen_ahead`). Without it, the hold lags a steady slope by speed × slope ÷ 0.8 /s: 3 m on
   a 10° rise at 14 m/s.
 - **Drag:** it leans into its own drag as well as its speed error. Held by the error alone the quadcopter ran 13%
   short of its top speed in Earth's air, and Dragonfly 2% short on Titan.

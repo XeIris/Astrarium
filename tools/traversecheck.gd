@@ -145,6 +145,16 @@ func rover() -> void:
 	frames(240)
 	check("let go, it stands on its parking brake", r.parked)
 	check("the readout says so: %s" % t.readout(), "parking brake" in t.readout() and "km/h" in t.readout())
+	# The vehicle's rate is its own, whatever the sandbox's Sim Speed was left at.
+	stage.state.speed = 2.5
+	t.key_action("rover")
+	t.key_action("rover")
+	var at_speed := r.time
+	frames(60)
+	check("Sim Speed at 2.5 leaves it at ×1: %.3f s in 60 frames" % (r.time - at_speed), absf(r.time - at_speed - 1.0) < 0.02)
+	stage.state.speed = 1.0
+	t.key_action("rover")
+	t.key_action("rover")
 	# The time warp runs it on the stage's clock: two vehicle seconds a second.
 	stage.keys[KEY_W] = true
 	var before := r.time
@@ -168,6 +178,15 @@ func rover() -> void:
 	check("and stays where it was", r.pos.distance_to(parked_at) < 0.05)
 	v.take_controls()
 	check("and is there to take again", v.at_controls() and v.traverse.rover == r)
+	hold(KEY_W, true)
+	stage.open_save_browser(SaveGame.kind_now(stage), "save")
+	var up := InputEventKey.new()
+	up.physical_keycode = KEY_W
+	up.pressed = false
+	stage._input(up)
+	check("W let go while the save card is open is let go", stage.saves_open() and not stage.keys.get(KEY_W, false))
+	stage.saves_ui.visible = false
+	release_all()
 	for m in ["chase", "orbit", "eye"]:
 		check("camera %s frames it (%s)" % [m, t.mode_label()], t.mode == m and t.eye.is_finite_v())
 		t.key_action("flight_camera")
@@ -225,6 +244,7 @@ func flyer(world: String, k: String) -> void:
 	release_all()
 	t.aim_pitch = 0.0
 	check("it will not be left in the air", not t.leave() and v.at_controls())
+	check("nor swapped for a rover in the air", not v.take_vehicle("lrv") and t.heli == h and v.at_controls())
 	hold(KEY_Q, true)
 	var n := 0
 	while not (h.on_ground and h.landed) and n < 3600:
@@ -265,6 +285,20 @@ func shore() -> void:
 	frames(120)
 	check("driven at the water, it stops on the shore (front axle at %.1f m, water from 20 m)" % (t.rover.pos.z + 1.15), t.rover.pos.z + 1.15 < 20.0 and t.rover.pos.z > 5.0)
 	check("and says why", t.water_ahead or absf(t.rover.speed()) < 0.05)
+	# Pulled back just short of where the guard would see the water, still rolling toward it: it looks the way it rolls.
+	t.rover = Rover.new(ground, 1.62)
+	t.rover.place(0.0, 0.0, 0.0)
+	hold(KEY_W, true)
+	var warned_backing := false
+	for i in 900:
+		var r := t.rover
+		if stage.keys.get(KEY_W, false) and r.pos.z + 1.15 + 0.409 + 0.5 + 1.5 * absf(r.speed()) > 19.8:
+			release_all()
+			hold(KEY_S, true)
+		frames(1)
+		if stage.keys.get(KEY_S, false) and r.speed() > 0.05 and t.water_ahead: warned_backing = true
+	check("pulling back while it still rolls on, it warns of the water ahead", warned_backing)
+	release_all()
 	stage.state.paused = true
 	stage.showcase.leave_surface()
 
