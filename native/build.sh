@@ -8,7 +8,7 @@ mkdir -p "$HERE/bin"
 case "$(uname -s)" in
   Darwin)
     OUTPUT="$HERE/bin/libastrarium_native.dylib"
-    set -- -dynamiclib -arch arm64 -arch x86_64 -mmacosx-version-min=11.0
+    set -- -dynamiclib -arch arm64 -arch x86_64 -Xarch_arm64 -mcpu=apple-m1 -mmacosx-version-min=11.0
     ;;
   Linux)
     case "$(uname -m)" in
@@ -29,7 +29,7 @@ case "$(uname -s)" in
     ;;
   *) echo "Unsupported build platform: $(uname -s)" >&2; exit 1 ;;
 esac
-"${CC:-cc}" -O2 -ffp-contract=off -fno-fast-math -fno-builtin-sin -fno-builtin-cos -std=c11 -Wall -Wextra -Wno-unused-parameter \
+"${CC:-cc}" -O3 -ffp-contract=off -fno-fast-math -fno-builtin-sin -fno-builtin-cos -std=c11 -Wall -Wextra -Wno-unused-parameter \
    -fvisibility=hidden "$@" -I"$HERE" "$HERE/astrarium_native.c" \
    "$HERE/nbody.c" "$HERE/galaxy_tracers.c" "$HERE/galaxy_encounter.c" \
    "$HERE/galaxy_live.c" "$HERE/galaxy_eddington.c" "$HERE/flight_zonal.c" -lm -o "$OUTPUT"

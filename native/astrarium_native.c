@@ -3,6 +3,8 @@
 #include <string.h>
 #include "gdextension_interface.h"
 #include "kernels.h"
+#define ASTRARIUM_WORKERS_IMPL
+#include "workers.h"
 
 static GDExtensionInterfaceGetProcAddress gp;
 static GDExtensionClassLibraryPtr lib;
@@ -178,7 +180,10 @@ static void initialize(void *ud, GDExtensionInitializationLevel level) {
 	reg_method(lib, &sn_class, &mi);
 }
 
-static void deinitialize(void *ud, GDExtensionInitializationLevel level) { (void)ud; (void)level; }
+static void deinitialize(void *ud, GDExtensionInitializationLevel level) {
+	(void)ud;
+	if (level == GDEXTENSION_INITIALIZATION_SCENE) worker_pool_shutdown();
+}
 
 #ifdef _WIN32
 __declspec(dllexport)

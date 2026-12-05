@@ -1,5 +1,7 @@
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
+#include <stdatomic.h>
 #include "kernels.h"
 #include "workers.h"
 
@@ -15,12 +17,12 @@
 #define TR_AXIS 8
 #define TR_PSTRIDE 12
 #define TR_TERMS 6
-#define TR_WORKERS 4
-#define TR_PARALLEL_MIN 24000
+#define TR_PARALLEL_MIN 4096
+#define TR_CHUNK 128
 
-static double log_cosh(double x) {
+static inline double log_cosh(double x, double ln2) {
 	double a = fabs(x);
-	return a + log(1.0 + exp(-2.0 * a)) - log(2.0);
+	return a + log(1.0 + exp(-2.0 * a)) - ln2;
 }
 
 /* Dehnen's (2000) growth factor and its rate. */
@@ -42,12 +44,12 @@ static double tr_growth_rate(const double *P, double t) {
 typedef struct {
 	double *data;
 	const double *growth;
-	int start, end;
-} TracerBatch;
+	double ln2;
+	int n;
+	atomic_int next;
+} TracerCtx;
 
-static void tr_integrate(const TracerBatch *batch) {
-	double *A = batch->data;
-	const double *G = batch->growth;
+static void tr_integrate_range(double *A, const double *G, double ln2, int start, int end) {
 	int n = (int)A[1], k = (int)A[2], np = (int)A[5], tn = (int)A[6];
 	double dt = A[3], h = dt * 0.5;
 	const double *X = A + TR_AXIS;
@@ -61,7 +63,8 @@ static void tr_integrate(const TracerBatch *batch) {
 	double *vel = pos + 3 * n;
 	double *work = vel + 3 * n;
 	int has_tab = tn > 0;
-	for (int i = batch->start; i < batch->end; i++) {
+	double pow_exp = 3.0 - talpha;
+	for (int i = start; i < end; i++) {
 		int c = i * 3;
 		double x = pos[c], y = pos[c + 1], z = pos[c + 2];
 		double vx = vel[c], vy = vel[c + 1], vz = vel[c + 2];
@@ -70,14 +73,14 @@ static void tr_integrate(const TracerBatch *batch) {
 			x += vx * h; y += vy * h; z += vz * h;
 			double ax = 0.0, ay = 0.0, az = 0.0;
 			if (mn_gm != 0.0) {
-				double zb = sqrt(y * y + mn_b2);
+				double zb = __builtin_sqrt(y * y + mn_b2);
 				double sa = mn_a + zb;
 				double d = x * x + z * z + sa * sa;
-				double f = -mn_gm / (d * sqrt(d));
+				double f = -mn_gm / (d * __builtin_sqrt(d));
 				ax += f * x; ay += f * y * sa / zb; az += f * z;
 			}
 			double r2 = x * x + y * y + z * z;
-			double r = sqrt(r2);
+			double r = __builtin_sqrt(r2);
 			double m = 0.0;
 			if (s1_gm != 0.0) {
 				double q = r / s1_a;
@@ -91,7 +94,7 @@ static void tr_integrate(const TracerBatch *batch) {
 			}
 			if (has_tab) {
 				if (r <= tr0) {
-					m += tb[0] * pow(r / tr0, 3.0 - talpha);
+					m += tb[0] * pow(r / tr0, pow_exp);
 				} else {
 					double u = log(r / tr0) / th;
 					int j = (int)u;
@@ -116,8 +119,6 @@ static void tr_integrate(const TracerBatch *batch) {
 				const double *gg = G + ((size_t)s * np + j) * TR_TERMS;
 				double gs = gg[0];
 				if (gs == 0.0 && gg[1] == 0.0) continue;
-				double R2 = x * x + z * z;
-				double R = sqrt(R2);
 				if (P[0] == 0.0) {
 					/* Dehnen bar: Φ = A Q h(r), Q = (x² − z²) cos 2φb + 2xz sin 2φb, h = g(r)/r². */
 					if (r < 1e-9) continue;
@@ -136,6 +137,8 @@ static void tr_integrate(const TracerBatch *batch) {
 					dphidt += gg[1] * full - gs * P[1] * dfull;
 				} else {
 					/* Cox & Gómez spiral, one term. */
+					double R2 = x * x + z * z;
+					double R = __builtin_sqrt(R2);
 					if (R < 1e-6) continue;
 					double nn = P[6], sa = gg[4], ta = gg[5], r0 = P[8], rs = P[9], H = P[10];
 					double K = nn / (R * sa);
@@ -149,7 +152,7 @@ static void tr_integrate(const TracerBatch *batch) {
 					double dD = ((1.0 + 0.6 * q) * den - 0.3 * (1.0 + q + 0.3 * q * q)) / (den * den) * dq;
 					double gam = nn * (atan2(z, x) - gg[2] + log(R / r0) / ta);
 					double xx = K * y / B;
-					double lc = log_cosh(xx);
+					double lc = log_cosh(xx, ln2);
 					double thx = tanh(xx);
 					double S = exp(-B * lc);
 					double f = exp(-(R - r0) / rs) / (K * D);
@@ -179,9 +182,16 @@ static void tr_integrate(const TracerBatch *batch) {
 	}
 }
 
-static WORKER_RETURN tr_worker(void *arg) {
-	tr_integrate((const TracerBatch *)arg);
-	return WORKER_DONE;
+static void tr_worker(void *arg, size_t wid) {
+	(void)wid;
+	TracerCtx *C = (TracerCtx *)arg;
+	for (;;) {
+		int lo = atomic_fetch_add_explicit(&C->next, TR_CHUNK, memory_order_relaxed);
+		if (lo >= C->n) break;
+		int hi = lo + TR_CHUNK;
+		if (hi > C->n) hi = C->n;
+		tr_integrate_range(C->data, C->growth, C->ln2, lo, hi);
+	}
 }
 
 void astrarium_galaxy_tracers(double *A) {
@@ -199,8 +209,11 @@ void astrarium_galaxy_tracers(double *A) {
 		A[2] = -1.0;
 		return;
 	}
-	double *G = (double *)calloc((size_t)k * per_step + 1, sizeof(double));
+	double stack_G[256];
+	size_t need_G = (size_t)k * per_step + 1;
+	double *G = need_G <= 256 ? stack_G : (double *)calloc(need_G, sizeof(double));
 	if (!G) { A[2] = -1.0; return; }
+	if (G == stack_G) memset(stack_G, 0, need_G * sizeof(double));
 	for (int s = 0; s < k; s++) {
 		double tm = t_start + (steps0 + (double)s + 0.5) * dt;
 		for (int j = 0; j < np; j++) {
@@ -220,27 +233,20 @@ void astrarium_galaxy_tracers(double *A) {
 			}
 		}
 	}
-	/* One tracer owns its state for the entire batch. Use spare cores when
-	 * that work can pay for creating workers, including its pattern forces. */
+	double ln2 = log(2.0);
 	int threads = 1;
-	if (n >= 64 && (double)n * k * (np + 1.0) >= TR_PARALLEL_MIN) {
+	if (n >= 128 && (double)n * k * (np + 1.0) >= TR_PARALLEL_MIN) {
 		threads = worker_cores();
-		if (threads > TR_WORKERS) threads = TR_WORKERS;
+		if (threads > 64) threads = 64;
+		int max_chunks = (n + TR_CHUNK - 1) / TR_CHUNK;
+		if (threads > max_chunks) threads = max_chunks;
+		if (threads < 1) threads = 1;
 	}
-	TracerBatch slices[TR_WORKERS];
-	WorkerThread workers[TR_WORKERS - 1];
-	int started[TR_WORKERS - 1];
-	for (int i = 0; i < threads; i++) {
-		slices[i] = (TracerBatch){A, G, (int)((long long)i * n / threads),
-			(int)((long long)(i + 1) * n / threads)};
+	if (threads <= 1) {
+		tr_integrate_range(A, G, ln2, 0, n);
+	} else {
+		TracerCtx ctx = { A, G, ln2, n, 0 };
+		worker_parallel_for(threads, tr_worker, &ctx);
 	}
-	for (int i = 0; i < threads - 1; i++) {
-		started[i] = worker_start(&workers[i], tr_worker, &slices[i]);
-	}
-	tr_integrate(&slices[threads - 1]);
-	for (int i = 0; i < threads - 1; i++) {
-		if (started[i]) worker_join(workers[i]);
-		else tr_integrate(&slices[i]);
-	}
-	free(G);
+	if (G != stack_G) free(G);
 }
