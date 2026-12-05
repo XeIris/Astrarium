@@ -35,6 +35,8 @@ var local_vp: SubViewport
 var local_cam: Camera3D
 var local_root: Node3D
 var _local_coverage: LocalCoverage
+var _sky_lum: SkyLuminance
+var _scene_comp: Compositor
 var model_vp: SubViewport
 var model_cam: Camera3D
 var model_root: Node3D
@@ -60,6 +62,11 @@ var render_scale := 1.0
 var metalfx := "off"
 var fast_clouds := false
 var _cloud_pass: FlightCloudPass
+var _sky_lut_pass: SkyLutPass
+var _local_sky_mat: ShaderMaterial
+var _local_sky_visible := false
+var _local_ground_visible := false
+var _local_opaque := false
 const FULL_CLOUD_SHADER := preload("res://shaders/flight/clouds.gdshader")
 const FAST_CLOUD_SHADER := preload("res://shaders/flight/clouds_fast.gdshader")
 var view_size := Vector2i(1, 1)     # logical (CSS-equivalent) pixels
@@ -158,6 +165,9 @@ func _build() -> void:
 	sky.sky_material = sky_mat
 	env_color.sky = sky
 	scene_cam.environment = env_color
+	_sky_lum = SkyLuminance.new()
+	_scene_comp = Compositor.new()
+	_scene_comp.compositor_effects = [_sky_lum]
 	scene_vp.add_child(scene_cam)
 	world_root = Node3D.new()
 	world_root.name = "World"
@@ -165,7 +175,7 @@ func _build() -> void:
 
 	# the temperature pass: same world, a second camera
 	temp_vp = _viewport(scene_vp.world_3d)
-	scene_vp.add_child(temp_vp)
+	hook_vp.add_child(temp_vp)
 	temp_cam = _camera()
 	temp_cam.cull_mask = ALL_LAYERS | TEMP_LAYER_BIT
 	env_temp = neutral_env()
@@ -177,12 +187,13 @@ func _build() -> void:
 	sky_temp_mat.shader = load("res://shaders/sky/background_temp.gdshader")
 	sky_temp_mat.set_shader_parameter("t_march0", lens.tex0)
 	sky_temp_mat.set_shader_parameter("t_march1", lens.tex1)
+	sky_temp_mat.set_shader_parameter("t_sky_lum", _sky_lum.tex)
 	sky_t.sky_material = sky_temp_mat
 	env_temp.sky = sky_t
 	temp_cam.environment = env_temp
 	temp_vp.add_child(temp_cam)
 	temp_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
-	# The temperature pass stays live: it picks disc or sky by an exact luminance comparison.
+	# The temperature pass stays live on its narrow crossover fallback; elsewhere it reads _sky_lum.
 	sky_cache = SkyCache.new(scene_vp, [sky_mat])
 	sky_materials = [sky_mat, sky_temp_mat]
 	sky_materials.append(sky_cache.material)
@@ -266,6 +277,34 @@ func prepare_clouds(mat: ShaderMaterial, visible_now: bool) -> void:
 	_cloud_pass.prepare(mat, local_vp, local_cam)
 	_cloud_pass.enabled = true
 
+func prepare_sky_lut(mat: ShaderMaterial, visible_now: bool, ground_visible := false) -> void:
+	_local_sky_mat = mat
+	_local_sky_visible = visible_now
+	_local_ground_visible = ground_visible
+	var phys: Variant = mat.get_shader_parameter("uPhysical")
+	var has_air: Variant = mat.get_shader_parameter("uHasAir")
+	var active := visible_now and RDU.available() \
+		and phys != null and float(phys) > 0.5 \
+		and (has_air == null or float(has_air) > 0.5)
+	if not active:
+		if _sky_lut_pass != null: _sky_lut_pass.enabled = false
+		mat.set_shader_parameter("uSkyLut", 0.0)
+		return
+	if _sky_lut_pass == null:
+		_sky_lut_pass = SkyLutPass.new()
+		var effects := local_cam.compositor.compositor_effects
+		effects.append(_sky_lut_pass)
+		local_cam.compositor.compositor_effects = effects
+		mat.set_shader_parameter("uSkyLut0", _sky_lut_pass.lut0)
+		mat.set_shader_parameter("uSkyLut1", _sky_lut_pass.lut1)
+		mat.set_shader_parameter("uSkyLutTv", _sky_lut_pass.tv)
+	if _sky_lut_pass.prepare(mat):
+		_sky_lut_pass.enabled = true
+		mat.set_shader_parameter("uSkyLut", 1.0)
+	else:
+		_sky_lut_pass.enabled = false
+		mat.set_shader_parameter("uSkyLut", 0.0)
+
 func set_galaxy_view(active: bool) -> void:
 	_galaxy_view = active
 	_sync_3d_scale()
@@ -308,6 +347,8 @@ func set_band(i: int) -> Dictionary:
 
 func set_mode(m: int) -> void:
 	mode = m
+	if mode != Mode.FLIGHT:
+		_local_opaque = false
 	_sync_update_modes()
 
 ## The space map covers the frame: nothing 3D needs drawing behind it.
@@ -356,11 +397,44 @@ func _sync_galaxy_glow() -> void:
 	var size := Vector2i(roundi(float(render_size.x) * h / render_size.y), h)
 	if _glow_vp.size != size: _glow_vp.size = size
 
+func _is_local_opaque() -> bool:
+	# Daytime Earth sky + opaque ground cover 100% of local_vp (alpha == 1 everywhere),
+	# so compose.glsl multiplies scene_vp by 0 and both scene_vp and compose can be skipped.
+	if mode != Mode.FLIGHT or map_open or use_lens or postfx.band != Spectrum.VISIBLE_BAND:
+		return false
+	if _local_sky_mat == null or not _local_sky_visible or not _local_ground_visible:
+		return false
+	var phys: Variant = _local_sky_mat.get_shader_parameter("uPhysical")
+	if phys == null or float(phys) <= 0.5: return false
+	var has_air: Variant = _local_sky_mat.get_shader_parameter("uHasAir")
+	if has_air != null and float(has_air) <= 0.5: return false
+	var cover_max: Variant = _local_sky_mat.get_shader_parameter("uCoverMax")
+	if cover_max != null and float(cover_max) < 0.9999: return false
+	var moon_r: Variant = _local_sky_mat.get_shader_parameter("uMoonR")
+	if moon_r != null and float(moon_r) > 0.0: return false
+	var eye_v: Variant = _local_sky_mat.get_shader_parameter("uEye")
+	var eye := float(eye_v) if eye_v != null else 0.0
+	if eye >= 4000.0: return false
+	var sun_v: Variant = _local_sky_mat.get_shader_parameter("uSunDir")
+	if not (sun_v is Vector3): return false
+	var sun_y := (sun_v as Vector3).normalized().y
+	if sun_y <= 0.08: return false
+	if exp(-eye / 8000.0) * minf(sun_y * 3.5, 1.0) <= 0.30: return false
+	var br_v: Variant = _local_sky_mat.get_shader_parameter("uBetaR")
+	if not (br_v is Vector3): return false
+	var flux_v: Variant = _local_sky_mat.get_shader_parameter("uSkyFlux")
+	var exp_v: Variant = _local_sky_mat.get_shader_parameter("uSkyExposure")
+	var gain_v: Variant = _local_sky_mat.get_shader_parameter("uGain")
+	var flux := float(flux_v) if flux_v != null else 1.0
+	var sky_exp := float(exp_v) if exp_v != null else 1.0
+	var gain := float(gain_v) if gain_v != null else 10.0
+	return (br_v as Vector3).z * flux * sky_exp * gain > 2.0e-4
+
 func _sync_update_modes() -> void:
 	var off := SubViewport.UPDATE_DISABLED
 	var need_temp := postfx.band != Spectrum.VISIBLE_BAND and mode != Mode.MODEL and not map_open
 	temp_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS if need_temp else off
-	scene_vp.render_target_update_mode = off if mode == Mode.MODEL or map_open else SubViewport.UPDATE_ALWAYS
+	scene_vp.render_target_update_mode = off if mode == Mode.MODEL or map_open or _local_opaque else SubViewport.UPDATE_ALWAYS
 	local_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS if mode == Mode.FLIGHT and not map_open else off
 	model_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS if mode == Mode.MODEL and not map_open else off
 	_sync_galaxy_glow()
@@ -384,10 +458,26 @@ func prepare_frame(lens_params, t: float) -> void:
 		_glow_cam.near = scene_cam.near
 		_glow_cam.far = scene_cam.far
 	use_lens = lens_params != null
+	var next_opaque := _is_local_opaque()
+	if next_opaque != _local_opaque:
+		_local_opaque = next_opaque
+		_sync_update_modes()
 	sky_mat.set_shader_parameter("u_lens", use_lens)
 	sky_temp_mat.set_shader_parameter("u_lens", use_lens)
 	sky_cache.sync()
-	sky_mat.set_shader_parameter("u_grav", LensPass.grav_shift(lens_params.holes) if use_lens else 1.0)
+	var grav := LensPass.grav_shift(lens_params.holes) if use_lens else 1.0
+	var g2 := grav * grav
+	sky_mat.set_shader_parameter("u_grav", grav)
+	var need_sky_lum := use_lens and postfx.band != Spectrum.VISIBLE_BAND \
+		and mode != Mode.MODEL and not map_open and RDU.available()
+	_sky_lum.enabled = need_sky_lum
+	var want_comp := _scene_comp if need_sky_lum else null
+	if scene_cam.compositor != want_comp:
+		scene_cam.compositor = want_comp
+	if need_sky_lum:
+		_sky_lum.prepare(render_size)
+	sky_temp_mat.set_shader_parameter("u_use_sky_lum", need_sky_lum)
+	sky_temp_mat.set_shader_parameter("u_inv_beaming", 1.0 / (g2 * g2))
 	if use_lens and not map_open:
 		lens.dispatch(lens_params)
 
@@ -404,6 +494,7 @@ func _post_rt() -> void:
 		"scene": src_scene,
 		"temp": RDU.rd_of(temp_vp.get_texture()) if use_temp else RID(),
 		"local": RDU.rd_of(local_vp.get_texture()) if mode == Mode.FLIGHT else RID(),
+		"local_opaque": _local_opaque,
 		"local_coverage": _local_coverage.texture if mode == Mode.FLIGHT and _local_coverage.enabled else RID(),
 		"glow": RDU.rd_of(_glow_vp.get_texture()) if _glow_vp != null else RID(),
 		"mode": float(mode),
@@ -430,8 +521,14 @@ func _exit_tree() -> void:
 	if _cloud_pass != null:
 		_cloud_pass.enabled = false
 		RenderingServer.call_on_render_thread(_cloud_pass.release_rt)
+	if _sky_lut_pass != null:
+		_sky_lut_pass.enabled = false
+		RenderingServer.call_on_render_thread(_sky_lut_pass.release_rt)
 	if _local_coverage != null:
 		RenderingServer.call_on_render_thread(_local_coverage.release_rt)
+	if _sky_lum != null:
+		_sky_lum.enabled = false
+		RenderingServer.call_on_render_thread(_sky_lum.release_rt)
 
 class LocalCoverage extends CompositorEffect:
 	var texture := RID()
@@ -467,3 +564,52 @@ class LocalCoverage extends CompositorEffect:
 		clear_rt()
 		RDU.free_rid(_sampler)
 		if _copy != null: _copy.release()
+
+class SkyLuminance extends CompositorEffect:
+	var tex := Texture2DRD.new()
+	var texture := RID()
+	var size := Vector2i.ZERO
+	var _sampler := RID()
+	var _kernel: RDU.Kernel
+
+	func _init() -> void:
+		effect_callback_type = EFFECT_CALLBACK_TYPE_PRE_TRANSPARENT
+		access_resolved_color = true
+		enabled = false
+
+	func prepare(extent: Vector2i) -> void:
+		RenderingServer.call_on_render_thread(_prepare_rt.bind(extent))
+
+	func _prepare_rt(extent: Vector2i) -> void:
+		if _kernel == null:
+			_kernel = RDU.Kernel.new("res://shaders/sky/sky_lum.glsl")
+			_sampler = RDU.linear_sampler()
+		if size == extent and texture.is_valid():
+			return
+		var next := RDU.make_tex(extent.x, extent.y, RenderingDevice.DATA_FORMAT_R16_SFLOAT)
+		if not next.is_valid():
+			return
+		var old := texture
+		tex.texture_rd_rid = next
+		texture = next
+		size = extent
+		RDU.free_rid(old)
+
+	func _render_callback(_type: int, data: RenderData) -> void:
+		var buffers := data.get_render_scene_buffers() as RenderSceneBuffersRD
+		if buffers == null: return
+		var source := buffers.get_color_layer(0)
+		var extent := buffers.get_internal_size()
+		if not source.is_valid(): return
+		_prepare_rt(extent)
+		if not texture.is_valid() or _kernel == null or not _kernel.valid(): return
+		RDU.dispatch(_kernel, [RDU.u_sampled(0, _sampler, source), RDU.u_image(1, texture)], size.x, size.y)
+
+	func release_rt() -> void:
+		tex.texture_rd_rid = RID()
+		RDU.free_rid(texture)
+		texture = RID()
+		size = Vector2i.ZERO
+		RDU.free_rid(_sampler)
+		_sampler = RID()
+		if _kernel != null: _kernel.release()

@@ -153,15 +153,16 @@ func render_rt(inputs: Dictionary) -> void:
 	var use_spectral := band != Spectrum.VISIBLE_BAND
 	_ensure_optional_targets(surface != null, use_spectral)
 
-	# Bloom and tone mapping only read RGB. A single visible viewport can feed
-	# them directly unless a consumer needs the composed alpha contract.
-	var src := scene
-	if use_spectral or surface != null or glow.is_valid() or int(inputs.mode) == 1 or inputs.capture_hdr:
+	# Bloom and tone mapping only read RGB. A single visible viewport (including a
+	# 100%-opaque daytime local_vp) can feed them directly unless composed alpha is needed.
+	var local_opaque: bool = bool(inputs.get("local_opaque", false)) and int(inputs.mode) == 1 and local.is_valid()
+	var src := local if local_opaque else scene
+	if use_spectral or surface != null or glow.is_valid() or (int(inputs.mode) == 1 and not local_opaque) or inputs.capture_hdr:
 		if not _hdr.is_valid(): _hdr = RDU.make_tex(_w, _h)
 		RDU.dispatch(k_compose, [
 			RDU.u_sampled(0, _sampler, scene), RDU.u_sampled(1, _sampler, temp),
 			RDU.u_sampled(2, _sampler, local), RDU.u_image(3, _hdr)],
-			_w, _h, RDU.pack([inputs.mode, 1.0 if inputs.use_temp else 0.0, 1.0 if glow.is_valid() else 0.0, 1.0 if coverage.is_valid() else 0.0]))
+			_w, _h, RDU.pack([inputs.mode, 1.0 if inputs.use_temp else 0.0, 1.0 if glow.is_valid() else 0.0, 1.0 if coverage.is_valid() else 0.0]), RID(), 8, 4)
 		src = _hdr
 
 	# 0b. the surface view's atmosphere composites over the scene it was given
@@ -173,7 +174,7 @@ func render_rt(inputs: Dictionary) -> void:
 	# image).
 	if band != Spectrum.VISIBLE_BAND:
 		RDU.dispatch(k_remap, [RDU.u_sampled(0, _sampler, src), RDU.u_image(1, _banded)],
-			_w, _h, RDU.pack([_theta, _tref, band, STRETCH]))
+			_w, _h, RDU.pack([_theta, _tref, band, STRETCH]), RID(), 8, 4)
 		src = _banded
 
 	# 2. bright pass into mip 0 (half resolution)
@@ -197,7 +198,7 @@ func render_rt(inputs: Dictionary) -> void:
 	RDU.dispatch(k_composite, [RDU.u_sampled(0, _sampler, src), RDU.u_sampled(1, _sampler, acc),
 		RDU.u_image(2, _final)],
 		_w, _h, RDU.pack([bloom, exposure * (flight_exposure if int(inputs.mode) == 1 else 1.0),
-			vignette, grain, inputs.get("time", 0.0)]))
+			vignette, grain, inputs.get("time", 0.0)]), RID(), 8, 4)
 
 ## Read the last composited frame back (RENDER THREAD, after the hook ran).
 func read_final_rt() -> Image:

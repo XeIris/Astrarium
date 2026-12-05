@@ -482,6 +482,7 @@ func apply_origin(basis: Basis) -> void:
 		if pn[0] == ground: gy = float((pn[1] as DVec3).y)
 	var eye := maxf(float(cam_pos.y) - gy, 1.0)
 	sky_mat.set_shader_parameter("uEye", eye)
+	pipe.prepare_sky_lut(sky_mat, sky.visible, ground.visible)
 	ground_mat.set_shader_parameter("uEye", eye)
 	# The sun is at infinity: a fixed distance from the camera, whatever the
 	# camera's position — which, here, is always the origin.

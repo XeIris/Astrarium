@@ -131,7 +131,7 @@ func _render_callback(_type: int, data: RenderData) -> void:
 		values.append_array([column.x, column.y, column.z, 0.0])
 	var bytes := values.to_byte_array()
 	RDU.rd().buffer_update(_ubo, 0, bytes.size(), bytes)
-	RDU.dispatch(_march, uniforms, _target.x, _target.y)
+	RDU.dispatch(_march, uniforms, _target.x, _target.y, PackedByteArray(), RID(), 8, 4)
 
 func _invalidate_rt() -> void:
 	# A skipped dispatch must never composite a previous camera's cloud layer.

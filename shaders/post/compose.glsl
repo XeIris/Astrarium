@@ -7,7 +7,7 @@
 //   mode 1  orrery+flight rgb = local + scene·(1 − local.a),   a = mix(temp, 1, local.a)
 //           (opaque vehicle pixels are "no data", 1.0)
 //   mode 2  model viewer  rgb = model,                         a = 1
-layout(local_size_x = 8, local_size_y = 8) in;
+layout(local_size_x = 8, local_size_y = 4) in;
 layout(set = 0, binding = 0) uniform sampler2D tScene;
 layout(set = 0, binding = 1) uniform sampler2D tTemp; // spectral temperature or visible flight coverage
 layout(set = 0, binding = 2) uniform sampler2D tOverlay; // local space or diffuse galaxy glow

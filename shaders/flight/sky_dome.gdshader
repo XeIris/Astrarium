@@ -62,6 +62,12 @@ uniform float uCoverMax = 1.0;
 // Ψ(h, μ_s), the multiply scattered light per unit σ_s (SkyMS); u is μ_s, v is √(h/top).
 uniform sampler2D uMS : filter_linear, repeat_disable;
 uniform float uMSN = 32.0;
+// Per-frame 2D sky-view LUT (render/sky_lut_pass.gd, shaders/flight/sky_lut.glsl).
+uniform float uSkyLut = 0.0;
+uniform sampler2D uSkyLut0 : filter_linear, repeat_disable;
+uniform sampler2D uSkyLut1 : filter_linear, repeat_disable;
+uniform sampler2D uSkyLutTv : filter_linear, repeat_disable;
+uniform vec4 uSkyLutRange = vec4(0.0, 1.5707963, 192.0, 128.0);
 varying vec3 vDir;
 
 // Column density from the eye, in sea-level scale heights, ∫ exp(−z/H) ds / H through
@@ -109,29 +115,41 @@ float column(vec3 d) {
 
 
 // Rayleigh, Mie and ozone densities (relative to sea level) at height z.
-vec3 dens(float z) {
+vec3 dens_inv(float z, float invHR, float invHM) {
 	float zz = max(z, 0.0);
-	return vec3(exp(-zz / uHR), exp(-zz / uHM), max(1.0 - abs(zz - 25000.0) / 15000.0, 0.0));
+	return vec3(exp(-zz * invHR), exp(-zz * invHM), max(1.0 - abs(zz - 25000.0) * (1.0 / 15000.0), 0.0));
+}
+
+// Optical depth (per channel) from a point with |p|² = rp2 and p·s = bs toward the sun.
+// Sets shadowed = true inside the planet's geometric shadow so callers can skip exp(-tau).
+vec3 sun_depth_fast(float rp2, float bs, float R, float R2, float top2, float invHR, float invHM, out bool shadowed) {
+	if (bs < 0.0 && bs * bs - (rp2 - R2) > 0.0) {
+		shadowed = true;
+		return vec3(1e4);
+	}
+	shadowed = false;
+	float t1 = -bs + sqrt(max(bs * bs - (rp2 - top2), 0.0));
+	float two_bs = 2.0 * bs;
+	vec3 acc = vec3(0.0);
+	float prev = 0.0;
+	for (int i = 1; i <= 6; i++) {
+		float u = float(i) * (1.0 / 6.0);
+		float f = u * u;
+		float dist = t1 * 0.5 * (f + prev);
+		float r_sun = sqrt(rp2 + dist * (two_bs + dist));
+		acc += dens_inv(r_sun - R, invHR, invHM) * (f - prev);
+		prev = f;
+	}
+	acc *= t1;
+	return uBetaR * acc.x + uBetaMExt * acc.y + uBetaO * acc.z;
 }
 
 // Optical depth (per channel) from p toward the sun; a huge value in the shadow.
 vec3 sun_depth(vec3 p, vec3 s) {
 	float R = uRadius;
-	float b = dot(p, s);
-	float c = dot(p, p) - R * R;
-	if (b < 0.0 && b * b - c > 0.0) return vec3(1e4);
 	float top = R + uTop;
-	float t1 = -b + sqrt(max(b * b - (dot(p, p) - top * top), 0.0));
-	vec3 acc = vec3(0.0);
-	float prev = 0.0;
-	for (int i = 1; i <= 6; i++) {
-		float u = float(i) / 6.0;
-		float f = u * u;
-		vec3 dn = dens(length(p + s * t1 * 0.5 * (f + prev)) - R) * t1 * (f - prev);
-		prev = f;
-		acc += dn;
-	}
-	return uBetaR * acc.x + uBetaMExt * acc.y + uBetaO * acc.z;
+	bool shadowed;
+	return sun_depth_fast(dot(p, p), dot(p, s), R, R * R, top * top, 1.0 / uHR, 1.0 / uHM, shadowed);
 }
 
 // Volume emission (sky units per metre, per unit solar irradiance in the band) at p.
@@ -212,7 +230,8 @@ vec3 noctilucent(vec3 o, vec3 d, vec3 s) {
 	float bands = 0.5 + 0.5 * sin(dot(p.xz, vec2(0.7, 0.3)) / 2500.0 + 4.0 * bill);
 	float patch = smoothstep(0.35, 0.8, nlc_noise(q * 0.15)) * (0.4 + 0.6 * bands);
 	float mu = dot(d, s);
-	float hg = (1.0 - 0.36) / (4.0 * PI * pow(1.0 + 0.36 - 1.2 * mu, 1.5));
+	float dm = 1.0 + 0.36 - 1.2 * mu;
+	float hg = (1.0 - 0.36) / (4.0 * PI * dm * sqrt(dm));
 	vec3 beta = 2e-7 * vec3(0.76, 1.0, 1.51);
 	return uNLC * patch * beta * path * hg * exp(-sun_depth(p, s));
 }
@@ -247,12 +266,14 @@ vec3 emission(vec3 d) {
 // the column above the eye (Meador & Weaver 1980), absorption from the aerosol's albedo; radiance per unit
 // solar irradiance. Nothing below a zenith depth of 2, where the table carries the sky (Earth's is 0.1–0.3).
 vec3 deep_haze(float h, vec3 s) {
-	vec3 tau_r = uBetaR * uHR * exp(-h / uHR);
-	vec3 tau_m = uBetaM * uHM * exp(-h / uHM);
-	vec3 tau = tau_r + uBetaMExt * uHM * exp(-h / uHM);
-	float w = smoothstep(2.0, 4.0, dot(tau, vec3(0.3333)));
 	float mu0 = max(s.y, 0.0);
-	if (w <= 0.0 || mu0 <= 0.0) return vec3(0.0);
+	if (mu0 <= 0.0) return vec3(0.0);
+	float em = exp(-h / uHM);
+	vec3 tau_r = uBetaR * uHR * exp(-h / uHR);
+	vec3 tau_m = uBetaM * uHM * em;
+	vec3 tau = tau_r + uBetaMExt * uHM * em;
+	float w = smoothstep(2.0, 4.0, dot(tau, vec3(0.3333)));
+	if (w <= 0.0) return vec3(0.0);
 	vec3 tau_s = tau_r + tau_m;
 	vec3 omega = tau_s / max(tau, vec3(1e-9));
 	vec3 g = tau_m * uMieG / max(tau_s, vec3(1e-9));
@@ -265,54 +286,133 @@ vec4 physical_sky(vec3 d, vec3 s) {
 	float R = uRadius;
 	float top = R + uTop;
 	float h = uEye;
-	vec3 o = vec3(0.0, R + h, 0.0);
-	float b = dot(o, d);
-	float cT = dot(o, o) - top * top;
-	float dT = b * b - cT;
+	float o_y = R + h;
+	float o2 = o_y * o_y;
+	float R2 = R * R;
+	float top2 = top * top;
+	float b = o_y * d.y;
+	float dT = b * b - (o2 - top2);
 	if (dT <= 0.0) return vec4(0.0);
-	float t0 = max(-b - sqrt(dT), 0.0);
-	float t1 = -b + sqrt(dT);
+	float sT = sqrt(dT);
+	float t0 = max(-b - sT, 0.0);
+	float t1 = -b + sT;
 	if (t1 <= t0) return vec4(0.0);
-	float dG = b * b - (dot(o, o) - R * R);
+	float dG = b * b - (o2 - R2);
+	bool hit_ground = false;
 	if (dG > 0.0) {
 		float tg = -b - sqrt(dG);
-		if (tg > 0.0) t1 = min(t1, tg);
+		if (tg > 0.0) {
+			t1 = min(t1, tg);
+			hit_ground = true;
+		}
 	}
 	float mu = dot(d, s);
 	float pr = 3.0 / (16.0 * PI) * (1.0 + mu * mu);
 	vec3 g = uMieG;
-	vec3 pm = (1.0 - g * g) / (4.0 * PI * pow(max(1.0 + g * g - 2.0 * g * mu, vec3(1e-4)), vec3(1.5)));
+	vec3 dm = max(1.0 + g * g - 2.0 * g * mu, vec3(1e-4));
+	vec3 pm = (1.0 - g * g) / (4.0 * PI * dm * sqrt(dm));
+	float invHR = 1.0 / uHR;
+	float invHM = 1.0 / uHM;
+	float invTop = 1.0 / uTop;
+	float ms_scale = (uMSN - 1.0) / uMSN;
+	float ms_bias = 0.5 / uMSN;
+	float os = o_y * s.y;
+	float two_b = 2.0 * b;
 	vec3 tau_v = vec3(0.0);
 	vec3 L = vec3(0.0);
 	float span = t1 - t0;
 	float prev = 0.0;
 	for (int i = 1; i <= 16; i++) {
-		float u = float(i) / 16.0;
+		float u = float(i) * (1.0 / 16.0);
 		float f = u * u;
 		float tm = t0 + span * 0.5 * (f + prev);
 		float ds = span * (f - prev);
 		prev = f;
-		vec3 p = o + d * tm;
-		vec3 dn = dens(length(p) - R);
+		float rp2 = o2 + tm * (two_b + tm);
+		float rp = sqrt(rp2);
+		vec3 dn = dens_inv(rp - R, invHR, invHM);
 		vec3 step_tau = (uBetaR * dn.x + uBetaMExt * dn.y + uBetaO * dn.z) * ds;
 		vec3 tr_v = exp(-(tau_v + 0.5 * step_tau));
-		vec3 tr = tr_v * exp(-sun_depth(p, s));
-		float rp = length(p);
-		vec2 uv = vec2(clamp(dot(p, s) / rp * 0.5 + 0.5, 0.0, 1.0), sqrt(clamp((rp - R) / (top - R), 0.0, 1.0)));
-		vec3 ms = texture(uMS, (uv * (uMSN - 1.0) + 0.5) / uMSN).rgb;
-		L += (tr * (uBetaR * dn.x * pr + uBetaM * dn.y * pm) + tr_v * (uBetaR * dn.x + uBetaM * dn.y) * ms) * ds;
+		float ps = os + tm * mu;
+		bool shadowed;
+		vec3 sd = sun_depth_fast(rp2, ps, R, R2, top2, invHR, invHM, shadowed);
+		vec2 uv = vec2(clamp(ps / rp * 0.5 + 0.5, 0.0, 1.0), sqrt(clamp((rp - R) * invTop, 0.0, 1.0)));
+		vec3 ms = textureLod(uMS, uv * ms_scale + ms_bias, 0.0).rgb;
+		vec3 scat_r = uBetaR * dn.x;
+		vec3 scat_m = uBetaM * dn.y;
+		vec3 step_L = tr_v * (scat_r + scat_m) * ms;
+		if (!shadowed) {
+			step_L += (tr_v * exp(-sd)) * (scat_r * pr + scat_m * pm);
+		}
+		L += step_L * ds;
 		tau_v += step_tau;
 	}
-	if (uNLC > 0.0) L += noctilucent(o, d, s) * exp(-tau_v);
-	L += deep_haze(h, s) * (vec3(1.0) - exp(-tau_v));
+	vec3 tv_end = exp(-tau_v);
+	if (uNLC > 0.0) L += noctilucent(vec3(0.0, o_y, 0.0), d, s) * tv_end;
+	L += deep_haze(h, s) * (vec3(1.0) - tv_end);
 	L *= uSkyFlux * uSkyExposure;
 	if (uEmitGain > 0.0) {
 		vec3 night = emission(d);
-		bool ground = dG > 0.0 && -b - sqrt(dG) > 0.0;
-		if (uZodiac > 0.5 && !ground) night += zodiacal(d, s);
-		L += night * exp(-tau_v) * uEmitGain;
+		if (uZodiac > 0.5 && !hit_ground) night += zodiacal(d, s);
+		L += night * tv_end * uEmitGain;
 	}
 	return vec4(L * uGain, 1.0 - exp(-dot(tau_v, vec3(0.333))));
+}
+
+vec4 physical_sky_lut(vec3 d, vec3 s) {
+	float R = uRadius;
+	float h = uEye;
+	float o_y = R + h;
+	float b = o_y * d.y;
+	float dT = b * b - (h - uTop) * (2.0 * R + h + uTop);
+	if (dT <= 0.0) return vec4(0.0);
+	float sT = sqrt(dT);
+	float t0 = h > uTop ? max(-b - sT, 0.0) : 0.0;
+	if (-b + sT <= t0) return vec4(0.0);
+
+	float el_hor = uSkyLutRange.x;
+	float el_max = uSkyLutRange.y;
+	float lut_w = uSkyLutRange.z;
+	float lut_h = uSkyLutRange.w;
+	float half_h = 0.5 * lut_h;
+	float el = asin(clamp(d.y, -1.0, 1.0));
+	bool hit_ground = el < el_hor;
+	float py;
+	if (hit_ground) {
+		float t = sqrt(clamp((el_hor - el) / max(el_hor + 1.57079632679, 1e-6), 0.0, 1.0));
+		py = (half_h - 1.0) * (1.0 - t);
+	} else {
+		float t = sqrt(clamp((el - el_hor) / max(el_max - el_hor, 1e-6), 0.0, 1.0));
+		py = half_h + (half_h - 1.0) * t;
+	}
+	float len_dxz = length(d.xz);
+	float len_sxz = length(s.xz);
+	float cos_az = (len_dxz > 1e-6 && len_sxz > 1e-6)
+		? clamp(dot(d.xz, s.xz) / (len_dxz * len_sxz), -1.0, 1.0)
+		: 1.0;
+	float az = acos(cos_az);
+	vec2 uv = vec2((0.5 + (az * (1.0 / PI)) * (lut_w - 1.0)) / lut_w, (py + 0.5) / lut_h);
+
+	vec4 s0 = textureLod(uSkyLut0, uv, 0.0);
+	vec3 i_m = textureLod(uSkyLut1, uv, 0.0).rgb * (1.0 / 4096.0);
+	float mu = dot(d, s);
+	vec3 g = uMieG;
+	vec3 dm = max(1.0 + g * g - 2.0 * g * mu, vec3(1e-4));
+	vec3 pm = (1.0 - g * g) / (4.0 * PI * dm * sqrt(dm));
+	vec3 L = s0.rgb * (1.0 / 4096.0) + i_m * pm;
+	if (uNLC > 0.0 || uEmitGain > 0.0) {
+		vec3 tv_end = textureLod(uSkyLutTv, vec2(0.5, uv.y), 0.0).rgb;
+		if (uNLC > 0.0) L += noctilucent(vec3(0.0, o_y, 0.0), d, s) * tv_end;
+		L *= uSkyFlux * uSkyExposure;
+		if (uEmitGain > 0.0) {
+			vec3 night = emission(d);
+			if (uZodiac > 0.5 && !hit_ground) night += zodiacal(d, s);
+			L += night * tv_end * uEmitGain;
+		}
+	} else {
+		L *= uSkyFlux * uSkyExposure;
+	}
+	return vec4(L * uGain, s0.a);
 }
 
 void vertex() {
@@ -323,7 +423,8 @@ void fragment() {
 	if (uHasAir < 0.5) discard;
 	vec3 d = normalize(vDir);
 	if (uPhysical > 0.5) {
-		vec4 ps = physical_sky(d, normalize(uSunDir));
+		vec3 s = normalize(uSunDir);
+		vec4 ps = uSkyLut > 0.5 ? physical_sky_lut(d, s) : physical_sky(d, s);
 		// Coverage follows radiance (a sky brighter than ~0.15 hides the stars), but the
 		// light itself adds: blend_mix multiplies ALBEDO by ALPHA, so divide it back out
 		// and a faint twilight still glows over the stars it barely dims.
