@@ -20,6 +20,8 @@ var _mh := 1
 var _march0 := RID()
 var _march1 := RID()
 var _disc_mask := RID()
+var _noise := RID()
+var _noise_sampler := RID()
 var _ubo := RID()
 var _kernel: RDU.Kernel
 var _pipelines: Dictionary[int, RID] = {}
@@ -43,7 +45,36 @@ func _init_rt() -> void:
 	var zero := PackedFloat32Array(); zero.resize(UBO_FLOATS)
 	if RDU.available():
 		_ubo = RDU.rd().uniform_buffer_create(UBO_FLOATS * 4, zero.to_byte_array())
+		_build_noise_rt()
 	_resize_rt()
+
+func _build_noise_rt() -> void:
+	var dev := RDU.rd()
+	var fmt := RDTextureFormat.new()
+	fmt.texture_type = RenderingDevice.TEXTURE_TYPE_3D
+	fmt.width = 64
+	fmt.height = 64
+	fmt.depth = 64
+	fmt.format = RenderingDevice.DATA_FORMAT_R8_UNORM
+	fmt.usage_bits = RenderingDevice.TEXTURE_USAGE_STORAGE_BIT | RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT
+	_noise = dev.texture_create(fmt, RDTextureView.new())
+	var s := RDSamplerState.new()
+	s.min_filter = RenderingDevice.SAMPLER_FILTER_LINEAR
+	s.mag_filter = RenderingDevice.SAMPLER_FILTER_LINEAR
+	s.repeat_u = RenderingDevice.SAMPLER_REPEAT_MODE_REPEAT
+	s.repeat_v = RenderingDevice.SAMPLER_REPEAT_MODE_REPEAT
+	s.repeat_w = RenderingDevice.SAMPLER_REPEAT_MODE_REPEAT
+	_noise_sampler = dev.sampler_create(s)
+	var gen := RDU.Kernel.new("res://shaders/lens/lens_noise.glsl")
+	if gen.valid() and _noise.is_valid():
+		var us := dev.uniform_set_create([RDU.u_image(0, _noise)], gen.shader, 0)
+		var cl := dev.compute_list_begin()
+		dev.compute_list_bind_compute_pipeline(cl, gen.pipeline)
+		dev.compute_list_bind_uniform_set(cl, us, 0)
+		dev.compute_list_dispatch(cl, 16, 16, 16)
+		dev.compute_list_end()
+		dev.free_rid(us)
+	gen.release()
 
 func _pipeline_rt(flags: int) -> RID:
 	if flags == 0: return RID()
@@ -126,26 +157,38 @@ func dispatch(p: Dictionary) -> void:
 	var b: Basis = p.basis
 	var f := PackedFloat32Array(); f.resize(UBO_FLOATS)
 	var non_rotating := true
+	var rs_max := 0.0
+	var any_fast_spin := false
+	var disc_outer: float = p.disc_outer
 	for k in MAX_HOLES:
 		if k < holes.size():
 			var hp: Vector3 = holes[k].pos
+			var rs: float = holes[k].rs
 			f[k * 4 + 0] = hp.x; f[k * 4 + 1] = hp.y; f[k * 4 + 2] = hp.z
-			f[k * 4 + 3] = holes[k].rs
+			f[k * 4 + 3] = rs
 			var t := disc_terms(float(holes[k].get("spin", 0.0)))
 			var s := (MAX_HOLES + k) * 4
-			f[s] = t.a; f[s + 1] = 0.5 * float(t.isco); f[s + 2] = 1.0 / float(t.peak); f[s + 3] = t.x0
-			non_rotating = non_rotating and f[s] == 0.0
+			var a: float = t.a
+			f[s] = a; f[s + 1] = 0.5 * float(t.isco); f[s + 2] = 1.0 / float(t.peak); f[s + 3] = t.x0
+			non_rotating = non_rotating and a == 0.0
+			any_fast_spin = any_fast_spin or a > 0.5
+			rs_max = maxf(rs_max, rs)
 			for i in 3:
 				f[(2 * MAX_HOLES + k) * 4 + i] = t.roots[i]
 				f[(3 * MAX_HOLES + k) * 4 + i] = t.c[i]
+			# Pack per-hole march invariants into unused .w slots (zero thread registers on GPU).
+			f[(2 * MAX_HOLES + k) * 4 + 3] = 0.5 * rs * (1.0 + sqrt(maxf(1.0 - a * a, 0.0)))
+			f[(3 * MAX_HOLES + k) * 4 + 3] = rs * (0.045 * pow(maxf(disc_outer, 0.0) / 3.0, 1.125) + 0.012)
 	var o := MAX_HOLES * 4 * 4
-	f[o + 0] = b.x.x; f[o + 1] = b.x.y; f[o + 2] = b.x.z
-	f[o + 4] = b.y.x; f[o + 5] = b.y.y; f[o + 6] = b.y.z
-	f[o + 8] = b.z.x; f[o + 9] = b.z.y; f[o + 10] = b.z.z
+	var cam_r: float = (holes[0].pos as Vector3).length() if not holes.is_empty() else 0.0
+	f[o + 0] = b.x.x; f[o + 1] = b.x.y; f[o + 2] = b.x.z; f[o + 3] = tan(float(p.fov) * 0.5)
+	f[o + 4] = b.y.x; f[o + 5] = b.y.y; f[o + 6] = b.y.z; f[o + 7] = rs_max
+	f[o + 8] = b.z.x; f[o + 9] = b.z.y; f[o + 10] = b.z.z; f[o + 11] = maxf(cam_r * 1.4 + 40.0 * rs_max, 120.0 * rs_max)
 	# camPos is zero: the floating origin puts the camera at the origin.
 	f[o + 15] = p.fov
 	f[o + 16] = p.aspect; f[DISC_TIME_INDEX] = p.time; f[o + 18] = p.disc_intensity; f[o + 19] = p.disc_temp
-	f[o + 20] = p.disc_tpeak_phys; f[o + 21] = p.disc_outer; f[o + 22] = float(mini(holes.size(), MAX_HOLES))
+	f[o + 20] = p.disc_tpeak_phys; f[o + 21] = disc_outer; f[o + 22] = float(mini(holes.size(), MAX_HOLES))
+	f[o + 23] = 320.0 if any_fast_spin else 240.0
 	var bytes := f.to_byte_array()
 	var flags := int(RayPipeline.SINGLE_HOLE) if holes.size() == 1 else 0
 	if non_rotating: flags |= RayPipeline.NON_ROTATING
@@ -168,7 +211,7 @@ func _dispatch_rt(bytes: PackedByteArray, flags: int) -> void:
 	var dev := RDU.rd()
 	dev.buffer_update(_ubo, 0, bytes.size(), bytes)
 	RDU.dispatch(_kernel, [RDU.u_image(0, _march0), RDU.u_image(1, _march1), RDU.u_ubo(2, _ubo),
-		RDU.u_image(3, _disc_mask)], _mw, _mh, RDU.pack([disc_mode]), _pipeline_rt(flags))
+		RDU.u_image(3, _disc_mask), RDU.u_sampled(4, _noise_sampler, _noise)], _mw, _mh, RDU.pack([disc_mode]), _pipeline_rt(flags), 8, 4)
 	_marched_params = bytes
 	_ray_params = rays
 	_disc_mask_ready = stationary
@@ -178,7 +221,7 @@ func release() -> void:
 		# empty the wrappers first: see PostFX._resize_rt
 		tex0.texture_rd_rid = RID(); tex1.texture_rd_rid = RID()
 		RDU.free_rid(_march0); RDU.free_rid(_march1); RDU.free_rid(_ubo)
-		RDU.free_rid(_disc_mask)
+		RDU.free_rid(_disc_mask); RDU.free_rid(_noise); RDU.free_rid(_noise_sampler)
 		for pipeline in _pipelines.values(): RDU.free_rid(pipeline)
 		_pipelines.clear()
 		if _kernel: _kernel.release())
