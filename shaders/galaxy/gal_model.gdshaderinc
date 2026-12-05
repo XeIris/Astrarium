@@ -53,7 +53,7 @@ vec3 gal_arm_map3(vec3 p) {
 	if (uYoung.w < 0.5) return vec3(0.0);
 	vec2 q = vec2(p.x * uArmRot.x + p.z * uArmRot.y, p.z * uArmRot.x - p.x * uArmRot.y) / (2.0 * uArmHalf) + 0.5;
 	if (q.x <= 0.0 || q.y <= 0.0 || q.x >= 1.0 || q.y >= 1.0) return vec3(0.0);
-	return texture(uArmMap, q).rgb;
+	return textureLod(uArmMap, q, 0.0).rgb;
 }
 
 vec2 gal_arm_map(vec3 p) {
@@ -95,27 +95,34 @@ float gal_disc_j(vec3 p) {
 	return max(j, 0.0) * smoothstep(uEdge, 0.8 * uEdge, sqrt(R2));
 }
 
-float gal_sphere_j(vec3 p) {
-	// In the bar's frame, stretched to its axis ratios.
-	float u = p.x * uBar.x + p.z * uBar.y;
-	float v = -p.x * uBar.y + p.z * uBar.x;
-	// The cusp is clamped at 1 pc, inside any pixel at the scales it is drawn from.
-	float r = max(length(vec3(u, p.y / uBar.w, v / uBar.z)), 1e-3);
-	float k = 1.0 / (uBar.z * uBar.w);
+// Spheroid emissivity from squared bar-frame radius r2 (clamped at 1 pc²). Avoids sqrt
+// for power-law and tabulated profiles where only ln r = 0.5·ln r2 and r² appear.
+float gal_sphere_j_r2(float r2, float k) {
 	if (uSphere.x < 0.5) {
-		return k * uSphere.y * pow(r, -uSphere.z) * exp(-r * r / (uSphere.w * uSphere.w));
+		return k * uSphere.y * exp((-0.5 * uSphere.z) * log(r2) - r2 / (uSphere.w * uSphere.w));
 	}
 	if (uSphere.x > 1.5) {
 		int n = textureSize(uSphereTab, 0).x;
-		float x = max((log(r) - uSphere.z) / uSphere.w, 0.0);
+		float x = max((0.5 * log(r2) - uSphere.z) / uSphere.w, 0.0);
 		if (x >= float(n - 1)) return 0.0;
 		int i = int(x);
 		float f = x - float(i);
 		float lj = mix(texelFetch(uSphereTab, ivec2(i, 0), 0).r, texelFetch(uSphereTab, ivec2(i + 1, 0), 0).r, f);
 		return k * uSphere.y * exp(lj);
 	}
+	float r = sqrt(r2);
 	float a = uSphere.z;
-	return k * uSphere.y * a / (6.2831853 * r * pow(r + a, 3.0));
+	float ra = r + a;
+	return k * uSphere.y * a / (6.2831853 * r * ra * ra * ra);
+}
+
+float gal_sphere_j(vec3 p) {
+	// In the bar's frame, stretched to its axis ratios.
+	float u = p.x * uBar.x + p.z * uBar.y;
+	float v = -p.x * uBar.y + p.z * uBar.x;
+	vec3 q = vec3(u, p.y / uBar.w, v / uBar.z);
+	// The cusp is clamped at 1 pc, inside any pixel at the scales it is drawn from.
+	return gal_sphere_j_r2(max(dot(q, q), 1e-6), 1.0 / (uBar.z * uBar.w));
 }
 
 // The dust disc's radial shape with its central hole, also the star-forming envelope.
@@ -123,7 +130,7 @@ float gal_envelope(float R) {
 	float rh = uEnvelope.y;
 	if (R >= rh) return exp(-R / uEnvelope.x);
 	float x = R / (2.0 * rh) - 0.5;
-	return exp(-rh / uEnvelope.x) * exp(-x * x / 0.0625);
+	return exp(-rh / uEnvelope.x - x * x * 16.0);
 }
 
 float gal_young_j(vec3 p) {
@@ -173,7 +180,7 @@ vec2 gal_ld_uv(vec3 dir) {
 
 // Shell k's density (τ_V kpc⁻¹) at texel coordinates uv, filtered in l and sin b only.
 float gal_ld_at(vec2 uv, int k) {
-	return exp(uLDEnc.x + uLDEnc.y * texture(uLD, vec3(uv, float(k))).r);
+	return exp(uLDEnc.x + uLDEnc.y * textureLod(uLD, vec3(uv, float(k)), 0.0).r);
 }
 
 // The same map on a 3D grid in the Sun's galactic frame, for cameras away from the Sun, as linear
@@ -196,9 +203,12 @@ uniform vec2 uLD3Cell = vec2(1.0);
 float gal_ld3(vec3 p, float foot, out float w) {
 	w = 0.0;
 	if (uLD3P.w <= 0.0) return 0.0;
-	vec3 s = (p - uLD3Sun) * uLDBasis;
-	float r = length(s);
-	if (r >= uLD3Blend.y) return 0.0;
+	// uLDBasis is orthonormal, so reject outside the solar dust sphere before transforming.
+	vec3 dp = p - uLD3Sun;
+	float r2 = dot(dp, dp);
+	if (r2 >= uLD3Blend.y * uLD3Blend.y) return 0.0;
+	vec3 s = dp * uLDBasis;
+	float r = sqrt(r2);
 	w = uLD3P.w * (1.0 - smoothstep(uLD3Blend.x, uLD3Blend.y, r));
 	vec3 uvw = s / (2.0 * uLD3P.xyz) + 0.5;
 	if (any(lessThan(uvw, vec3(0.0))) || any(greaterThan(uvw, vec3(1.0)))) return 0.0;
@@ -319,9 +329,7 @@ float gal_feather(vec2 q, float foot) {
 // contrast with them.
 vec2 gal_ism(vec3 p, float foot) {
 	if (uISMOct[0] <= 0.0) return vec2(1.0);
-	float c = cos(uYoung.z);
-	float sn = sin(uYoung.z);
-	vec3 q = vec3(p.x * c + p.z * sn, p.y, p.z * c - p.x * sn);
+	vec3 q = vec3(p.x * uArmRot.x + p.z * uArmRot.y, p.y, p.z * uArmRot.x - p.x * uArmRot.y);
 	float x = clamp(length(q.xz) / uISMTurnR, 0.0, 1.0) * 63.0;
 	int i = min(int(x), 62);
 	float f = x - float(i);
@@ -367,10 +375,11 @@ void gal_disc_sample(vec3 p, float foot, out float jd, out float jy, out float d
 		jd = uDiscMap.x * m.b * exp(-abs(p.y) / uDiscMap.y) / (2.0 * uDiscMap.y);
 	} else {
 		float a = uDisc.y;
-		float zb = sqrt(p.y * p.y + uDisc.z * uDisc.z);
+		float zb2 = p.y * p.y + uDisc.z * uDisc.z;
+		float zb = sqrt(zb2);
 		float s = a + zb;
 		float q = R2 + s * s;
-		jd = uDisc.x * (a * R2 + (a + 3.0 * zb) * s * s) / (q * q * sqrt(q) * zb * zb * zb);
+		jd = uDisc.x * (a * R2 + (a + 3.0 * zb) * s * s) * inversesqrt(q) / (q * q * zb2 * zb);
 	}
 	if (uSpiral.x > 0.0) jd += uSpiral.x * m.b * gal_sech2(p.y / uSpiral.w);
 	jd = max(jd, 0.0) * smoothstep(uEdge, 0.8 * uEdge, R);
@@ -385,8 +394,10 @@ void gal_disc_sample(vec3 p, float foot, out float jd, out float jy, out float d
 		float hd = uDust.z + (R > uDustB.x ? uDust.w * (R - uDustB.x) : 0.0);
 		dtau = uDust.x * env * gal_sech2(p.y / hd);
 		if (uDustArm.x > 0.0) {
-			float ha = uDustB.y + (R > uDustB.z ? uDustB.w * (R - uDustB.z) * (R - uDustB.z) : 0.0);
-			dtau += uDustArm.x * m.g * exp(-p.y * p.y / (ha * ha));
+			float dr = R - uDustB.z;
+			float ha = uDustB.y + (dr > 0.0 ? uDustB.w * dr * dr : 0.0);
+			float yha = p.y / ha;
+			dtau += uDustArm.x * m.g * exp(-yha * yha);
 		}
 	}
 	dtau += gal_rings(R, p.y);

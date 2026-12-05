@@ -72,12 +72,13 @@ vec2 sphere_hit(vec3 o, vec3 d, float r) {
 }
 
 const int N_TAU = N_DISC + 1;
-// Light through a step of length len whose dust is even, kc its optical depth per channel, from
-// T = trans: ∫ T dt (the step's light is attenuated by its mean, exactly for an even step; long
-// steps through dense dust then neither overshoot nor flicker with the jitter), with T carried on.
-vec3 even_step(vec3 kc, float len, inout vec3 trans) {
+// Light through a step of optical depth kd (V-band), using precomputed invExt = 1/uExt
+// so the step takes one scalar reciprocal instead of three per-channel divisions.
+vec3 even_step_kd(float kd, vec3 invExt, inout vec3 trans) {
+	vec3 kc = kd * uExt;
 	vec3 t_next = trans * exp(-kc);
-	vec3 a = mix(trans * (vec3(1.0) - 0.5 * kc), (trans - t_next) / max(kc, vec3(1e-6)), step(vec3(1e-4), kc)) * len;
+	vec3 inv_kc = invExt / max(kd, 1e-6);
+	vec3 a = mix(trans * (vec3(1.0) - 0.5 * kc), (trans - t_next) * inv_kc, step(vec3(1e-4), kc));
 	trans = t_next;
 	return a;
 }
@@ -128,12 +129,21 @@ vec3 march_disc(vec3 o, vec3 d, float t0, float t1, float tc, float sc, float ji
 	// The measured dust in the near leg's shell, and the model's share there.
 	float r0 = ld ? uLDFade * uLDW[0] * gal_ld_at(uv, 0) : 0.0;
 	float w0 = ld ? uLDFade * uLDW[0] : 0.0;
+	float ism_d = gal_ism_dust(ism.x);
+	float ref_ratio = du > 0.0 ? du_ref / du : 0.0;
+	vec3 invExt = 1.0 / uExt;
+	// Step sinh/cosh multiplicatively across the asinh leg instead of calling both per step.
+	float ea = exp(u0 + jit * du);
+	float iea = 1.0 / ea;
+	float ea_step = exp(du);
+	float iea_step = 1.0 / ea_step;
 	for (int i = 0; i < N_DISC; i++) {
 		tv[i] = tau;
 		bool near_leg = i < N_NEAR;
 		bool in_shell = i >= N_NEAR && i < N_NEAR + n_sh;
 		float t;
 		float ds;
+		float foot;
 		// The measured dust's τ_V per kpc over the step and the model's share of its own.
 		float rate = 0.0;
 		float keep = 1.0;
@@ -150,6 +160,7 @@ vec3 march_disc(vec3 o, vec3 d, float t0, float t1, float tc, float sc, float ji
 			keep = 1.0 - w;
 			dust = w < 1.0;
 			t = 0.5 * (ta + te);
+			foot = ds;
 		} else if (near_leg) {
 			t = t0 + (float(i) + jit) * dn;
 			ds = dn;
@@ -157,10 +168,13 @@ vec3 march_disc(vec3 o, vec3 d, float t0, float t1, float tc, float sc, float ji
 			rate = r0;
 			keep = 1.0 - w0;
 			dust = w0 < 1.0;
+			foot = uLD3P.w > 0.0 ? sqrt(sc * sc + (t - tc) * (t - tc)) * du_ref : 0.0;
 		} else {
-			float u = u0 + (float(i - N_NEAR - n_sh) + jit) * du;
-			t = tc + sc * sinh(u);
-			ds = sc * cosh(u) * du;
+			t = tc + sc * 0.5 * (ea - iea);
+			ds = sc * 0.5 * (ea + iea) * du;
+			foot = ds * ref_ratio;
+			ea *= ea_step;
+			iea *= iea_step;
 		}
 		// An empty leg (for example uRes = 0) leaves both light and depth alone.
 		if (ds == 0.0) continue;
@@ -169,38 +183,18 @@ vec3 march_disc(vec3 o, vec3 d, float t0, float t1, float tc, float sc, float ji
 		float dk;
 		float dg;
 		float wg;
-		// The grid over the step's length where the shells set it, else the asinh leg's there.
-		float foot = in_shell ? ds : sqrt(sc * sc + (t - tc) * (t - tc)) * du_ref;
 		gal_disc_sample(o + d * t, foot, jd, jy, dk, dg, wg, dust);
 		// The shells' share is 1 − keep, the grid's wg; the model's dust has what they leave.
-		float kk = max(keep - wg, 0.0) * dk * gal_ism_dust(ism.x) + dg + rate;
-		float near = (t < uRes ? faint : 1.0) * step(uInner, t);
-		vec3 att = even_step(kk * ds * uExt, 1.0, trans);
-		acc += (jd * near * uDiscCol + jy * ism.y * step(uInner, t) * uYoungCol) * ds * att;
-		tau += kk * ds;
+		float kk = max(keep - wg, 0.0) * dk * ism_d + dg + rate;
+		float in_mask = step(uInner, t);
+		float near = (t < uRes ? faint : 1.0) * in_mask;
+		float kd = kk * ds;
+		vec3 att = even_step_kd(kd, invExt, trans);
+		acc += (jd * near * uDiscCol + jy * ism.y * in_mask * uYoungCol) * ds * att;
+		tau += kd;
 	}
 	tv[N_DISC] = tau;
 	return acc;
-}
-
-// The disc march's optical depth at t, linear in each leg's own parameter between its
-// boundaries.
-float tau_at(float t, float tv[N_TAU], vec4 leg, vec4 arc, vec3 sh) {
-	if (t <= leg.x) return 0.0;
-	if (t >= leg.w) return tv[N_DISC];
-	float x;
-	if (t < leg.z) {
-		x = (t - leg.x) / max(leg.y, 1e-9);
-	} else if (t < sh.x) {
-		// Across the shells, linear in t over the whole leg: within 1.25 kpc of the Sun the
-		// spheroid's light is a few millionths of the stars'.
-		x = float(N_NEAR) + sh.y * (t - leg.z) / max(sh.x - leg.z, 1e-9);
-	} else {
-		x = float(N_NEAR) + sh.y + (asinh((t - arc.x) / arc.y) - arc.z) / max(arc.w, 1e-9);
-	}
-	x = clamp(x, 0.0, float(N_DISC) - 1e-3);
-	int i = int(x);
-	return mix(tv[i], tv[i + 1], x - float(i));
 }
 
 vec3 march_sphere(vec3 o, vec3 d, float t0, float t1, float tc, float sc, float jit, float faint,
@@ -208,12 +202,51 @@ vec3 march_sphere(vec3 o, vec3 d, float t0, float t1, float tc, float sc, float 
 	float u0 = asinh((t0 - tc) / sc);
 	float u1 = asinh((t1 - tc) / sc);
 	float du = (u1 - u0) / float(N_SPHERE);
+	float tau_end = tv[N_DISC];
+	vec3 att_end = tau_end > 0.0 ? exp(-tau_end * uExt) : vec3(1.0);
+	// Transform the ray into the stretched bar frame once so each step evaluates r² as a scalar quadratic.
+	float inv_bz = 1.0 / uBar.z;
+	float inv_bw = 1.0 / uBar.w;
+	vec3 ob = vec3(o.x * uBar.x + o.z * uBar.y, o.y * inv_bw, (-o.x * uBar.y + o.z * uBar.x) * inv_bz);
+	vec3 db = vec3(d.x * uBar.x + d.z * uBar.y, d.y * inv_bw, (-d.x * uBar.y + d.z * uBar.x) * inv_bz);
+	float ob2 = dot(ob, ob);
+	float two_ob_db = 2.0 * dot(ob, db);
+	float db2 = dot(db, db);
+	float k_bar = inv_bz * inv_bw;
+	float inv_dn = 1.0 / max(leg.y, 1e-9);
+	float sh_scale = sh.y / max(sh.x - leg.z, 1e-9);
+	float inv_sc = 1.0 / arc.y;
+	float inv_du = 1.0 / max(arc.w, 1e-9);
+	float e = exp(u0 + jit * du);
+	float ie = 1.0 / e;
+	float e_step = exp(du);
+	float ie_step = 1.0 / e_step;
 	vec3 acc = vec3(0.0);
 	for (int i = 0; i < N_SPHERE; i++) {
-		float u = u0 + (float(i) + jit) * du;
-		float t = tc + sc * sinh(u);
-		acc += gal_sphere_j(o + d * t) * sc * cosh(u) * (t < uRes ? faint : 1.0) * step(uInner, t)
-			* exp(-tau_at(t, tv, leg, arc, sh) * uExt);
+		float t = tc + sc * 0.5 * (e - ie);
+		float ch = 0.5 * (e + ie);
+		e *= e_step;
+		ie *= ie_step;
+		vec3 att = vec3(1.0);
+		if (tau_end > 0.0 && t > leg.x) {
+			if (t >= leg.w) {
+				att = att_end;
+			} else {
+				float x;
+				if (t < leg.z) {
+					x = (t - leg.x) * inv_dn;
+				} else if (t < sh.x) {
+					x = float(N_NEAR) + (t - leg.z) * sh_scale;
+				} else {
+					x = float(N_NEAR) + sh.y + (asinh((t - arc.x) * inv_sc) - arc.z) * inv_du;
+				}
+				x = clamp(x, 0.0, float(N_DISC) - 1e-3);
+				int idx = int(x);
+				att = exp(-mix(tv[idx], tv[idx + 1], x - float(idx)) * uExt);
+			}
+		}
+		float r2 = max(ob2 + t * (two_ob_db + db2 * t), 1e-6);
+		acc += gal_sphere_j_r2(r2, k_bar) * (sc * ch * (t < uRes ? faint : 1.0) * step(uInner, t)) * att;
 	}
 	return acc * du;
 }

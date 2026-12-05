@@ -72,6 +72,22 @@ vec2 hash2v(ivec2 c, uint s) {
 	return vec2(h) * (1.0 / 4294967295.0);
 }
 
+// 32 equally spaced unit-circle gradients (11.25° spacing, 4× denser than classic Perlin):
+// avoids 8 SFU cos/sin calls per gnoise octave while keeping identical C2 isotropy and RMS.
+const vec2 GRAD32[32] = vec2[32](
+	vec2( 1.0000000,  0.0000000), vec2( 0.9807853,  0.1950903), vec2( 0.9238795,  0.3826834), vec2( 0.8314696,  0.5555702),
+	vec2( 0.7071068,  0.7071068), vec2( 0.5555702,  0.8314696), vec2( 0.3826834,  0.9238795), vec2( 0.1950903,  0.9807853),
+	vec2( 0.0000000,  1.0000000), vec2(-0.1950903,  0.9807853), vec2(-0.3826834,  0.9238795), vec2(-0.5555702,  0.8314696),
+	vec2(-0.7071068,  0.7071068), vec2(-0.8314696,  0.5555702), vec2(-0.9238795,  0.3826834), vec2(-0.9807853,  0.1950903),
+	vec2(-1.0000000,  0.0000000), vec2(-0.9807853, -0.1950903), vec2(-0.9238795, -0.3826834), vec2(-0.8314696, -0.5555702),
+	vec2(-0.7071068, -0.7071068), vec2(-0.5555702, -0.8314696), vec2(-0.3826834, -0.9238795), vec2(-0.1950903, -0.9807853),
+	vec2( 0.0000000, -1.0000000), vec2( 0.1950903, -0.9807853), vec2( 0.3826834, -0.9238795), vec2( 0.5555702, -0.8314696),
+	vec2( 0.7071068, -0.7071068), vec2( 0.8314696, -0.5555702), vec2( 0.9238795, -0.3826834), vec2( 0.9807853, -0.1950903)
+);
+vec2 grad2(ivec2 c, uint s) {
+	return GRAD32[pcg2d(uvec2(c) + uvec2(s, s * 747796405u)).x >> 27u];
+}
+
 // Quintic Perlin gradient noise in [-1, 1] with exact analytic gradient (value, d/dx, d/dy):
 // avoids the rounded pillow artifacts of value noise.
 vec3 gnoise_d(vec2 p, uint s) {
@@ -80,11 +96,10 @@ vec3 gnoise_d(vec2 p, uint s) {
 	vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
 	vec2 du = 30.0 * f * f * (f * (f - 2.0) + 1.0);
 	ivec2 c = ivec2(i);
-	vec2 g00, g10, g01, g11;
-	float a0 = hash2(c, s) * 6.2831853; g00 = vec2(cos(a0), sin(a0));
-	float a1 = hash2(c + ivec2(1, 0), s) * 6.2831853; g10 = vec2(cos(a1), sin(a1));
-	float a2 = hash2(c + ivec2(0, 1), s) * 6.2831853; g01 = vec2(cos(a2), sin(a2));
-	float a3 = hash2(c + ivec2(1, 1), s) * 6.2831853; g11 = vec2(cos(a3), sin(a3));
+	vec2 g00 = grad2(c, s);
+	vec2 g10 = grad2(c + ivec2(1, 0), s);
+	vec2 g01 = grad2(c + ivec2(0, 1), s);
+	vec2 g11 = grad2(c + ivec2(1, 1), s);
 	float v00 = dot(g00, f);
 	float v10 = dot(g10, f - vec2(1.0, 0.0));
 	float v01 = dot(g01, f - vec2(0.0, 1.0));
@@ -98,8 +113,17 @@ vec3 gnoise_d(vec2 p, uint s) {
 	return 1.414 * vec3(val, dg);
 }
 
+// Value-only quintic Perlin gradient noise (skips analytic derivative math for colour/mask fBm).
 float gnoise(vec2 p, uint s) {
-	return gnoise_d(p, s).x;
+	vec2 i = floor(p);
+	vec2 f = p - i;
+	vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+	ivec2 c = ivec2(i);
+	float v00 = dot(grad2(c, s), f);
+	float v10 = dot(grad2(c + ivec2(1, 0), s), f - vec2(1.0, 0.0));
+	float v01 = dot(grad2(c + ivec2(0, 1), s), f - vec2(0.0, 1.0));
+	float v11 = dot(grad2(c + ivec2(1, 1), s), f - vec2(1.0, 1.0));
+	return 1.414 * mix(mix(v00, v10, u.x), mix(v01, v11, u.x), u.y);
 }
 
 // Colour fBm from `lam0` m down, rotated 37° per octave and filtered against the pixel footprint.
@@ -145,9 +169,10 @@ vec4 pebble_layer(vec2 p, float scale, uint s) {
 			}
 		}
 	}
+	// Only some cells hold proud pebbles (the rest stay flat sand/dust).
+	if (best_id <= 0.42) return vec4(0.0, 0.0, 0.0, best_id);
 	float r1 = sqrt(max(d1, 1e-6));
 	float r2 = sqrt(max(d2, 1e-6));
-	// Only some cells hold proud pebbles (the rest stay flat sand/dust).
 	float present = smoothstep(0.42, 0.58, best_id);
 	float edge = clamp((r2 - r1) * 2.2, 0.0, 1.0);
 	float dome = smoothstep(0.46, 0.06, r1) * edge * present;
@@ -170,20 +195,24 @@ vec4 micro_craters(vec2 p, float scale, uint s) {
 	for (int j = -1; j <= 1; j++) {
 		for (int i = -1; i <= 1; i++) {
 			ivec2 o = ivec2(i, j);
-			vec2 rnd = hash2v(ic + o, s);
 			float kind = hash2(ic + o, s + 997u);
 			if (kind < 0.72) continue;
+			vec2 rnd = hash2v(ic + o, s);
 			float cr = 0.14 + 0.24 * ((kind - 0.72) / 0.28);
 			vec2 v = f - (vec2(o) + 0.18 + 0.64 * rnd);
-			float r = length(v);
+			float r2 = dot(v, v);
+			float maxR = 1.55 * cr;
+			if (r2 > maxR * maxR) continue;
+			float r = sqrt(r2);
 			float u = r / cr;
-			if (u > 1.55) continue;
 			vec2 dir = v / max(r, 1e-4);
-			float bowl = u < 1.0 ? -(1.0 - u * u) * (1.0 - u * u) : 0.0;
-			float dbowl = u < 1.0 ? 4.0 * u * (1.0 - u * u) : 0.0;
+			float u2 = 1.0 - u * u;
+			float bowl = u < 1.0 ? -u2 * u2 : 0.0;
+			float dbowl = u < 1.0 ? 4.0 * u * u2 : 0.0;
 			float dr = (u - 1.0) * 3.2;
-			float rim = 0.20 * exp(-dr * dr);
-			float drim = -0.20 * 2.0 * dr * 3.2 * exp(-dr * dr);
+			float er = exp(-dr * dr);
+			float rim = 0.20 * er;
+			float drim = -1.28 * dr * er;
 			float depth = cr * scale * 0.085;
 			h += depth * (bowl + rim);
 			g += (depth / (cr * scale)) * (dbowl + drim) * dir;
@@ -215,8 +244,10 @@ vec4 cr_dw(float t) {
 }
 
 // Smooth Catmull-Rom height (with curvature drop) and analytic gradient (dh/de, dh/dn) on one grid.
+// Uses 4 hardware textureGather quads instead of 16 texelFetch calls (exact same 16 R32F texels).
 vec3 bicubic_grid(sampler2D tex, float half_m, vec2 en) {
 	int n = textureSize(tex, 0).x;
+	float inv_n = 1.0 / float(n);
 	float step_m = 2.0 * half_m / float(n - 1);
 	vec2 f = clamp((en + half_m) / step_m, vec2(0.0), vec2(float(n - 1) - 1e-4));
 	ivec2 c = ivec2(floor(f));
@@ -225,70 +256,57 @@ vec3 bicubic_grid(sampler2D tex, float half_m, vec2 en) {
 	vec4 wy = cr_w(t.y);
 	vec4 dwx = cr_dw(t.x);
 	vec4 dwy = cr_dw(t.y);
-	int ix[4];
-	int iy[4];
-	for (int k = 0; k < 4; k++) {
-		ix[k] = clamp(c.x + k - 1, 0, n - 1);
-		iy[k] = clamp(c.y + k - 1, 0, n - 1);
-	}
-	float y = 0.0;
-	float dx = 0.0;
-	float dz = 0.0;
-	for (int j = 0; j < 4; j++) {
-		vec4 row = vec4(
-			texelFetch(tex, ivec2(ix[0], iy[j]), 0).r,
-			texelFetch(tex, ivec2(ix[1], iy[j]), 0).r,
-			texelFetch(tex, ivec2(ix[2], iy[j]), 0).r,
-			texelFetch(tex, ivec2(ix[3], iy[j]), 0).r
-		);
-		float rx = dot(row, wx);
-		y += rx * wy[j];
-		dx += dot(row, dwx) * wy[j];
-		dz += rx * dwy[j];
-	}
+	vec4 q00 = textureGather(tex, vec2(c) * inv_n, 0);
+	vec4 q10 = textureGather(tex, vec2(c + ivec2(2, 0)) * inv_n, 0);
+	vec4 q01 = textureGather(tex, vec2(c + ivec2(0, 2)) * inv_n, 0);
+	vec4 q11 = textureGather(tex, vec2(c + ivec2(2, 2)) * inv_n, 0);
+	vec4 r0 = vec4(q00.w, q00.z, q10.w, q10.z);
+	vec4 r1 = vec4(q00.x, q00.y, q10.x, q10.y);
+	vec4 r2 = vec4(q01.w, q01.z, q11.w, q11.z);
+	vec4 r3 = vec4(q01.x, q01.y, q11.x, q11.y);
+	vec4 rx = vec4(dot(r0, wx), dot(r1, wx), dot(r2, wx), dot(r3, wx));
+	float y = dot(rx, wy);
+	float dx = dot(vec4(dot(r0, dwx), dot(r1, dwx), dot(r2, dwx), dot(r3, dwx)), wy);
+	float dz = dot(rx, dwy);
 	return vec3(y - dot(en, en) / (2.0 * uRadius), dx / step_m, dz / step_m);
 }
 
-// Height-only Catmull-Rom lookup (with curvature drop) for smooth terrain self-shadowing.
-float bicubic_grid_y(sampler2D tex, float half_m, vec2 en) {
-	int n = textureSize(tex, 0).x;
-	float step_m = 2.0 * half_m / float(n - 1);
-	vec2 f = clamp((en + half_m) / step_m, vec2(0.0), vec2(float(n - 1) - 1e-4));
+// Height-only Catmull-Rom lookup with 1-cell patch cache: consecutive geometric shadow
+// march steps (0.6 m .. ~40 m) stay in the same cell, reusing its 4x4 texels with zero fetches.
+float bicubic_grid_y_cached(sampler2D tex, int grid_id, float half_m, float n_m1, float inv_n, float inv_step, float inv_2R,
+		vec2 en, inout int cache_grid, inout ivec2 cache_c, inout mat4 cache_m) {
+	vec2 f = clamp((en + half_m) * inv_step, vec2(0.0), vec2(n_m1 - 1e-4));
 	ivec2 c = ivec2(floor(f));
 	vec2 t = f - vec2(c);
+	if (cache_grid != grid_id || cache_c != c) {
+		vec4 q00 = textureGather(tex, vec2(c) * inv_n, 0);
+		vec4 q10 = textureGather(tex, vec2(c + ivec2(2, 0)) * inv_n, 0);
+		vec4 q01 = textureGather(tex, vec2(c + ivec2(0, 2)) * inv_n, 0);
+		vec4 q11 = textureGather(tex, vec2(c + ivec2(2, 2)) * inv_n, 0);
+		// Columns of cache_m store the 4 rows so transpose(cache_m)*wx or vec4(dot...) works directly.
+		cache_m = mat4(
+			vec4(q00.w, q00.z, q10.w, q10.z),
+			vec4(q00.x, q00.y, q10.x, q10.y),
+			vec4(q01.w, q01.z, q11.w, q11.z),
+			vec4(q01.x, q01.y, q11.x, q11.y)
+		);
+		cache_grid = grid_id;
+		cache_c = c;
+	}
 	vec4 wx = cr_w(t.x);
 	vec4 wy = cr_w(t.y);
-	int ix0 = clamp(c.x - 1, 0, n - 1);
-	int ix1 = clamp(c.x, 0, n - 1);
-	int ix2 = clamp(c.x + 1, 0, n - 1);
-	int ix3 = clamp(c.x + 2, 0, n - 1);
-	float y = 0.0;
-	for (int j = 0; j < 4; j++) {
-		int iy = clamp(c.y + j - 1, 0, n - 1);
-		vec4 row = vec4(
-			texelFetch(tex, ivec2(ix0, iy), 0).r,
-			texelFetch(tex, ivec2(ix1, iy), 0).r,
-			texelFetch(tex, ivec2(ix2, iy), 0).r,
-			texelFetch(tex, ivec2(ix3, iy), 0).r
-		);
-		y += dot(row, wx) * wy[j];
-	}
-	return y - dot(en, en) / (2.0 * uRadius);
+	vec4 rx = vec4(dot(cache_m[0], wx), dot(cache_m[1], wx), dot(cache_m[2], wx), dot(cache_m[3], wx));
+	return dot(rx, wy) - dot(en, en) * inv_2R;
 }
 
-// Smooth bilinear lookup (no diagonal triangle split) for very distant raymarch steps.
-float bilinear_grid_y(sampler2D tex, float half_m, vec2 en) {
-	int n = textureSize(tex, 0).x;
-	float step_m = 2.0 * half_m / float(n - 1);
-	vec2 f = clamp((en + half_m) / step_m, vec2(0.0), vec2(float(n - 1) - 1e-4));
-	ivec2 c = min(ivec2(floor(f)), ivec2(n - 2));
+// Smooth bilinear lookup (no diagonal triangle split) in one textureGather instruction.
+float bilinear_grid_y(sampler2D tex, float half_m, float n_m1, float inv_n, float inv_step, float inv_2R, vec2 en) {
+	vec2 f = clamp((en + half_m) * inv_step, vec2(0.0), vec2(n_m1 - 1e-4));
+	ivec2 c = min(ivec2(floor(f)), ivec2(int(n_m1) - 1));
 	vec2 t = f - vec2(c);
-	float h00 = texelFetch(tex, c, 0).r;
-	float h10 = texelFetch(tex, c + ivec2(1, 0), 0).r;
-	float h01 = texelFetch(tex, c + ivec2(0, 1), 0).r;
-	float h11 = texelFetch(tex, c + ivec2(1, 1), 0).r;
-	float y = mix(mix(h00, h10, t.x), mix(h01, h11, t.x), t.y);
-	return y - dot(en, en) / (2.0 * uRadius);
+	vec4 q = textureGather(tex, vec2(c + ivec2(1, 1)) * inv_n, 0);
+	float y = mix(mix(q.w, q.z, t.x), mix(q.x, q.y, t.x), t.y);
+	return y - dot(en, en) * inv_2R;
 }
 
 // Blended smooth height + gradient across the near/far seam.
@@ -311,32 +329,42 @@ vec3 smooth_terrain(vec2 en) {
 
 // Smooth Catmull-Rom height across the near/far seam (consistent at every raymarch step so
 // curved valleys never jump between interpolators).
-float smooth_height(vec2 en) {
+float smooth_height(vec2 en, float near_m1, float inv_near_n, float inv_near_step,
+		float far_m1, float inv_far_n, float inv_far_step, float inv_2R,
+		inout int cache_grid, inout ivec2 cache_c, inout mat4 cache_m) {
 	float edge = max(abs(en.x), abs(en.y));
 	if (edge >= uFarHalf) return -1e9;
-	if (edge < uNearHalf * 0.9) return bicubic_grid_y(uNearH, uNearHalf, en);
+	if (edge < uNearHalf * 0.9) return bicubic_grid_y_cached(uNearH, 0, uNearHalf, near_m1, inv_near_n, inv_near_step, inv_2R, en, cache_grid, cache_c, cache_m);
 	if (edge < uNearHalf) {
 		float u = smoothstep(0.9, 1.0, edge / uNearHalf);
-		return mix(bicubic_grid_y(uNearH, uNearHalf, en), bicubic_grid_y(uFarH, uFarHalf, en), u);
+		float hn = bicubic_grid_y_cached(uNearH, 0, uNearHalf, near_m1, inv_near_n, inv_near_step, inv_2R, en, cache_grid, cache_c, cache_m);
+		int fg = -1; ivec2 fc = ivec2(-999); mat4 fm = mat4(0.0);
+		float hf = bicubic_grid_y_cached(uFarH, 1, uFarHalf, far_m1, inv_far_n, inv_far_step, inv_2R, en, fg, fc, fm);
+		return mix(hn, hf, u);
 	}
-	return bicubic_grid_y(uFarH, uFarHalf, en);
+	return bicubic_grid_y_cached(uFarH, 1, uFarHalf, far_m1, inv_far_n, inv_far_step, inv_2R, en, cache_grid, cache_c, cache_m);
 }
 
 // SurfaceShadow.visibility, step for step: consistent C1-smooth Catmull-Rom march at every step
 // (40 steps, 0.6 m to ~40 km) so hills and craters cast smooth, stipple-free shadows with zero triangle snapping.
-float sun_visibility(vec3 p, vec3 sun) {
+float sun_visibility(vec3 p, vec3 sun, float near_m1, float inv_near_n, float inv_near_step,
+		float far_m1, float inv_far_n, float inv_far_step, float inv_2R) {
 	if (sun.y <= -uSunAng) return 0.0;
 	vec2 horiz = vec2(-sun.x, sun.z);
+	float inv_2sun = 1.0 / (2.0 * uSunAng);
 	float vis = 1.0;
 	float t = 0.6;
+	int cache_grid = -1;
+	ivec2 cache_c = ivec2(-999);
+	mat4 cache_m = mat4(0.0);
 	for (int k = 0; k < 40; k++) {
 		vec2 q = p.xz + horiz * t;
 		float ray = p.y + sun.y * t;
 		if (ray > uTop) break;
 		if (max(abs(q.x), abs(q.y)) >= uFarHalf) break;
-		float ground = smooth_height(q);
+		float ground = smooth_height(q, near_m1, inv_near_n, inv_near_step, far_m1, inv_far_n, inv_far_step, inv_2R, cache_grid, cache_c, cache_m);
 		float rise = (ground + 0.05 + 0.002 * t - ray) / t;
-		vis = min(vis, clamp(0.5 - rise / (2.0 * uSunAng), 0.0, 1.0));
+		vis = min(vis, clamp(0.5 - rise * inv_2sun, 0.0, 1.0));
 		if (vis <= 0.0) return 0.0;
 		t *= 1.32;
 	}
@@ -350,8 +378,28 @@ void vertex() {
 }
 
 void fragment() {
-	float dist = length(VERTEX);
 	vec2 p = vPlace.xz;
+	// Take derivatives under uniform quad control flow before rim/altitude dither discard.
+	float foot = max(length(fwidth(p)), 1e-4);
+	float rim = smoothstep(0.86, 0.99, max(abs(p.x), abs(p.y)) / uFarHalf);
+	float gone = max(rim, smoothstep(8000.0, 15000.0, uOver));
+	if (gone > 0.0) {
+		uvec2 fc = uvec2(FRAGCOORD.xy);
+		float dither = float(pcg2d(fc).x & 255u) / 255.0;
+		if (dither < gone) discard;
+	}
+
+	float dist = length(VERTEX);
+	int near_n = textureSize(uNearH, 0).x;
+	int far_n = textureSize(uFarH, 0).x;
+	float near_m1 = float(near_n - 1);
+	float far_m1 = float(far_n - 1);
+	float inv_near_n = 1.0 / float(near_n);
+	float inv_far_n = 1.0 / float(far_n);
+	float inv_near_step = near_m1 / (2.0 * uNearHalf);
+	float inv_far_step = far_m1 / (2.0 * uFarHalf);
+	float inv_2R = 1.0 / (2.0 * uRadius);
+
 	// Smooth Catmull-Rom height (drop included) and exact analytic macro gradient: eliminates
 	// diagonal mesh Mach-band creases and triangle-by-triangle shadow snapping.
 	vec3 macro = smooth_terrain(p);
@@ -360,29 +408,37 @@ void fragment() {
 	vec3 macro_n = normalize(vec3(macro_slope.x, 1.0, -macro_slope.y));
 	float slope = 1.0 - clamp(macro_n.y, 0.0, 1.0);
 
-	// A pixel's width on the ground, m: octaves under ~2 pixels fade out cleanly without aliasing.
-	float foot = max(length(fwidth(p)), 1e-4);
 	bool near = abs(p.x) < uNearHalf && abs(p.y) < uNearHalf;
-	float spacing = near ? 2.0 * uNearHalf / float(textureSize(uNearH, 0).x - 1) : 2.0 * uFarHalf / float(textureSize(uFarH, 0).x - 1);
+	float spacing = near ? 2.0 * uNearHalf / near_m1 : 2.0 * uFarHalf / far_m1;
 
 	// Sub-grid relief from half a cell down using quintic gradient noise (no pillowy value-noise lumps),
 	// calibrated to the world's measured Hurst roughness ν(ℓ) = ν_cell (ℓ / L_cell)^H.
-	float kappa = sqrt(1.0 - pow(2.0, -2.0 * (1.0 - uHurst))) / 1.35;
+	float kappa = sqrt(1.0 - exp2(-2.0 * (1.0 - uHurst))) / 1.35;
 	vec2 grad = vec2(0.0);
 	float relief_h = 0.0;
 	float lam = spacing * 0.5;
+	float inv_lam = 1.0 / lam;
+	float a = kappa * uRoughCell * pow(lam / uCellM, uHurst);
+	float h_step = exp2(-uHurst);
+	float p65 = 1.0;
+	// Incremental 0.71 rad rotation per octave avoids 24 cos/sin calls per fragment.
+	vec2 cs = vec2(1.0, 0.0);
+	const vec2 DROT = vec2(0.7583618759952078, 0.6518337710215366);
 	for (int k = 0; k < 12; k++) {
 		float w = smoothstep(1.6, 4.2, lam / foot);
 		if (w <= 0.0) break;
-		float a = kappa * uRoughCell * pow(lam / uCellM, uHurst);
 		// Keep fine geological waves disciplined so micro-details (ripples/pebbles/grit) carry close-up crunch.
 		float damp = mix(0.55, 1.0, smoothstep(0.8, 12.0, lam));
-		float th = 0.71 * float(k);
-		mat2 rot = mat2(vec2(cos(th), sin(th)), vec2(-sin(th), cos(th)));
-		vec3 nz = gnoise_d((rot * p) / lam, uint(k) * 92821u + 17u);
-		grad += w * damp * (a / lam) * (transpose(rot) * nz.yz);
-		relief_h += w * damp * nz.x * pow(0.65, float(k));
+		mat2 rot = mat2(vec2(cs.x, cs.y), vec2(-cs.y, cs.x));
+		vec3 nz = gnoise_d((rot * p) * inv_lam, uint(k) * 92821u + 17u);
+		float wd = w * damp;
+		grad += (wd * a * inv_lam) * (transpose(rot) * nz.yz);
+		relief_h += wd * nz.x * p65;
 		lam *= 0.5;
+		inv_lam *= 2.0;
+		a *= h_step;
+		p65 *= 0.65;
+		cs = vec2(cs.x * DROT.x - cs.y * DROT.y, cs.x * DROT.y + cs.y * DROT.x);
 	}
 
 	// --- Macro biome & regolith colour (domain-warped, footprint-filtered).
@@ -519,18 +575,25 @@ void fragment() {
 	float snow = smoothstep(uSnowLine - 220.0, uSnowLine + 160.0, vPlace.y + (mid - 0.5) * 240.0) * (1.0 - smoothstep(0.35, 0.65, slope));
 	col = mix(col, vec3(0.82, 0.85, 0.9), snow);
 
-	// --- Topographic context: hollows vs highs 1.2 km around (smooth bilinear, zero diagonal crease).
-	float around = 0.0;
-	for (int k = 0; k < 6; k++) {
-		float a = 1.0472 * float(k) + 0.3;
-		vec2 q = p + vec2(cos(a), sin(a)) * 1200.0;
-		float qedge = max(abs(q.x), abs(q.y));
-		float hq = (qedge < uNearHalf) ? bilinear_grid_y(uNearH, uNearHalf, q)
-			: ((qedge < uFarHalf) ? bilinear_grid_y(uFarH, uFarHalf, q) : here_y);
-		around += hq;
-	}
-	float rel = here_y - around / 6.0;
+	// --- Topographic context: hollows vs highs 1.2 km around (only used under air).
 	if (uAirless < 0.5) {
+		const vec2 OFF6[6] = vec2[6](
+			vec2( 1146.4038,   354.6242),
+			vec2(  266.0772,  1170.1294),
+			vec2( -880.3266,   815.5052),
+			vec2(-1146.4038,  -354.6242),
+			vec2( -266.0772, -1170.1294),
+			vec2(  880.3266,  -815.5052)
+		);
+		float around = 0.0;
+		for (int k = 0; k < 6; k++) {
+			vec2 q = p + OFF6[k];
+			float qedge = max(abs(q.x), abs(q.y));
+			float hq = (qedge < uNearHalf) ? bilinear_grid_y(uNearH, uNearHalf, near_m1, inv_near_n, inv_near_step, inv_2R, q)
+				: ((qedge < uFarHalf) ? bilinear_grid_y(uFarH, uFarHalf, far_m1, inv_far_n, inv_far_step, inv_2R, q) : here_y);
+			around += hq;
+		}
+		float rel = here_y - around * (1.0 / 6.0);
 		col *= mix(1.0, 0.78, smoothstep(-12.0, -70.0, rel));
 		col *= 1.0 + 0.07 * smoothstep(30.0, 120.0, rel);
 	} else {
@@ -586,24 +649,15 @@ void fragment() {
 
 	// Subtle stochastic mineral glint mask (only up close on dry regolith/sand, zero aliasing far off).
 	float glint_fade = (1.0 - smoothstep(0.008, 0.03, foot)) * dry_mask * (1.0 - snow);
-	float sparkle = hash2(ivec2(floor(p / 0.015)), 733u);
-	vGlintMask = glint_fade * smoothstep(0.965, 0.998, sparkle);
+	vGlintMask = glint_fade > 0.0 ? glint_fade * smoothstep(0.965, 0.998, hash2(ivec2(floor(p / 0.015)), 733u)) : 0.0;
 
-	// Far grid rim & altitude dissolve into the planet's patch.
-	float rim = smoothstep(0.86, 0.99, max(abs(p.x), abs(p.y)) / uFarHalf);
-	float gone = max(rim, smoothstep(8000.0, 15000.0, uOver));
-	if (gone > 0.0) {
-		uvec2 fc = uvec2(FRAGCOORD.xy);
-		float dither = float(pcg2d(fc).x & 255u) / 255.0;
-		if (dither < gone) discard;
-		col = mix(col, uPatchCol, rim * 0.5);
-	}
+	if (rim > 0.0) col = mix(col, uPatchCol, rim * 0.5);
 	ALBEDO = col;
 	ROUGHNESS = 1.0;
 
 	// Smooth Catmull-Rom shadow march (zero stipple, zero triangle popping).
 	vec3 sun = normalize(uSunDir);
-	vSunVis = sun_visibility(vec3(p.x, here_y, p.y), sun);
+	vSunVis = sun_visibility(vec3(p.x, here_y, p.y), sun, near_m1, inv_near_n, inv_near_step, far_m1, inv_far_n, inv_far_step, inv_2R);
 	vSunView = normalize((VIEW_MATRIX * MODEL_MATRIX * vec4(sun, 0.0)).xyz);
 
 	// Skylight modulated by micro-AO so crevices and ripple troughs feel genuinely grounded.
@@ -617,40 +671,42 @@ void fragment() {
 	}
 }
 
-// Opposition surge, Hapke's shadow hiding: B(g) = 1 + B₀/(1 + tan(g/2)/h), B₀ 1.8 and h 0.071.
-float surge(float g) {
-	return 1.0 + 1.8 / (1.0 + tan(0.5 * g) / 0.071);
-}
-
 void light() {
-	float nl = max(dot(NORMAL, LIGHT), 0.0);
-	float nv = max(dot(NORMAL, VIEW), 1e-3);
-	float macro_nl = max(dot(vMacroView, LIGHT), 0.0);
-	float f;
-	if (uAirless > 0.5) {
-		// Lommel–Seeliger over Lambert with Hapke shadow-hiding opposition surge.
-		float g = acos(clamp(dot(LIGHT, VIEW), -1.0, 1.0));
-		f = 2.0 / (nl + nv + 1e-4) * surge(g) / surge(0.5236);
-	} else {
-		// Matte dry-regolith Oren–Nayar at σ = 0.52 rad, normalised to Lambert at normal incidence.
-		float s2 = 0.52 * 0.52;
-		float A = 1.0 - 0.5 * s2 / (s2 + 0.33);
-		float B = 0.45 * s2 / (s2 + 0.09);
-		vec3 lp = normalize(LIGHT - NORMAL * nl + vec3(1e-5));
-		vec3 vp = normalize(VIEW - NORMAL * nv + vec3(1e-5));
-		float cphi = max(dot(lp, vp), 0.0);
-		float ti = acos(clamp(nl, 0.0, 1.0));
-		float tr = acos(clamp(nv, 0.0, 1.0));
-		f = (A + B * cphi * sin(max(ti, tr)) * tan(min(ti, tr))) / A;
-	}
 	float vis = dot(LIGHT, vSunView) > 0.9999 ? vSunVis : 1.0;
-	// Soft diffuse regolith multiple-scattering bounce into sunlit micro-troughs: scaled to the
-	// Lommel-Seeliger/Oren-Nayar macro luminance so sunlit regolith bumps shade naturally in charcoal
-	// instead of snapping to pitch-black ink puddles, while true macro shadows (vis == 0) stay deep.
-	float macro_lit = uAirless > 0.5 ? (2.0 * macro_nl / (macro_nl + nv + 0.08)) : macro_nl;
-	float micro_bounce = macro_lit * (uAirless > 0.5 ? 0.24 : 0.12) * (1.0 - smoothstep(0.0, 0.22, nl));
-	// Tiny close-range quartz/mineral grain sparkle on lit sand & regolith.
-	vec3 h_vec = normalize(LIGHT + VIEW);
-	float glint = vGlintMask * pow(max(dot(NORMAL, h_vec), 0.0), 48.0) * 0.45 * step(0.02, nl);
-	DIFFUSE_LIGHT += ((nl * f + micro_bounce) * vMicroAO + glint) * vis * ATTENUATION * LIGHT_COLOR / PI;
+	if (vis > 0.0) {
+		float nl = max(dot(NORMAL, LIGHT), 0.0);
+		float nv = max(dot(NORMAL, VIEW), 1e-3);
+		float macro_nl = max(dot(vMacroView, LIGHT), 0.0);
+		float f;
+		if (uAirless > 0.5) {
+			// Lommel–Seeliger over Lambert with Hapke shadow-hiding opposition surge (half-angle identity).
+			float cg = clamp(dot(LIGHT, VIEW), -1.0, 1.0);
+			float tan_half = sqrt(max((1.0 - cg) / max(1.0 + cg, 1e-6), 0.0));
+			const float INV_SURGE_30 = 1.0 / (1.0 + 1.8 / (1.0 + 0.26794919 / 0.071));
+			f = 2.0 / (nl + nv + 1e-4) * (1.0 + 1.8 / (1.0 + tan_half * (1.0 / 0.071))) * INV_SURGE_30;
+		} else {
+			// Matte dry-regolith Oren–Nayar at σ = 0.52 rad, normalised to Lambert at normal incidence.
+			// sin(max(ti,tr))*tan(min(ti,tr)) == sqrt((1-nl^2)*(1-nv^2)) / max(nl, nv).
+			const float S2 = 0.52 * 0.52;
+			const float A = 1.0 - 0.5 * S2 / (S2 + 0.33);
+			const float B_OVER_A = (0.45 * S2 / (S2 + 0.09)) / A;
+			vec3 lp = normalize(LIGHT - NORMAL * nl + vec3(1e-5));
+			vec3 vp = normalize(VIEW - NORMAL * nv + vec3(1e-5));
+			float cphi = max(dot(lp, vp), 0.0);
+			float s_term = sqrt(max((1.0 - nl * nl) * (1.0 - nv * nv), 0.0)) / max(nl, nv);
+			f = 1.0 + B_OVER_A * cphi * s_term;
+		}
+		// Soft diffuse regolith multiple-scattering bounce into sunlit micro-troughs: scaled to the
+		// Lommel-Seeliger/Oren-Nayar macro luminance so sunlit regolith bumps shade naturally in charcoal
+		// instead of snapping to pitch-black ink puddles, while true macro shadows (vis == 0) stay deep.
+		float macro_lit = uAirless > 0.5 ? (2.0 * macro_nl / (macro_nl + nv + 0.08)) : macro_nl;
+		float micro_bounce = macro_lit * (uAirless > 0.5 ? 0.24 : 0.12) * (1.0 - smoothstep(0.0, 0.22, nl));
+		// Tiny close-range quartz/mineral grain sparkle on lit sand & regolith.
+		float glint = 0.0;
+		if (vGlintMask > 0.0 && nl > 0.02) {
+			vec3 h_vec = normalize(LIGHT + VIEW);
+			glint = vGlintMask * pow(max(dot(NORMAL, h_vec), 0.0), 48.0) * 0.45;
+		}
+		DIFFUSE_LIGHT += ((nl * f + micro_bounce) * vMicroAO + glint) * vis * ATTENUATION * LIGHT_COLOR / PI;
+	}
 }

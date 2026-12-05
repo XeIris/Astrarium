@@ -96,45 +96,60 @@ float beckmann(float c, float s2) {
 	return exp(-t2 / (2.0 * a2)) / (6.2831853 * a2 * c * c * c * c);
 }
 
+// Alpha channel (.w) of OceanField.displacement's bilinear blend in one hardware textureGather.
+float fetch_w(sampler2D t, vec2 p, float L, float n) {
+	vec2 u = p * (n / L);
+	vec2 i0 = floor(u);
+	vec2 f = u - i0;
+	vec4 q = textureGather(t, (i0 + 1.0) / n, 3);
+	return mix(mix(q.w, q.z, f.x), mix(q.x, q.y, f.x), f.y);
+}
+
 void fragment() {
+	vec2 at = vPlace.xz;
+	vec2 uv = vec2(-at.x, at.y) / (2.0 * uHeightsHalf) + 0.5;
+	bool inside = abs(uv.x - 0.5) < 0.5 && abs(uv.y - 0.5) < 0.5;
+	if (!inside && uOpen < 0.5) discard;
+	float bed = texture(uHeights, uv).r;
+	if (bed > uTide + 0.5 && inside) discard;
+
 	// In the site's own axes: in flight the site is turned to the local frame.
 	mat3 to_site = transpose(mat3(MODEL_MATRIX));
 	vec3 viewDir = normalize(to_site * (INV_VIEW_MATRIX * vec4(-VERTEX, 0.0)).xyz);
-	vec2 at = vPlace.xz;
 	float dist = length((INV_VIEW_MATRIX * vec4(VERTEX, 0.0)).xyz);
 	// A pixel's footprint on the water, m; grazing views stretch it.
 	float foot = dist * 0.0014 / max(viewDir.y, 0.04);
 	// The lattice point is the texel's centre, as `fetch` reads it.
-	vec4 d0 = texture(uDeriv0, at / uTile.x + 0.5 / uCells.x);
-	vec4 d1 = texture(uDeriv1, at / uTile.y + 0.5 / uCells.y);
-	vec4 d2 = texture(uDeriv2, at / uTile.z + 0.5 / uCells.z);
-	vec4 d3 = texture(uDeriv3, at / uTile.w + 0.5 / uCells.w);
-	vec4 w = vec4(carried(uTile.x, uCells.x, foot), carried(uTile.y, uCells.y, foot),
+	vec4 w = uFrozen > 0.5 ? vec4(0.0) : vec4(carried(uTile.x, uCells.x, foot), carried(uTile.y, uCells.y, foot),
 		carried(uTile.z, uCells.z, foot), carried(uTile.w, uCells.w, foot));
-	if (uFrozen > 0.5) w = vec4(0.0);
+	vec4 d0 = w.x > 0.0 ? textureLod(uDeriv0, at / uTile.x + 0.5 / uCells.x, 0.0) : vec4(0.0);
+	vec4 d1 = w.y > 0.0 ? textureLod(uDeriv1, at / uTile.y + 0.5 / uCells.y, 0.0) : vec4(0.0);
+	vec4 d2 = w.z > 0.0 ? textureLod(uDeriv2, at / uTile.z + 0.5 / uCells.z, 0.0) : vec4(0.0);
+	vec4 d3 = w.w > 0.0 ? textureLod(uDeriv3, at / uTile.w + 0.5 / uCells.w, 0.0) : vec4(0.0);
 	vec4 der = d0 * w.x + d1 * w.y + d2 * w.z + d3 * w.w;
 	// A wave too short for the pixel is not gone: its slopes become the surface's roughness (Bruneton et al. 2010).
 	float s2 = uUnresolved + dot(uSlopeVar, vec4(1.0) - w);
 	vec3 N = normalize(vec3(-der.x / max(1.0 + der.z, 0.2), 1.0, -der.y / max(1.0 + der.w, 0.2)));
 	float cosv = max(dot(N, viewDir), 1e-3);
-	float fres = uF0 + (1.0 - uF0) * pow(1.0 - cosv, 5.0);
+	float omv = 1.0 - cosv;
+	float omv2 = omv * omv;
+	float fres = uF0 + (1.0 - uF0) * (omv2 * omv2 * omv);
 	vec3 R = reflect(-viewDir, N);
 	float up = max(R.y, 0.0);
 	float day = clamp(uSunDir.y * 2.0 + 0.25, 0.02, 1.0);
-	vec3 sky = mix(uHaze * 1.4, uSkyTop * 2.2, pow(up, 0.5)) * day;
+	vec3 sky = mix(uHaze * 1.4, uSkyTop * 2.2, sqrt(up)) * day;
 	sky = mix(sky, vec3(0.75) * day, uCover * 0.75) * uLight;
 	// The sun's glint: the slopes that face it, over the rough surface's spread of them. Irradiance in the
 	// site's units, where a white ground under a high sun reads about 3 = E/π.
 	vec3 H = normalize(viewDir + uSunDir);
-	float sun_up = max(uSunDir.y, 0.0);
-	float fs = uF0 + (1.0 - uF0) * pow(1.0 - max(dot(H, viewDir), 0.0), 5.0);
+	float omh = 1.0 - max(dot(H, viewDir), 0.0);
+	float omh2 = omh * omh;
+	float fs = uF0 + (1.0 - uF0) * (omh2 * omh2 * omh);
 	float glint = fs * beckmann(dot(H, N), s2) / (4.0 * cosv);
 	vec3 sun_e = uSunRGB * 3.0 * 3.14159 * step(0.0, uSunDir.y) * (1.0 - uCover);
 	// The light in the liquid: what comes back out of a deep column (R∞), and the floor where it is near.
 	vec3 down_e = vec3(3.0) * uLight * clamp(uSunDir.y * 1.6 + 0.1, 0.02, 1.0) * (1.0 - 0.5 * uCover);
 	vec3 deep = uDeepR * down_e;
-	vec2 uv = vec2(-at.x, at.y) / (2.0 * uHeightsHalf) + 0.5;
-	float bed = texture(uHeights, uv).r;
 	float column = max(uTide - bed, 0.0);
 	vec3 T_dir = refract(-viewDir, N, 1.0 / uIor);
 	float path = column / max(-T_dir.y, 0.05);
@@ -161,8 +176,9 @@ void fragment() {
 	// J = (1 + ∂Dx/∂x)(1 + ∂Dz/∂z) − (∂Dx/∂z)².
 	float foam = 0.0;
 	if (uFrozen < 0.5) {
-		float jxz = fetch(uDisp0, at, uTile.x, uCells.x).w * w.x + fetch(uDisp1, at, uTile.y, uCells.y).w * w.y
-			+ fetch(uDisp2, at, uTile.z, uCells.z).w * w.z;
+		float jxz = (w.x > 0.0 ? fetch_w(uDisp0, at, uTile.x, uCells.x) * w.x : 0.0)
+			+ (w.y > 0.0 ? fetch_w(uDisp1, at, uTile.y, uCells.y) * w.y : 0.0)
+			+ (w.z > 0.0 ? fetch_w(uDisp2, at, uTile.z, uCells.z) * w.z : 0.0);
 		vec2 jl = d0.zw * w.x + d1.zw * w.y + d2.zw * w.z;
 		float jac = (1.0 + jl.x) * (1.0 + jl.y) - jxz * jxz;
 		foam = smoothstep(uFoamJ + 0.12, uFoamJ - 0.08, jac);
@@ -170,9 +186,6 @@ void fragment() {
 	float shore = smoothstep(1.5, 0.0, column) * 0.35;
 	// Fresh foam reflects about half the light (Whitlock et al. 1982).
 	col = mix(col, vec3(0.5) * down_e, clamp(foam + shore, 0.0, 0.9));
-	bool inside = abs(uv.x - 0.5) < 0.5 && abs(uv.y - 0.5) < 0.5;
-	if (bed > uTide + 0.5 && inside) discard;
-	if (!inside && uOpen < 0.5) discard;
 	if (uFrozen > 0.5) col = vec3(1.5, 1.6, 1.7) * clamp(uSunDir.y * 1.4 + 0.1, 0.03, 1.0);
 	float mean_rho = uScaleH * (1.0 - exp(-max(uCamLocal.y, 1.0) / uScaleH)) / max(uCamLocal.y, 1.0);
 	float fog = 1.0 - exp(-uDensity * dist * mean_rho);

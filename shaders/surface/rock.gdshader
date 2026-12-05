@@ -89,23 +89,28 @@ float ridged3(vec3 p) {
 	return n1 * 0.68 + n2 * 0.32;
 }
 
-float bilinear_grid_y(sampler2D tex, float half_m, vec2 en) {
-	int n = textureSize(tex, 0).x;
-	float step_m = 2.0 * half_m / float(n - 1);
-	vec2 f = clamp((en + half_m) / step_m, vec2(0.0), vec2(float(n - 1) - 1e-4));
-	ivec2 c = min(ivec2(floor(f)), ivec2(n - 2));
+float bilinear_grid_y(sampler2D tex, float half_m, float n_m1, float inv_n, float inv_step, float inv_2R, vec2 en) {
+	vec2 f = clamp((en + half_m) * inv_step, vec2(0.0), vec2(n_m1 - 1e-4));
+	ivec2 c = min(ivec2(floor(f)), ivec2(int(n_m1) - 1));
 	vec2 t = f - vec2(c);
-	float h00 = texelFetch(tex, c, 0).r;
-	float h10 = texelFetch(tex, c + ivec2(1, 0), 0).r;
-	float h01 = texelFetch(tex, c + ivec2(0, 1), 0).r;
-	float h11 = texelFetch(tex, c + ivec2(1, 1), 0).r;
-	float y = mix(mix(h00, h10, t.x), mix(h01, h11, t.x), t.y);
-	return y - dot(en, en) / (2.0 * uRadius);
+	vec4 q = textureGather(tex, vec2(c + ivec2(1, 1)) * inv_n, 0);
+	float y = mix(mix(q.w, q.z, t.x), mix(q.x, q.y, t.x), t.y);
+	return y - dot(en, en) * inv_2R;
 }
 
 // Fast per-vertex macro terrain shadow test for rocks (site frame: x west, y up, z north).
 float rock_terrain_vis(vec3 site_p, vec3 sun) {
 	if (sun.y <= -uSunAng) return 0.0;
+	int near_n = textureSize(uNearH, 0).x;
+	int far_n = textureSize(uFarH, 0).x;
+	float near_m1 = float(near_n - 1);
+	float far_m1 = float(far_n - 1);
+	float inv_near_n = 1.0 / float(near_n);
+	float inv_far_n = 1.0 / float(far_n);
+	float inv_near_step = near_m1 / (2.0 * uNearHalf);
+	float inv_far_step = far_m1 / (2.0 * uFarHalf);
+	float inv_2R = 1.0 / (2.0 * uRadius);
+	float inv_2sun = 1.0 / (2.0 * uSunAng);
 	vec2 horiz = vec2(-sun.x, sun.z);
 	vec2 en = vec2(-site_p.x, site_p.z);
 	float vis = 1.0;
@@ -116,9 +121,11 @@ float rock_terrain_vis(vec3 site_p, vec3 sun) {
 		if (ray > uTop) break;
 		float edge = max(abs(q.x), abs(q.y));
 		if (edge >= uFarHalf) break;
-		float ground = (edge < uNearHalf) ? bilinear_grid_y(uNearH, uNearHalf, q) : bilinear_grid_y(uFarH, uFarHalf, q);
+		float ground = (edge < uNearHalf)
+			? bilinear_grid_y(uNearH, uNearHalf, near_m1, inv_near_n, inv_near_step, inv_2R, q)
+			: bilinear_grid_y(uFarH, uFarHalf, far_m1, inv_far_n, inv_far_step, inv_2R, q);
 		float rise = (ground + 0.08 + 0.002 * t - ray) / t;
-		vis = min(vis, clamp(0.5 - rise / (2.0 * uSunAng), 0.0, 1.0));
+		vis = min(vis, clamp(0.5 - rise * inv_2sun, 0.0, 1.0));
 		if (vis <= 0.0) return 0.0;
 		t *= 1.55;
 	}
@@ -155,14 +162,11 @@ void fragment() {
 	float detail_k = 1.0 - smoothstep(14.0, 55.0, dist);
 	float macro_var = fbm3(q * 1.4 + vec3(4.1, 8.3, 2.7));
 	// Sparse natural fracture seams (2-4 per boulder, NOT a cobblestone grid) + subtle sedimentary bedding.
-	float seam_f = ridged3(q * vec3(1.15, 0.85, 1.15) + vec3(macro_var * 0.55));
-	float crack = mix(0.85, smoothstep(0.04, 0.24, seam_f), strata_keep);
-	float strata_coord = (vObjPos.y * cos(tilt) + vObjPos.x * sin(tilt)) * 8.5 + macro_var * 3.8;
-	float strata = mix(0.5, sin(strata_coord) * 0.5 + 0.5, strata_keep);
-	float grain = mix(0.5, fbm3(q * 7.5), grain_keep);
+	float crack = strata_keep > 0.0 ? mix(0.85, smoothstep(0.04, 0.24, ridged3(q * vec3(1.15, 0.85, 1.15) + vec3(macro_var * 0.55))), strata_keep) : 0.85;
+	float strata = strata_keep > 0.0 ? mix(0.5, sin((vObjPos.y * cos(tilt) + vObjPos.x * sin(tilt)) * 8.5 + macro_var * 3.8) * 0.5 + 0.5, strata_keep) : 0.5;
+	float grain = grain_keep > 0.0 ? mix(0.5, fbm3(q * 7.5), grain_keep) : 0.5;
 	// Fine basalt vesicles / weathered micro-pitting (subtle dark pores, never loud outlines).
-	float pit_n = vnoise3(q * 14.5 + vec3(2.3, 6.7, 1.1));
-	float pits = mix(0.92, smoothstep(0.18, 0.42, pit_n), pits_keep);
+	float pits = pits_keep > 0.0 ? mix(0.92, smoothstep(0.18, 0.42, vnoise3(q * 14.5 + vec3(2.3, 6.7, 1.1))), pits_keep) : 0.92;
 	float h0 = 0.34 * crack + 0.26 * strata + 0.22 * grain + 0.18 * pits;
 
 	if (detail_k > 0.01) {
@@ -217,30 +221,29 @@ void fragment() {
 	}
 }
 
-float surge(float g) {
-	return 1.0 + 1.8 / (1.0 + tan(0.5 * g) / 0.071);
-}
-
 void light() {
-	float nl = max(dot(NORMAL, LIGHT), 0.0);
-	float nv = max(dot(NORMAL, VIEW), 1e-3);
-	float f;
-	if (uAirless > 0.5) {
-		float g = acos(clamp(dot(LIGHT, VIEW), -1.0, 1.0));
-		f = 2.0 / (nl + nv + 1e-4) * surge(g) / surge(0.5236);
-	} else {
-		float s2 = 0.55 * 0.55;
-		float A = 1.0 - 0.5 * s2 / (s2 + 0.33);
-		float B = 0.45 * s2 / (s2 + 0.09);
-		vec3 lp = normalize(LIGHT - NORMAL * nl + vec3(1e-5));
-		vec3 vp = normalize(VIEW - NORMAL * nv + vec3(1e-5));
-		float cphi = max(dot(lp, vp), 0.0);
-		float ti = acos(clamp(nl, 0.0, 1.0));
-		float tr = acos(clamp(nv, 0.0, 1.0));
-		f = (A + B * cphi * sin(max(ti, tr)) * tan(min(ti, tr))) / A;
-	}
 	float vis = dot(LIGHT, vSunView) > 0.9999 ? vSunVis : 1.0;
-	// Subtle diffuse ground-to-rock bounce onto the shaded flanks of boulders.
-	float ground_bounce = (1.0 - smoothstep(0.0, 0.35, nl)) * (uAirless > 0.5 ? 0.09 : 0.14);
-	DIFFUSE_LIGHT += (nl * f + ground_bounce) * vAO * vis * ATTENUATION * LIGHT_COLOR / PI;
+	if (vis > 0.0) {
+		float nl = max(dot(NORMAL, LIGHT), 0.0);
+		float nv = max(dot(NORMAL, VIEW), 1e-3);
+		float f;
+		if (uAirless > 0.5) {
+			float cg = clamp(dot(LIGHT, VIEW), -1.0, 1.0);
+			float tan_half = sqrt(max((1.0 - cg) / max(1.0 + cg, 1e-6), 0.0));
+			const float INV_SURGE_30 = 1.0 / (1.0 + 1.8 / (1.0 + 0.26794919 / 0.071));
+			f = 2.0 / (nl + nv + 1e-4) * (1.0 + 1.8 / (1.0 + tan_half * (1.0 / 0.071))) * INV_SURGE_30;
+		} else {
+			const float S2 = 0.55 * 0.55;
+			const float A = 1.0 - 0.5 * S2 / (S2 + 0.33);
+			const float B_OVER_A = (0.45 * S2 / (S2 + 0.09)) / A;
+			vec3 lp = normalize(LIGHT - NORMAL * nl + vec3(1e-5));
+			vec3 vp = normalize(VIEW - NORMAL * nv + vec3(1e-5));
+			float cphi = max(dot(lp, vp), 0.0);
+			float s_term = sqrt(max((1.0 - nl * nl) * (1.0 - nv * nv), 0.0)) / max(nl, nv);
+			f = 1.0 + B_OVER_A * cphi * s_term;
+		}
+		// Subtle diffuse ground-to-rock bounce onto the shaded flanks of boulders.
+		float ground_bounce = (1.0 - smoothstep(0.0, 0.35, nl)) * (uAirless > 0.5 ? 0.09 : 0.14);
+		DIFFUSE_LIGHT += (nl * f + ground_bounce) * vAO * vis * ATTENUATION * LIGHT_COLOR / PI;
+	}
 }
