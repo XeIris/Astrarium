@@ -183,6 +183,7 @@ float gal_ld_at(vec2 uv, int k) {
 	return exp(uLDEnc.x + uLDEnc.y * textureLod(uLD, vec3(uv, float(k)), 0.0).r);
 }
 
+#ifndef NO_LOCAL_GRID
 // The same map on a 3D grid in the Sun's galactic frame, for cameras away from the Sun, as linear
 // τ_V kpc⁻¹: uLD3P its half extents (kpc) and its share (1 − uLDFade; 0 for none), uLD3Sun the
 // Sun (galaxy-local), uLD3Blend the radii over which it gives way to the model's dust, as the
@@ -222,6 +223,12 @@ float gal_ld3(vec3 p, float foot, out float w) {
 	if (t >= 1.0) return rho_in;
 	return mix(textureLod(uLD3, uvw, max(log2(foot / uLD3Cell.x), 0.0)).r, rho_in, t);
 }
+#else
+float gal_ld3(vec3 p, float foot, out float w) {
+	w = 0.0;
+	return 0.0;
+}
+#endif
 
 // The model's dust and the measured dust along a sight line of length `dist` from the camera in
 // the unit direction `dir` (galaxy-local), as a mean density: the map's shells as seen from the
@@ -244,14 +251,15 @@ float gal_dust_joined(vec3 mid, vec3 dir, float dist, float foot) {
 	return (tau + max(dist - r0, 0.0) * ((1.0 - w3) * m + w3 * g)) / dist;
 }
 
+#ifndef NO_ISM
 // The interstellar medium below the map (sim/galaxy/gal_ism.gd): octaves of a periodic
 // Gaussian field in the plane, each sheared by the rotation curve over its eddy's lifetime;
 // the dust gathered into sheets at the field's zeros, the young light log-normal. uISMOct[o] is octave o's
 // sheet contrast (0: none), uISMYoung its young log-amplitude, uISMLam its longest wavelength
 // (kpc), uISMM its turn and scale into the field (two columns) and uISMOff its offset;
-// uISMTurn's row o is its turn back (rad) on 64 radii from 0 to uISMTurnR, read by hand.
+// uISMTurn's row o is its turn back (rad) on 64 radii from 0 to uISMTurnR.
 uniform sampler2D uISM : filter_linear, repeat_enable;
-uniform sampler2D uISMTurn : filter_nearest, repeat_disable;
+uniform sampler2D uISMTurn : filter_linear, repeat_disable;
 uniform float uISMOct[9];
 uniform float uISMYoung[9];
 uniform float uISMLam[9];
@@ -310,15 +318,16 @@ float gal_feather(vec2 q, float foot) {
 	if (sig >= 0.35) return 1.0;
 	int n0 = int(floor(chi));
 	float g = 0.0;
+	float inv_2sig2 = -0.5 / (sig * sig);
 	for (int m = n0 - 1; m < n0 + 3; m++) {
 		uint h = uint(m * 1973 + 26699);
 		h = (h ^ (h >> 16u)) * 2246822519u;
 		h = (h ^ (h >> 13u)) * 3266489917u;
 		h ^= h >> 16u;
-		float jx = float(h & 65535u) / 65536.0;
-		float jy = float(h >> 16u) / 65536.0;
+		float jx = float(h & 65535u) * (1.0 / 65536.0);
+		float jy = float(h >> 16u) * (1.0 / 65536.0);
 		float x = chi - float(m) - 0.3 * (2.0 * jx - 1.0);
-		g += -log(1.0 - 0.999 * jy) * exp(-0.5 * x * x / (sig * sig));
+		g += -log(1.0 - 0.999 * jy) * exp(x * x * inv_2sig2);
 	}
 	g /= sig * 2.50662827;
 	return 1.0 + a * smoothstep(0.35, 0.21, sig) * (g - 1.0);
@@ -330,28 +339,27 @@ float gal_feather(vec2 q, float foot) {
 vec2 gal_ism(vec3 p, float foot) {
 	if (uISMOct[0] <= 0.0) return vec2(1.0);
 	vec3 q = vec3(p.x * uArmRot.x + p.z * uArmRot.y, p.y, p.z * uArmRot.x - p.x * uArmRot.y);
-	float x = clamp(length(q.xz) / uISMTurnR, 0.0, 1.0) * 63.0;
-	int i = min(int(x), 62);
-	float f = x - float(i);
+	// Hardware linear interpolation along row o's texel centres (64 radii, 9 octave rows).
+	float turn_u = (clamp(length(q.xz) / uISMTurnR, 0.0, 1.0) * 63.0 + 0.5) * (1.0 / 64.0);
 	float ld = 0.0;
 	float ly = 0.0;
+	float foot8 = 8.0 * foot;
 	for (int o = 0; o < uISMCount; o++) {
-		float l = uISMLam[o];
-		float w = clamp((0.25 * l - foot) / (0.125 * l), 0.0, 1.0);
+		float w = clamp(2.0 - foot8 / uISMLam[o], 0.0, 1.0);
 		if (w <= 0.0) break;
 		float b = uISMOct[o] * w;
 		float a = uISMYoung[o] * w;
 		// Where this gas was an eddy lifetime ago.
-		float ang = -mix(texelFetch(uISMTurn, ivec2(i, o), 0).r, texelFetch(uISMTurn, ivec2(i + 1, o), 0).r, f);
+		float ang = -textureLod(uISMTurn, vec2(turn_u, (float(o) + 0.5) * (1.0 / 9.0)), 0.0).r;
 		float ca = cos(ang);
 		float sa = sin(ang);
 		vec2 h = vec2(q.x * ca - q.z * sa, q.x * sa + q.z * ca);
-		vec2 n = texture(uISM, mat2(uISMM[2 * o], uISMM[2 * o + 1]) * h + uISMOff[o]).rg;
+		vec2 n = textureLod(uISM, mat2(uISMM[2 * o], uISMM[2 * o + 1]) * h + uISMOff[o], 0.0).rg;
 		// A sheet where the field crosses zero, exp(−βn²) over its mean (1 + 2β)^(−1/2).
 		ld += -b * n.x * n.x + 0.5 * log(1.0 + 2.0 * b);
 		ly += a * n.y - 0.5 * a * a;
 	}
-	float xn = clamp(log2(foot / 0.0125), 0.0, 4.0 - 1e-6);
+	float xn = clamp(log2(foot * 80.0), 0.0, 4.0 - 1e-6);
 	int in_ = int(xn);
 	return vec2(exp(ld) * gal_feather(q.xz, foot), exp(ly)) / mix(uISMNorm[in_], uISMNorm[in_ + 1], xn - float(in_));
 }
@@ -360,6 +368,7 @@ vec2 gal_ism(vec3 p, float foot) {
 float gal_ism_dust(float m) {
 	return 1.0 + uISMLayer.x * (m - 1.0);
 }
+#endif
 
 
 // Disc light, young light and V optical depth per kpc at p, from one map lookup (the
