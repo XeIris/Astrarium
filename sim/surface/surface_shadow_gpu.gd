@@ -2,9 +2,8 @@ class_name SurfaceShadowGPU
 extends RefCounted
 
 # Cached GPU terrain shadow visibility maps (near + far grids, 384x384 R8) built by
-# shaders/surface/shadow_map.glsl whenever uSunDir or uSunAng changes. Replaces per-pixel
-# 40-step bicubic marches in ground.gdshader and per-vertex 20-step marches in rock.gdshader
-# with a single hardware bilinear texture lookup.
+# shaders/surface/shadow_map.glsl whenever uSunDir or uSunAng changes, so ground.gdshader
+# and rock.gdshader read one bilinear texel where they would otherwise march the grids.
 
 const SHADER := "res://shaders/surface/shadow_map.glsl"
 const RES := 384
@@ -14,6 +13,9 @@ const DIR_COS_THRESH := 0.999999995
 var near_tex := Texture2DRD.new()
 var far_tex := Texture2DRD.new()
 var ready := false
+## Set on the render thread when the kernel cannot be built; the site then drops back to
+## the shaders' inline march (uShadowMap = 0).
+var failed := false
 
 var _near_h_rid: RID
 var _far_h_rid: RID
@@ -67,7 +69,9 @@ static func _make_r8(nn: int) -> RID:
 
 func _init_rt() -> void:
 	_kernel = RDU.Kernel.new(SHADER)
-	if not _kernel.valid(): return
+	if not _kernel.valid():
+		failed = true
+		return
 	var ss := RDSamplerState.new()
 	ss.mag_filter = RenderingDevice.SAMPLER_FILTER_NEAREST
 	ss.min_filter = RenderingDevice.SAMPLER_FILTER_NEAREST
@@ -86,7 +90,10 @@ func _run_rt(sun: Vector3, sun_ang: float) -> void:
 	if not ready: return
 	var nh := RenderingServer.texture_get_rd_texture(_near_h_rid)
 	var fh := RenderingServer.texture_get_rd_texture(_far_h_rid)
-	if not nh.is_valid() or not fh.is_valid(): return
+	if not nh.is_valid() or not fh.is_valid():
+		# Not uploaded yet: let the next update dispatch again rather than keep the cleared map.
+		_valid = false
+		return
 	var dev := RDU.rd()
 	var u_near: Array[RDUniform] = [RDU.u_sampled(0, _sampler, nh), RDU.u_sampled(1, _sampler, fh), RDU.u_image(2, _near_vis)]
 	var u_far: Array[RDUniform] = [RDU.u_sampled(0, _sampler, nh), RDU.u_sampled(1, _sampler, fh), RDU.u_image(2, _far_vis)]

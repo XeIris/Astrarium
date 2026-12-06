@@ -23,12 +23,16 @@ var _ms_tex: Texture2D
 var _dirty := true
 var _last_values := PackedFloat32Array()
 var _last_ms_rid := RID()
+## Set on the render thread when the kernel or its textures cannot be made; the sky then
+## keeps its live march instead of sampling an empty LUT.
+var failed := false
 
 func _init() -> void:
 	effect_callback_type = EFFECT_CALLBACK_TYPE_PRE_OPAQUE
 	enabled = false
 
 func prepare(mat: ShaderMaterial) -> bool:
+	if failed: return false
 	var ms_v: Variant = mat.get_shader_parameter("uMS")
 	if not (ms_v is Texture2D): return false
 	var ms: Texture2D = ms_v
@@ -79,7 +83,9 @@ func prepare(mat: ShaderMaterial) -> bool:
 func _prepare_rt(values: PackedFloat32Array, ms: Texture2D) -> void:
 	if _kernel == null:
 		_kernel = RDU.Kernel.new(SHADER)
-		if not _kernel.valid(): return
+		if not _kernel.valid():
+			failed = true
+			return
 		_ms_sampler = RDU.linear_sampler()
 		_ubo = RDU.rd().uniform_buffer_create(UBO_BYTES)
 		_lut0 = RDU.make_tex(LUT_W, LUT_H, RDU.RGBA16F)
@@ -87,6 +93,7 @@ func _prepare_rt(values: PackedFloat32Array, ms: Texture2D) -> void:
 		_tv = RDU.make_tex(1, LUT_H, RDU.RGBA16F)
 		if not _lut0.is_valid() or not _lut1.is_valid() or not _tv.is_valid():
 			release_rt()
+			failed = true
 			return
 		lut0.texture_rd_rid = _lut0
 		lut1.texture_rd_rid = _lut1

@@ -105,7 +105,7 @@ const CLOUD_LOD_HI := 45000.0
 var _cloud_steps := 28
 var _cloud_light := 3
 var _cloud_detail := 0.0
-## [coverage, Terrain.cloud_global_z(coverage)], recomputed only when the coverage changes.
+## [coverage, Terrain.cloud_z_table(coverage)], recomputed only when the coverage changes.
 var _cloud_cover_z := [-1.0, 0.0]
 var render_quality := "medium"
 var _reflection_body := ""

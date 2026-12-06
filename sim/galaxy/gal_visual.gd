@@ -1125,7 +1125,9 @@ func apply_arms(baked: Dictionary) -> void:
 			mat.set_shader_parameter("uSpiral", Vector4(spiral_k * _arm_scale.z, spiral.r0, spiral.rs, spiral.h))
 	if not dust.is_empty() and _arm_scale.y != 1.0:
 		var k: float = dust.kappa
-		for mat in [glow_mat, star_mat]:
+		# The HII regions' dust_to_camera reads the same scaled green channel.
+		for mat in [glow_mat, star_mat, hii_mat]:
+			if mat == null: continue
 			mat.set_shader_parameter("uDustArm", Vector4(k * dust.rhoArm * _arm_scale.y, dust.rm, dust.ra, dust.ca))
 	for mat in [glow_mat, star_mat, hii_mat]:
 		if mat == null: continue

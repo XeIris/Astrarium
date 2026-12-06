@@ -103,7 +103,7 @@ func _prepare_rt(input: Vector2i, values: PackedFloat32Array, noise: Array[Textu
 		return
 	color.texture_rd_rid = next_color
 	clip.texture_rd_rid = next_clip
-	RDU.free_rid(_set); _set = RID(); _set_key.clear()
+	_free_set()
 	RDU.free_rid(_color)
 	RDU.free_rid(_clip)
 	_color = next_color
@@ -127,8 +127,8 @@ func _render_callback(_type: int, data: RenderData) -> void:
 			_invalidate_rt()
 			return
 		key.append(source)
-	if not _set.is_valid() or key != _set_key:
-		RDU.free_rid(_set)
+	if key != _set_key or not RDU.rd().uniform_set_is_valid(_set):
+		_free_set()
 		var uniforms: Array[RDUniform] = [RDU.u_sampled(0, _depth_sampler, depth)]
 		for i in _noise.size():
 			uniforms.append(RDU.u_sampled(i + 1, _noise_sampler, key[3 + i]))
@@ -159,6 +159,14 @@ func _render_callback(_type: int, data: RenderData) -> void:
 	dev.compute_list_dispatch(cl, ceili(float(_target.x) / 8.0), ceili(float(_target.y) / 4.0), 1)
 	dev.compute_list_end()
 
+# Godot frees a uniform set with any texture it names (the depth buffer on a reconfigure,
+# a rebuilt noise volume), so the cached set may already be gone.
+func _free_set() -> void:
+	if _set.is_valid() and RDU.available() and RDU.rd().uniform_set_is_valid(_set):
+		RDU.rd().free_rid(_set)
+	_set = RID()
+	_set_key.clear()
+
 func _invalidate_rt() -> void:
 	# A skipped dispatch must never composite a previous camera's cloud layer.
 	RDU.rd().texture_clear(_color, Color(-1.0, -1.0, -1.0, -1.0), 0, 1, 0, 1)
@@ -166,9 +174,9 @@ func _invalidate_rt() -> void:
 func release_rt() -> void:
 	color.texture_rd_rid = RID()
 	clip.texture_rd_rid = RID()
-	for rid in [_set, _color, _clip, _ubo, _depth_sampler, _noise_sampler]:
+	_free_set()
+	for rid in [_color, _clip, _ubo, _depth_sampler, _noise_sampler]:
 		RDU.free_rid(rid)
 	if _march != null: _march.release()
-	_set = RID(); _set_key.clear()
 	_color = RID()
 	_clip = RID()

@@ -111,7 +111,9 @@ void fragment() {
 	bool inside = abs(uv.x - 0.5) < 0.5 && abs(uv.y - 0.5) < 0.5;
 	if (!inside && uOpen < 0.5) discard;
 	float bed = texture(uHeights, uv).r;
-	if (bed > uTide + 0.5 && inside) discard;
+	// Discarded only after uScreen's implicit-LOD sample: a GLSL discard ends the lane and leaves its
+	// quad's derivatives undefined along the shore. Ground in front already depth-rejects most of these.
+	bool dry = bed > uTide + 0.5 && inside;
 
 	// In the site's own axes: in flight the site is turned to the local frame.
 	mat3 to_site = transpose(mat3(MODEL_MATRIX));
@@ -190,6 +192,7 @@ void fragment() {
 	float mean_rho = uScaleH * (1.0 - exp(-max(uCamLocal.y, 1.0) / uScaleH)) / max(uCamLocal.y, 1.0);
 	float fog = 1.0 - exp(-uDensity * dist * mean_rho);
 	col = mix(col, uHaze * uLight * clamp(uSunDir.y * 1.1 + 0.25, 0.02, 1.0), fog);
+	if (dry) discard;
 	ALBEDO = col;
 	ALPHA = 1.0;
 }

@@ -87,18 +87,23 @@ static var _zonal_z := PackedFloat64Array()
 
 static func _init_zonal_quad() -> void:
 	if not _zonal_w.is_empty(): return
-	_zonal_w.resize(_ZONAL_N)
-	_zonal_z.resize(_ZONAL_N)
+	# Filled locally and published weights last: a caller that sees weights sees finished nodes.
+	var w := PackedFloat64Array()
+	var z := PackedFloat64Array()
+	w.resize(_ZONAL_N)
+	z.resize(_ZONAL_N)
 	var wsum := 0.0
 	for i in _ZONAL_N:
 		# cloud_zonal_z(phi, 0) and cos(phi) are even in phi, so the 90-point rule folds in half.
 		var phi := (i + 0.5) * (PI / 90.0)
 		var c := cos(phi)
-		_zonal_w[i] = c
-		_zonal_z[i] = cloud_zonal_z(phi)
+		w[i] = c
+		z[i] = cloud_zonal_z(phi)
 		wsum += c
 	for i in _ZONAL_N:
-		_zonal_w[i] /= wsum
+		w[i] /= wsum
+	_zonal_z = z
+	_zonal_w = w
 
 ## The global probit offset whose area-weighted mean of Φ(z + cloud_zonal_z) is
 ## `cover` (the world's cloudCover: its fraction under opaque cloud).

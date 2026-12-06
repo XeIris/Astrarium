@@ -586,12 +586,21 @@ func follow_eye(e: float, n: float, y: float) -> void:
 	if _mat != null: _mat.set_shader_parameter("uOver", maxf(over, 0.0))
 	if rocks != null: rocks.follow(e, n, over)
 
+# Without the cached map both materials march the grids themselves.
+func _drop_shadow_map() -> void:
+	_mat.set_shader_parameter("uShadowMap", 0.0)
+	if rocks != null and rocks.material != null: rocks.material.set_shader_parameter("uShadowMap", 0.0)
+	_shadow_gpu.dispose()
+	_shadow_gpu = null
+
 ## The ground's light and air for this frame: `sun_l` in the site's frame, `eye_y` the eye's height in it.
 ## The flight pass's ground material supplies the air, as it does for the planet's patch.
 func light_terrain(sun_l: Vector3, eye_y: float, cover: float, sun_ang := 0.00465) -> void:
 	if _mat == null: return
 	var ang := maxf(sun_ang, 1e-4)
-	if _shadow_gpu != null: _shadow_gpu.update(sun_l, ang)
+	if _shadow_gpu != null:
+		if _shadow_gpu.failed: _drop_shadow_map()
+		else: _shadow_gpu.update(sun_l, ang)
 	_mat.set_shader_parameter("uSunDir", sun_l)
 	_mat.set_shader_parameter("uSunAng", ang)
 	_mat.set_shader_parameter("uEye", maxf(eye_y - patch_y, 1.0))
