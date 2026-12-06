@@ -1,5 +1,6 @@
 #[compute]
 #version 450
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : enable
 // BLACK HOLE, pass 1: Kerr null geodesics and the volumetric disc, at the lens scale
 // (physics: docs/physics/lensing.md). The sky is evaluated on the resulting
 // direction field at full resolution by shaders/sky/background.
@@ -60,18 +61,19 @@ float holeMaxDiscH(int k){ return P.holeCoef[k].w; }
 #define R_FLARE 3.0
 
 // Smoothstep trilinear value noise via the 64^3 3D lattice LUT (one hardware TMU fetch).
-float vnoise(vec3 p){
-	vec3 i = floor(p), f = fract(p);
-	f = f * f * (3.0 - 2.0 * f);
-	return textureLod(tNoise, (i + f + 0.5) * (1.0 / 64.0), 0.0).r;
+float16_t vnoise(vec3 p){
+	vec3 i = floor(p);
+	f16vec3 f = f16vec3(fract(p));
+	f = f * f * (float16_t(3.0) - float16_t(2.0) * f);
+	return float16_t(textureLod(tNoise, (i + vec3(f) + 0.5) * (1.0 / 64.0), 0.0).r);
 }
 float fbm(vec3 p){
-	float v = 0.0, a = 0.5;
-	for(int i = 0; i < 4; i++){ v += a * vnoise(p); p = p * 2.13 + 17.3; a *= 0.5; }
-	return v;
+	float16_t v = float16_t(0.0), a = float16_t(0.5);
+	for(int i = 0; i < 4; i++){ v += a * vnoise(p); p = p * 2.13 + 17.3; a *= float16_t(0.5); }
+	return float(v);
 }
 float fbm2(vec3 p){   // cheaper, for the domain warp
-	return vnoise(p) * 0.65 + vnoise(p * 2.17 + 5.1) * 0.35;
+	return float(vnoise(p) * float16_t(0.65) + vnoise(p * 2.17 + 5.1) * float16_t(0.35));
 }
 
 // Planck locus → linear RGB. Colour comes from a temperature, never from a
@@ -259,7 +261,6 @@ vec3 fromKS(vec3 v){ return vec3(v.x, -v.z, v.y); }
 // dx/dλ, dp/dλ and each hole's Boyer–Lindquist-like r in scene units.
 void geodesic(vec3 pos, vec3 p, float pt, out vec3 v, out vec3 dp, out float rh[MAX_HOLES]){
 	v = p; dp = vec3(0.0);
-	vec3 Pk = NON_ROTATING ? vec3(0.0) : toKS(p);
 	for(int k = 0; k < MAX_HOLES; k++){
 		rh[k] = uintBitsToFloat(0x7f7fffffu);
 		if(k >= holeCount) break;
@@ -267,9 +268,10 @@ void geodesic(vec3 pos, vec3 p, float pt, out vec3 v, out vec3 dp, out float rh[
 		float M = 0.5 * rs;
 		vec3 rel = pos - holePos(k);
 		float a = holeA(k);
+		float rel2 = dot(rel, rel);
 		if(NON_ROTATING || a == 0.0){
 			// Schwarzschild is spherically symmetric, so toKS/fromKS and M-scaling cancel.
-			float r_sc = max(length(rel), 1e-6 * M);
+			float r_sc = max(sqrt(rel2), 1e-6 * M);
 			float inv_r = 1.0 / r_sc;
 			vec3 ks = rel * inv_r;
 			float f = rs * inv_r;
@@ -279,10 +281,24 @@ void geodesic(vec3 pos, vec3 p, float pt, out vec3 v, out vec3 dp, out float rh[
 			v -= fKp * ks;
 			dp += (fKp * inv_r) * (p - ks * (kdotp + 0.5 * Kp));
 			rh[k] = r_sc;
+		} else if(rel2 > 576.0 * M * M){
+			// Beyond 24 M, O(a^2/r^2) < 0.0017; keep exact O(a/r) frame-dragging directly in scene axes.
+			float inv_r = inversesqrt(rel2);
+			vec3 gr = rel * inv_r;
+			float am_ir = (a * M) * inv_r;
+			vec3 ks = vec3(gr.x - am_ir * gr.z, gr.y, gr.z + am_ir * gr.x);
+			float gr_p = dot(gr, p);
+			float spin_p = am_ir * (gr.x * p.z - gr.z * p.x);
+			float kdotp = gr_p + spin_p;
+			float Kp = -pt + kdotp;
+			float fKp = (rs * inv_r) * Kp;
+			v -= fKp * ks;
+			dp += (fKp * inv_r) * (vec3(p.x + am_ir * p.z, p.y, p.z - am_ir * p.x) - gr * (gr_p + 2.0 * spin_p + 0.5 * Kp));
+			rh[k] = rel2 * inv_r;
 		} else {
 			float invM = 1.0 / M;
 			float r; vec3 dv_ks, dp_ks;
-			kerrSchild_step(toKS(rel * invM), -a, Pk, pt, r, dv_ks, dp_ks);
+			kerrSchild_step(toKS(rel * invM), -a, toKS(p), pt, r, dv_ks, dp_ks);
 			v -= fromKS(dv_ks);
 			dp += fromKS(dp_ks) * invM;
 			rh[k] = r * M;
@@ -292,15 +308,15 @@ void geodesic(vec3 pos, vec3 p, float pt, out vec3 v, out vec3 dp, out float rh[
 
 void geodesic_mid(vec3 pos, vec3 p, float pt, out vec3 v, out vec3 dp){
 	v = p; dp = vec3(0.0);
-	vec3 Pk = NON_ROTATING ? vec3(0.0) : toKS(p);
 	for(int k = 0; k < MAX_HOLES; k++){
 		if(k >= holeCount) break;
 		float rs = holeRs(k);
 		float M = 0.5 * rs;
 		vec3 rel = pos - holePos(k);
 		float a = holeA(k);
+		float rel2 = dot(rel, rel);
 		if(NON_ROTATING || a == 0.0){
-			float r_sc = max(length(rel), 1e-6 * M);
+			float r_sc = max(sqrt(rel2), 1e-6 * M);
 			float inv_r = 1.0 / r_sc;
 			vec3 ks = rel * inv_r;
 			float f = rs * inv_r;
@@ -309,10 +325,22 @@ void geodesic_mid(vec3 pos, vec3 p, float pt, out vec3 v, out vec3 dp){
 			float fKp = f * Kp;
 			v -= fKp * ks;
 			dp += (fKp * inv_r) * (p - ks * (kdotp + 0.5 * Kp));
+		} else if(rel2 > 576.0 * M * M){
+			float inv_r = inversesqrt(rel2);
+			vec3 gr = rel * inv_r;
+			float am_ir = (a * M) * inv_r;
+			vec3 ks = vec3(gr.x - am_ir * gr.z, gr.y, gr.z + am_ir * gr.x);
+			float gr_p = dot(gr, p);
+			float spin_p = am_ir * (gr.x * p.z - gr.z * p.x);
+			float kdotp = gr_p + spin_p;
+			float Kp = -pt + kdotp;
+			float fKp = (rs * inv_r) * Kp;
+			v -= fKp * ks;
+			dp += (fKp * inv_r) * (vec3(p.x + am_ir * p.z, p.y, p.z - am_ir * p.x) - gr * (gr_p + 2.0 * spin_p + 0.5 * Kp));
 		} else {
 			float invM = 1.0 / M;
 			float r; vec3 dv_ks, dp_ks;
-			kerrSchild_step(toKS(rel * invM), -a, Pk, pt, r, dv_ks, dp_ks);
+			kerrSchild_step(toKS(rel * invM), -a, toKS(p), pt, r, dv_ks, dp_ks);
 			v -= fromKS(dv_ks);
 			dp += fromKS(dp_ks) * invM;
 		}
@@ -408,30 +436,43 @@ void main(){
 			nearest = min(nearest, r / rs);
 			if(r < rp){ captured = true; }
 
-			// A floor of 0.1 r_s holds the near-extremal prograde edge to ~1%.
-			step = min(step, max(0.16 * (r - rp), 0.1 * rs));
-			step = min(step, r * 0.30);
-
-			// never leap over the slab: cap by the distance to the equatorial plane
-			vec3 pl = pos - holePos(k);
-			float ay = abs(pl.y);
-			float outerRs = discOuter * rs;
-			if(ay < outerRs){
-				float rcyl2 = dot(pl.xz, pl.xz);
-				float hiR = outerRs + step;
-				if(rcyl2 <= hiR * hiR){
-					float rcyl = sqrt(rcyl2);
-					float rinRs = P.holeSpin[k].y * rs;
-					if(rcyl + step >= rinRs){
-						float H = scaleHeight(max(rcyl, rinRs), rs);
-						step = min(step, max(ay * 0.45, H * 0.7));
-					}
-				}
-			}
+			// A floor of 0.1 r_s holds the near-extremal prograde edge to ~1%;
+			// beyond 12 r_s the weak field tolerates a 0.22 step without drifting.
+			float sf = r > 12.0 * rs ? 0.22 : 0.16;
+			step = min(step, max(sf * (r - rp), 0.1 * rs));
 		}
 		if(captured) break;
 		if(minr > far){ escaped = true; break; }
-		step = clamp(step, rsMax * 0.010, max(12.0 * rsMax, 0.16 * minr));
+		// Analytic weak-field Kerr–Schild outgoing tail once well outside every hole and disc.
+		bool allOut = true;
+		for(int k = 0; k < MAX_HOLES; k++){
+			if(k >= holeCount) break;
+			float rs = holeRs(k);
+			float escR = max(28.0 * rs, (discOuter + 2.0) * rs);
+			vec3 pl = pos - holePos(k);
+			if(rh[k] <= escR || dot(pl, v1) <= 0.0){ allOut = false; break; }
+		}
+		if(allOut){
+			vec3 pCur = p0 + dP;
+			float E = -pt;
+			vec3 u = normalize(v1);
+			vec3 tail = E * u + (pCur - dot(pCur, u) * u);
+			for(int k = 0; k < MAX_HOLES; k++){
+				if(k >= holeCount) break;
+				vec3 pl = pos - holePos(k);
+				float r2 = dot(pl, pl);
+				float r = sqrt(r2);
+				float ru = dot(pl, u);
+				float c0 = ru / max(r, 1e-20);
+				vec3 bvec = pl - u * ru;
+				float iPerp = (2.0 + 1.5 * c0 + 0.5 * c0 * c0) / max(r2 * (1.0 + c0), 1e-20);
+				tail -= (E * holeRs(k) * iPerp) * bvec;
+			}
+			v1 = tail;
+			escaped = true;
+			break;
+		}
+		step = clamp(step, rsMax * 0.010, max(12.0 * rsMax, 0.22 * minr));
 
 		// RK2 midpoint in the affine parameter, sized to the spatial step.
 		float h = step * inversesqrt(dot(v1, v1));
@@ -440,57 +481,109 @@ void main(){
 		vec3 npos = pos + v2 * h;
 		dP += dp2 * h;
 
-		// volumetric disc sample at the segment midpoint
-		vec3 mid = 0.5 * (pos + npos);
-		vec3 pm = p0 + dP - dp2 * (0.5 * h);
-		for(int k = 0; k < MAX_HOLES; k++){
-			if(k >= holeCount) break;
-			vec3 pl = mid - holePos(k);
-			// H(r) increases to the outer edge; density vanishes above 2.6 H(r).
-			if(abs(pl.y) > 3.0 * holeMaxDiscH(k)) continue;
-			float rs = holeRs(k);
-			float M = 0.5 * rs;
-			float a = holeA(k);
-			// Boyer–Lindquist r in the equatorial plane: r² = ϖ² − a²M².
-			float r2 = dot(pl.xz, pl.xz) - a * a * M * M;
-			float rin = P.holeSpin[k].y;
-			float rinRs = rin * rs;
-			float outRs = discOuter * rs;
-			if(r2 < rinRs * rinRs || r2 > outRs * outRs) continue;
-			float r = sqrt(r2);
-			float H = scaleHeight(r, rs);
-			float y = pl.y / H;
-			if(abs(y) > 2.6) continue;
-			// Time changes turbulence, so even an empty sample can emit later.
-			entersDisc = true;
-			float dens = discDensity(pl, rs, r, y, rin);
-			if(dens <= 0.0015) continue;
+		// Sub-step the volumetric disc along the curved RK2 arc instead of shrinking the
+		// geodesic step to 0.7 H across the whole equatorial plane.
+		if(discIntensity > 0.0){
+			vec3 seg = npos - pos;
+			vec3 bend = seg - v1 * h;
+			float bendY = 0.25 * abs(bend.y);
+			float bendXZ = 0.25 * length(bend.xz);
+			vec3 pEnd = p0 + dP;
+			for(int k = 0; k < MAX_HOLES; k++){
+				if(k >= holeCount) break;
+				vec3 hp = holePos(k);
+				float y0 = pos.y - hp.y;
+				float y1 = npos.y - hp.y;
+				// H(r) increases to the outer edge; density vanishes above 2.6 H(r).
+				float slabH = 3.0 * holeMaxDiscH(k) + bendY;
+				if(min(y0, y1) > slabH || max(y0, y1) < -slabH) continue;
+				float t0 = 0.0, t1 = 1.0;
+				float dy = y1 - y0;
+				float invDy = abs(dy) > 1e-6 ? 1.0 / dy : 0.0;
+				if(invDy != 0.0){
+					float ta = (-slabH - y0) * invDy;
+					float tb = ( slabH - y0) * invDy;
+					t0 = max(0.0, min(ta, tb));
+					t1 = min(1.0, max(ta, tb));
+				}
+				if(t1 <= t0) continue;
+				float rs = holeRs(k);
+				float outRs = discOuter * rs;
+				float rin = P.holeSpin[k].y;
+				float rinRs = rin * rs;
+				vec3 plA = (pos + seg * t0) - hp;
+				vec3 plB = (pos + seg * t1) - hp;
+				float rA2 = dot(plA.xz, plA.xz);
+				float rB2 = dot(plB.xz, plB.xz);
+				float rMax = sqrt(max(rA2, rB2)) + bendXZ;
+				if(rMax < rinRs) continue;
+				float rMin = sqrt(min(rA2, rB2));
+				if(rMin > outRs + bendXZ && dot(plA.xz, plB.xz) >= 0.0) continue;
+				// Tighten the slab clip to the actual local scale height at rMax.
+				float locSlab = 2.65 * scaleHeight(clamp(rMax, rinRs, outRs), rs) + bendY;
+				if(min(y0, y1) > locSlab || max(y0, y1) < -locSlab) continue;
+				if(invDy != 0.0){
+					float ta = (-locSlab - y0) * invDy;
+					float tb = ( locSlab - y0) * invDy;
+					t0 = max(t0, min(ta, tb));
+					t1 = min(t1, max(ta, tb));
+				}
+				if(t1 <= t0) continue;
+				float tm = 0.5 * (t0 + t1);
+				vec3 plMid = (pos + tm * (seg + (tm - 1.0) * bend)) - hp;
+				float spanLen = length(seg) * (t1 - t0);
+				float rMid = length(plMid.xz);
+				if(rMid > outRs + 0.5 * spanLen + bendXZ) continue;
+				float Hest = scaleHeight(clamp(rMid, rinRs, outRs), rs);
+				int nSub = clamp(int(ceil(spanLen / (0.7 * Hest))), 1, 16);
+				float dt = (t1 - t0) / float(nSub);
+				float subDl = (spanLen / float(nSub)) / rs;
+				float M = 0.5 * rs;
+				float invM = 1.0 / M;
+				float a = holeA(k);
+				float a2M2 = a * a * M * M;
+				for(int s = 0; s < nSub; s++){
+					float ts = t0 + (float(s) + 0.5) * dt;
+					vec3 pl = (pos + ts * (seg + (ts - 1.0) * bend)) - hp;
+					// Boyer–Lindquist r in the equatorial plane: r² = ϖ² − a²M².
+					float r2 = dot(pl.xz, pl.xz) - a2M2;
+					if(r2 < rinRs * rinRs || r2 > outRs * outRs) continue;
+					float r = sqrt(r2);
+					float H = scaleHeight(r, rs);
+					float y = pl.y / H;
+					if(abs(y) > 2.6) continue;
+					// Time changes turbulence, so even an empty sample can emit later.
+					entersDisc = true;
+					float dens = discDensity(pl, rs, r, y, rin);
+					if(dens <= 0.0015) continue;
 
-			// Redshift from the conserved E = −pₜ and L = p_φ: the gas is on a prograde
-			// circular orbit, which in the reversed scene runs at Ω = −1/(r^1.5 + a).
-			float invM = 1.0 / M;
-			float rM = r * invM;
-			float sr = sqrt(rM);
-			float r15 = rM * sr;
-			float r075 = sr * sqrt(sr);
-			float r15a = r15 + a;
-			float ut = r15a * inversesqrt(max(r15 - 3.0 * sr + 2.0 * a, 1e-6)) / r075;
-			// X = toKS(pl) = (pl.x, pl.z, -pl.y), Pk = toKS(pm) = (pm.x, pm.z, -pm.y)
-			float L = (pl.x * pm.z - pl.z * pm.x) * invM;
-			float g = clamp(1.0 / (ut * (-pt + L / r15a)), 0.04, 5.0);
+					// Redshift from the conserved E = −pₜ and L = p_φ: the gas is on a prograde
+					// circular orbit, which in the reversed scene runs at Ω = −1/(r^1.5 + a).
+					vec3 pm = pEnd - dp2 * ((1.0 - ts) * h);
+					float rM = r * invM;
+					float sr = sqrt(rM);
+					float r15 = rM * sr;
+					float r075 = sr * sqrt(sr);
+					float r15a = r15 + a;
+					float ut = r15a * inversesqrt(max(r15 - 3.0 * sr + 2.0 * a, 1e-6)) / r075;
+					// X = toKS(pl) = (pl.x, pl.z, -pl.y), Pk = toKS(pm) = (pm.x, pm.z, -pm.y)
+					float L = (pl.x * pm.z - pl.z * pm.x) * invM;
+					float g = clamp(1.0 / (ut * (-pt + L / r15a)), 0.04, 5.0);
 
-			// Exact dI/dτ = S − I over the segment: I += S(1 − e^−τ). Path length in horizon
-			// radii.
-			float dl  = step / rs;
-			float tau = dens * dl * 4.5;
-			float att = exp(-tau);
-			float Tphys;
-			vec3 add = trans * discSource(k, sr, g, dens, Tphys) * (1.0 - att);
-			color += add;
-			// weight by how much this sample actually contributed to the pixel
-			float wt = dot(add, vec3(0.2126, 0.7152, 0.0722));
-			tSum += wt * Tphys; tWeight += wt;
-			trans *= att;
+					// Exact dI/dτ = S − I over the segment: I += S(1 − e^−τ). Path length in horizon
+					// radii.
+					float tau = dens * subDl * 4.5;
+					float att = exp(-tau);
+					float Tphys;
+					vec3 add = trans * discSource(k, sr, g, dens, Tphys) * (1.0 - att);
+					color += add;
+					// weight by how much this sample actually contributed to the pixel
+					float wt = dot(add, vec3(0.2126, 0.7152, 0.0722));
+					tSum += wt * Tphys; tWeight += wt;
+					trans *= att;
+					if(trans < 0.004) break;
+				}
+			}
 		}
 
 		pos = npos;

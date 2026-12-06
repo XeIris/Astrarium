@@ -20,14 +20,19 @@ var _mh := 1
 var _march0 := RID()
 var _march1 := RID()
 var _disc_mask := RID()
+var _cross0 := RID()
+var _cross1 := RID()
 var _noise := RID()
 var _noise_sampler := RID()
 var _ubo := RID()
 var _kernel: RDU.Kernel
+var _binet_ray: RDU.Kernel
+var _binet_disc: RDU.Kernel
 var _pipelines: Dictionary[int, RID] = {}
 var _marched_params := PackedByteArray()
 var _ray_params := PackedByteArray()
 var _disc_mask_ready := false
+var _was_binet := false
 ## Texture2DRDs the background sky shaders sample. Their RIDs are swapped in
 ## place on resize, so a material holding them never needs re-pointing.
 var tex0 := Texture2DRD.new()
@@ -42,6 +47,8 @@ func _init() -> void:
 
 func _init_rt() -> void:
 	_kernel = RDU.Kernel.new("res://shaders/lens/lens_march.glsl")
+	_binet_ray = RDU.Kernel.new("res://shaders/lens/lens_binet_ray.glsl")
+	_binet_disc = RDU.Kernel.new("res://shaders/lens/lens_binet_disc.glsl")
 	var zero := PackedFloat32Array(); zero.resize(UBO_FLOATS)
 	if RDU.available():
 		_ubo = RDU.rd().uniform_buffer_create(UBO_FLOATS * 4, zero.to_byte_array())
@@ -113,10 +120,12 @@ func _resize_rt() -> void:
 	_marched_params = PackedByteArray()
 	_ray_params = PackedByteArray()
 	_disc_mask_ready = false
+	_was_binet = false
 	_mw = w; _mh = h
 	var old0 := _march0; var old1 := _march1
 	RDU.free_rid(_disc_mask)
-	_disc_mask = RID()
+	RDU.free_rid(_cross0); RDU.free_rid(_cross1)
+	_disc_mask = RID(); _cross0 = RID(); _cross1 = RID()
 	_march0 = RDU.make_tex(w, h)
 	_march1 = RDU.make_tex(w, h)
 	tex0.texture_rd_rid = _march0
@@ -192,36 +201,64 @@ func dispatch(p: Dictionary) -> void:
 	var bytes := f.to_byte_array()
 	var flags := int(RayPipeline.SINGLE_HOLE) if holes.size() == 1 else 0
 	if non_rotating: flags |= RayPipeline.NON_ROTATING
-	RenderingServer.call_on_render_thread(_dispatch_rt.bind(bytes, flags))
+	var has_disc := float(p.disc_intensity) > 0.0 and disc_outer > 3.0
+	RenderingServer.call_on_render_thread(_dispatch_rt.bind(bytes, flags, has_disc))
 
-func _dispatch_rt(bytes: PackedByteArray, flags: int) -> void:
+func _dispatch_rt(bytes: PackedByteArray, flags: int, has_disc: bool) -> void:
 	if _kernel == null or not _kernel.valid() or not _march0.is_valid() or not _march1.is_valid():
 		return
 	# Both textures depend only on this uniform block and their dimensions.
 	if bytes == _marched_params:
 		return
+	var dev := RDU.rd()
+	dev.buffer_update(_ubo, 0, bytes.size(), bytes)
+	var rays := bytes.duplicate()
+	rays.encode_u32(DISC_TIME_INDEX * 4, 0)
+
+	# Single non-rotating Schwarzschild holes use the exact 2D Binet split: pass 1 solves
+	# geodesics and caches disc crossing intervals; stationary frames re-run only pass 2.
+	var use_binet := flags == (RayPipeline.SINGLE_HOLE | RayPipeline.NON_ROTATING) \
+		and _binet_ray != null and _binet_ray.valid() and _binet_disc != null and _binet_disc.valid()
+	if use_binet:
+		if not _cross0.is_valid():
+			_cross0 = RDU.make_tex(_mw, _mh)
+			_cross1 = RDU.make_tex(_mw, _mh)
+		var stationary := _was_binet and rays == _ray_params
+		if not stationary:
+			RDU.dispatch(_binet_ray, [RDU.u_image(0, _march0), RDU.u_image(1, _march1),
+				RDU.u_ubo(2, _ubo), RDU.u_image(3, _cross0), RDU.u_image(4, _cross1)], _mw, _mh, PackedByteArray(), RID(), 8, 8)
+		if has_disc:
+			RDU.dispatch(_binet_disc, [RDU.u_image(0, _march0), RDU.u_image(1, _march1),
+				RDU.u_ubo(2, _ubo), RDU.u_image(3, _cross0), RDU.u_image(4, _cross1),
+				RDU.u_sampled(5, _noise_sampler, _noise)], _mw, _mh, PackedByteArray(), RID(), 8, 4)
+		_marched_params = bytes
+		_ray_params = rays
+		_disc_mask_ready = stationary
+		_was_binet = true
+		return
+
 	if not _disc_mask.is_valid(): _disc_mask = RDU.make_tex(_mw, _mh, RenderingDevice.DATA_FORMAT_R8_UNORM)
 	# Build the footprint on the first disc-only update after the view settles.
 	# Rays outside it depend on every packed input except time.
-	var rays := bytes.duplicate()
-	rays.encode_u32(DISC_TIME_INDEX * 4, 0)
-	var stationary := rays == _ray_params
+	var stationary := (not _was_binet) and rays == _ray_params
 	var disc_mode := DiscUpdate.FULL
 	if stationary: disc_mode = DiscUpdate.REUSE_MASK if _disc_mask_ready else DiscUpdate.BUILD_MASK
-	var dev := RDU.rd()
-	dev.buffer_update(_ubo, 0, bytes.size(), bytes)
 	RDU.dispatch(_kernel, [RDU.u_image(0, _march0), RDU.u_image(1, _march1), RDU.u_ubo(2, _ubo),
 		RDU.u_image(3, _disc_mask), RDU.u_sampled(4, _noise_sampler, _noise)], _mw, _mh, RDU.pack([disc_mode]), _pipeline_rt(flags), 8, 4)
 	_marched_params = bytes
 	_ray_params = rays
 	_disc_mask_ready = stationary
+	_was_binet = false
 
 func release() -> void:
 	RenderingServer.call_on_render_thread(func():
 		# empty the wrappers first: see PostFX._resize_rt
 		tex0.texture_rd_rid = RID(); tex1.texture_rd_rid = RID()
 		RDU.free_rid(_march0); RDU.free_rid(_march1); RDU.free_rid(_ubo)
-		RDU.free_rid(_disc_mask); RDU.free_rid(_noise); RDU.free_rid(_noise_sampler)
+		RDU.free_rid(_disc_mask); RDU.free_rid(_cross0); RDU.free_rid(_cross1)
+		RDU.free_rid(_noise); RDU.free_rid(_noise_sampler)
 		for pipeline in _pipelines.values(): RDU.free_rid(pipeline)
 		_pipelines.clear()
-		if _kernel: _kernel.release())
+		if _kernel: _kernel.release()
+		if _binet_ray: _binet_ray.release()
+		if _binet_disc: _binet_disc.release())
