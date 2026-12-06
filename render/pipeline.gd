@@ -194,7 +194,7 @@ func _build() -> void:
 	temp_vp.add_child(temp_cam)
 	temp_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	# The temperature pass stays live on its narrow crossover fallback; elsewhere it reads _sky_lum.
-	sky_cache = SkyCache.new(scene_vp, [sky_mat])
+	sky_cache = SkyCache.new(scene_vp, [sky_mat], [sky_mat, sky_temp_mat])
 	sky_materials = [sky_mat, sky_temp_mat]
 	sky_materials.append(sky_cache.material)
 
@@ -529,6 +529,8 @@ func _exit_tree() -> void:
 	if _sky_lum != null:
 		_sky_lum.enabled = false
 		RenderingServer.call_on_render_thread(_sky_lum.release_rt)
+	if sky_cache != null:
+		sky_cache.release()
 
 class LocalCoverage extends CompositorEffect:
 	var texture := RID()
