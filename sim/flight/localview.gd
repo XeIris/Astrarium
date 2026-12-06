@@ -823,7 +823,7 @@ func _update_clouds(o: Dictionary, env: Dictionary, atm, h: float, sh: float, su
 		var spec: Dictionary = env.body.spec if env.get("body") != null else {}
 		cover = clampf(float(U.nz(o.get("cloudCover"), U.nz(spec.get("cloudCover"), 0.5))), 0.0, 1.0)
 	if cover != _cloud_cover_z[0]:
-		_cloud_cover_z = [cover, Terrain.cloud_global_z(cover)]
+		_cloud_cover_z = [cover, Terrain.cloud_z_table(cover)]
 	# Past a few hundred kilometres the orrery's planet (with its own cloud
 	# deck) is the picture; the local layer only exists over the ground patch.
 	clouds.visible = cover > 0.0 and h < 4.0e5

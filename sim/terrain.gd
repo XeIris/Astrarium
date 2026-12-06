@@ -79,22 +79,55 @@ static func normal_cdf(z: float) -> float:
 		+ 0.254829592) * t * exp(-x * x)
 	return 0.5 * (1.0 + (e if z >= 0.0 else -e))
 
+const _ZONAL_N := 45
+const _INV_SQRT_2 := 0.7071067811865476
+const _INV_SQRT_2PI := 0.3989422804014327
+static var _zonal_w := PackedFloat64Array()
+static var _zonal_z := PackedFloat64Array()
+
+static func _init_zonal_quad() -> void:
+	if not _zonal_w.is_empty(): return
+	_zonal_w.resize(_ZONAL_N)
+	_zonal_z.resize(_ZONAL_N)
+	var wsum := 0.0
+	for i in _ZONAL_N:
+		# cloud_zonal_z(phi, 0) and cos(phi) are even in phi, so the 90-point rule folds in half.
+		var phi := (i + 0.5) * (PI / 90.0)
+		var c := cos(phi)
+		_zonal_w[i] = c
+		_zonal_z[i] = cloud_zonal_z(phi)
+		wsum += c
+	for i in _ZONAL_N:
+		_zonal_w[i] /= wsum
+
 ## The global probit offset whose area-weighted mean of Φ(z + cloud_zonal_z) is
-## `cover` (the world's cloudCover: its fraction under opaque cloud), by bisection.
+## `cover` (the world's cloudCover: its fraction under opaque cloud).
 ## Saturates at ±8 for 0 and 1.
 static func cloud_global_z(cover: float) -> float:
 	if cover <= 0.0: return -8.0
 	if cover >= 1.0: return 8.0
+	_init_zonal_quad()
 	var lo := -8.0
 	var hi := 8.0
-	for it in 40:
-		var mid := 0.5 * (lo + hi)
+	var z := clampf(0.626 * log(cover / (1.0 - cover)), -7.5, 7.5)
+	for _it in 24:
 		var s := 0.0
-		var w := 0.0
-		for i in 90:
-			var phi := -PI * 0.5 + (i + 0.5) * PI / 90.0
-			s += cos(phi) * normal_cdf(mid + cloud_zonal_z(phi))
-			w += cos(phi)
-		if s / w < cover: lo = mid
-		else: hi = mid
+		var ds := 0.0
+		for i in _ZONAL_N:
+			var u := z + _zonal_z[i]
+			var x := absf(u) * _INV_SQRT_2
+			var t := 1.0 / (1.0 + 0.3275911 * x)
+			var ex := exp(-x * x)
+			var e := 1.0 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t \
+				+ 0.254829592) * t * ex
+			var w := _zonal_w[i]
+			s += w * (0.5 * (1.0 + (e if u >= 0.0 else -e)))
+			ds += w * ex
+		var err := s - cover
+		if err < 0.0: lo = z
+		else: hi = z
+		if absf(err) < 1e-13 or hi - lo < 1e-11: return z
+		var df := ds * _INV_SQRT_2PI
+		var zn := z - err / df if df > 1e-15 else 0.5 * (lo + hi)
+		z = zn if (zn > lo and zn < hi) else 0.5 * (lo + hi)
 	return 0.5 * (lo + hi)

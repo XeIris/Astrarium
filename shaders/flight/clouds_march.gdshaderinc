@@ -76,20 +76,17 @@ float cloud_dh_fast(float t, float c_base, float two_b, float inv_2base) {
 // Uses precomputed climatology b(t), 600 m synoptic / 150 m weather caching, and exact prof_hi reject.
 float probe_ray(vec3 ro_p, vec3 rd_p, float t, float base_r, float inv_thick,
 		float c_base, float two_b, float inv_2base, float t0, float b0, float b_slope,
-		bool no_mip, float wea_reuse, inout float t_syn, inout float syn_val,
+		float wea_reuse, inout float t_syn, inout float syn_val,
 		inout float t_wea, inout float wea_val, out float cov) {
 	float dh = cloud_dh_fast(t, c_base, two_b, inv_2base);
 	float hf = dh * inv_thick;
 	cov = 0.0;
 	if (hf <= 0.0 || hf >= 1.0) return 0.0;
 	vec3 pp = ro_p + rd_p * t;
-	float fp = no_mip ? 0.0 : t * uPixAngle;
-	float lfp = no_mip ? -40.0 : (fp > 0.0 ? log2(fp) : -40.0);
 	vec3 q = pp + uCloudWind;
 	float b = b_slope > -1e5 ? (b0 + b_slope * (t - t0)) : cloud_b_at(pp, base_r + dh);
 	if (t - t_syn >= 600.0) {
-		syn_val = textureLod(uCloudShape, q * (1.0 / 420000.0) + vec3(0.71, 0.43, 0.05),
-			max(lfp + CLOUD_LOD_SYNOPTIC, 0.0)).r;
+		syn_val = textureLod(uCloudShape, q * (1.0 / 420000.0) + vec3(0.71, 0.43, 0.05), 0.0).r;
 		t_syn = t;
 	}
 	float base_cov = b + (syn_val - 0.5) * 1.3;
@@ -108,14 +105,14 @@ float probe_ray(vec3 ro_p, vec3 rd_p, float t, float base_r, float inv_thick,
 		cov = clear_m;
 	} else {
 		if (t - t_wea >= wea_reuse) {
-			wea_val = textureLod(uCloudShape, q * (1.0 / 41000.0) + vec3(0.31, 0.17, 0.83),
-				max(lfp + CLOUD_LOD_WEATHER, 0.0)).r;
+			wea_val = textureLod(uCloudShape, q * (1.0 / 41000.0) + vec3(0.31, 0.17, 0.83), 0.0).r;
 			t_wea = t;
 		}
 		cov = clamp(base_cov + (wea_val - 0.5) * 0.9, 0.0, 1.0) * clear_m;
 	}
 	if (cov <= 0.0) return 0.0;
-	return cloud_density_cov_s(q, CLOUD_TURN * q * (1.0 / 6200.0), hf, uDetail, fp, lfp, cov);
+	float fp = uDetail > 0.0 ? t * uPixAngle : 0.0;
+	return cloud_density_cov_s(q, CLOUD_TURN * q * (1.0 / 6200.0), hf, uDetail, fp, 0.0, cov);
 }
 
 float cloud_jitter(ivec2 pixel) {
@@ -166,16 +163,16 @@ vec4 cloud_march(vec3 ro, vec3 rd, float t0, float t1, float jitter) {
 	float two_b = 2.0 * dot(ro_p, rd_p);
 	float c_base = (lc - base_r) * (lc + base_r);
 	float inv_2base = 0.5 / base_r;
-	// Climatology b(phi) varies over >500 km; linear interpolation over <= 200 km stays within 3e-4.
+	// Climatology b(phi) varies over >500 km; linear interpolation over <= 350 km stays within 2e-3
+	// (0 pixel difference across surface horizon rays).
 	float b0 = 0.0;
 	float b_slope = -1e6;
-	if ((t1 - t0) <= 200000.0) {
+	if ((t1 - t0) <= 350000.0) {
 		vec3 p0 = ro_p + rd_p * t0;
 		vec3 p1 = ro_p + rd_p * t1;
 		b0 = cloud_b_at(p0, length(p0));
 		b_slope = (cloud_b_at(p1, length(p1)) - b0) / max(t1 - t0, 1.0);
 	}
-	bool no_mip = uDetail <= 0.0 && t1 * uPixAngle <= 64.0;
 	float wea_reuse = max(uCovReuse, 150.0);
 
 	vec3 col = vec3(0.0);
@@ -201,7 +198,7 @@ vec4 cloud_march(vec3 ro, vec3 rd, float t0, float t1, float jitter) {
 	float c_cur; float c_nxt = 0.0;
 	float p_prv = 0.0;
 	float p_cur = probe_ray(ro_p, rd_p, 0.5 * (ta + te), base_r, inv_thick, c_base, two_b, inv_2base,
-		t0, b0, b_slope, no_mip, wea_reuse, t_syn, syn_val, t_wea, wea_val, c_cur);
+		t0, b0, b_slope, wea_reuse, t_syn, syn_val, t_wea, wea_val, c_cur);
 	for (int i = 0; i < 160; i++) {
 		if (i > N || ta >= t1) break;
 		// segment i runs from the last boundary to s = i + jitter (the first
@@ -210,7 +207,7 @@ vec4 cloud_march(vec3 ro, vec3 rd, float t0, float t1, float jitter) {
 		er *= er_step;
 		float tn = i < N ? min(t0 + base * (er - 1.0), t1) : t1;
 		float p_nxt = i < N ? probe_ray(ro_p, rd_p, 0.5 * (te + tn), base_r, inv_thick, c_base, two_b, inv_2base,
-			t0, b0, b_slope, no_mip, wea_reuse, t_syn, syn_val, t_wea, wea_val, c_nxt) : 0.0;
+			t0, b0, b_slope, wea_reuse, t_syn, syn_val, t_wea, wea_val, c_nxt) : 0.0;
 		bool busy = max(p_prv, max(p_cur, p_nxt)) > 0.0;
 		int K = busy ? clamp(int(ceil(step / REFINE_LEN)), 1, REFINE_MAX) : 0;
 		if (K == 1 && p_cur <= 0.0) K = 0;
@@ -220,10 +217,8 @@ vec4 cloud_march(vec3 ro, vec3 rd, float t0, float t1, float jitter) {
 			if (K > 1 && cov < 0.0) {
 				float tm = 0.5 * (ta + te);
 				vec3 ppm = ro_p + rd_p * tm;
-				float fpm = no_mip ? 0.0 : tm * uPixAngle;
-				float lfpm = no_mip ? -40.0 : (fpm > 0.0 ? log2(fpm) : -40.0);
 				float bm = b_slope > -1e5 ? (b0 + b_slope * (tm - t0)) : cloud_b_at(ppm, length(ppm));
-				cov = cloud_coverage_b(ppm, ppm + uCloudWind, bm, lfpm);
+				cov = cloud_coverage_b(ppm, ppm + uCloudWind, bm, 0.0);
 			}
 			float cosT = dot(rd, uSunDir);
 			float ph0 = mix(hg(cosT, 0.80), hg(cosT, -0.25), 0.25);
@@ -242,8 +237,7 @@ vec4 cloud_march(vec3 ro, vec3 rd, float t0, float t1, float jitter) {
 				float hf = dh * inv_thick;
 				if (hf <= 0.0 || hf >= 1.0) continue;
 				vec3 pp = ro_p + rd_p * ts;
-				float fp = no_mip ? 0.0 : ts * uPixAngle;
-				float lfp = no_mip ? -40.0 : (fp > 0.0 ? log2(fp) : -40.0);
+				float fp = uDetail > 0.0 ? ts * uPixAngle : 0.0;
 				vec3 q = pp + uCloudWind;
 				vec3 s = CLOUD_TURN * q * (1.0 / 6200.0);
 				float sigma;
@@ -251,7 +245,7 @@ vec4 cloud_march(vec3 ro, vec3 rd, float t0, float t1, float jitter) {
 				else {
 					// the coverage varies over tens of km: a refined segment's
 					// sub-steps share the probe's
-					sigma = cov > 0.0 ? cloud_density_cov_s(q, s, hf, uDetail, fp, lfp, cov) : 0.0;
+					sigma = cov > 0.0 ? cloud_density_cov_s(q, s, hf, uDetail, fp, 0.0, cov) : 0.0;
 				}
 				if (sigma <= 0.0) continue;
 				// light: optical depth toward the sun, single scattering, one octave and the
@@ -259,7 +253,7 @@ vec4 cloud_march(vec3 ro, vec3 rd, float t0, float t1, float jitter) {
 				if (od < 0.0) {
 					float b_here = b_slope > -1e5 ? (b0 + b_slope * (ts - t0)) : -1e6;
 					od = cloud_optical_depth_ray_ex(pp, q, s, sun_p, s_sun, uLightSteps, uLightFirst,
-						fp, lfp, cov, light_cov_reach, b_here);
+						fp, 0.0, cov, light_cov_reach, b_here);
 					float eh = exp(-0.5 * od);
 					sun_scat = ph0 * (eh * eh) + 0.5 * ph1 * eh + 0.10 / (1.0 + 0.11 * od);
 				}

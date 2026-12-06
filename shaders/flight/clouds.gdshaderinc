@@ -13,9 +13,9 @@
 #ifndef CLOUD_COMPUTE
 #include "res://shaders/common/cloud_climate.gdshaderinc"
 
-uniform sampler3D uCloudShape : filter_linear_mipmap, repeat_enable;    // Perlin fbm
-uniform sampler3D uCloudWorley : filter_linear_mipmap, repeat_enable;   // inverted Worley, large cells
-uniform sampler3D uCloudDetail : filter_linear_mipmap, repeat_enable;   // inverted Worley fbm, small
+uniform sampler3D uCloudShape : filter_linear, repeat_enable;           // Perlin fbm
+uniform sampler3D uCloudWorley : filter_linear, repeat_enable;          // inverted Worley, large cells
+uniform sampler3D uCloudDetail : filter_linear, repeat_enable;          // inverted Worley fbm, small
 uniform float uCloudCoverage = 0.0;       // global fraction under opaque cloud; 0 = none
 uniform float uCloudZ = 0.0;              // Terrain.cloud_global_z(uCloudCoverage)
 uniform float uCloudItcz = 0.0;           // the ITCZ's latitude, rad
@@ -78,27 +78,25 @@ float cloud_clear_mult(vec3 pp) {
 	return mix(0.2, 1.0, smoothstep(uClearR * 0.35, r_hi, sqrt(d2)));
 }
 
-// COVERAGE at a planet-fixed point using precomputed q = pp + uCloudWind, lfp = log2(fp),
-// and climatology offset b.
+// COVERAGE at a planet-fixed point using precomputed q = pp + uCloudWind and climatology offset b.
+// NoiseTexture3D volumes carry a single mip level (LOD 0); skipping per-sample log2(fp) is bit-identical.
 float cloud_coverage_b(vec3 pp, vec3 q, float b, float lfp) {
 	// Synoptic systems first (weight ±0.65, coarse tile): if synoptic alone pins cov to 0 or 1,
 	// skip the 40 km weather fetch completely (exact).
-	float synoptic = textureLod(uCloudShape, q * (1.0 / 420000.0) + vec3(0.71, 0.43, 0.05),
-		max(lfp + CLOUD_LOD_SYNOPTIC, 0.0)).r;
+	float synoptic = textureLod(uCloudShape, q * (1.0 / 420000.0) + vec3(0.71, 0.43, 0.05), 0.0).r;
 	float base_cov = b + (synoptic - 0.5) * 1.3;
 	if (base_cov <= -0.45) return 0.0;
 	float cov;
 	if (base_cov >= 1.45) {
 		cov = 1.0;
 	} else {
-		float weather = textureLod(uCloudShape, q * (1.0 / 41000.0) + vec3(0.31, 0.17, 0.83),
-			max(lfp + CLOUD_LOD_WEATHER, 0.0)).r;
+		float weather = textureLod(uCloudShape, q * (1.0 / 41000.0) + vec3(0.31, 0.17, 0.83), 0.0).r;
 		cov = clamp(base_cov + (weather - 0.5) * 0.9, 0.0, 1.0);
 	}
 	return cov * cloud_clear_mult(pp);
 }
 
-// COVERAGE at a planet-fixed point using precomputed q = pp + uCloudWind and lfp = log2(fp).
+// COVERAGE at a planet-fixed point using precomputed q = pp + uCloudWind.
 float cloud_coverage_lfp(vec3 pp, vec3 q, float radius, float lfp) {
 	return cloud_coverage_b(pp, q, cloud_b_at(pp, radius), lfp);
 }
@@ -107,12 +105,11 @@ float cloud_coverage_lfp(vec3 pp, vec3 q, float radius, float lfp) {
 // thinned over the pad). Split out because it varies over tens of km, so a march
 // from above can reuse it (uCovReuse).
 float cloud_coverage(vec3 pp, float radius, float fp) {
-	float lfp = fp > 0.0 ? log2(fp) : -40.0;
-	return cloud_coverage_lfp(pp, pp + uCloudWind, radius, lfp);
+	return cloud_coverage_lfp(pp, pp + uCloudWind, radius, 0.0);
 }
 
 // Density (extinction, 1/m) given coverage, precomputed q = pp + uCloudWind,
-// pre-rotated s = CLOUD_TURN * q / 6200, and lfp = log2(fp).
+// and pre-rotated s = CLOUD_TURN * q / 6200.
 float cloud_density_cov_s(vec3 q, vec3 s, float hf, float detail, float fp, float lfp, float cov) {
 	// PROFILE: flat base in the first 6%, a top rounding off over the upper half; squat
 	// where the weather is thin, towering where it isn't.
@@ -123,11 +120,11 @@ float cloud_density_cov_s(vec3 q, vec3 s, float hf, float detail, float fp, floa
 	if (profile <= one_m_cov) return 0.0;
 	// SHAPE: Perlin lifted by big inverted-Worley cells into turrets, turned against the
 	// weather grid so the tilings don't align.
-	float perlin = textureLod(uCloudShape, s, max(lfp + CLOUD_LOD_SHAPE, 0.0)).r;
+	float perlin = textureLod(uCloudShape, s, 0.0).r;
 	// Exact upper bound over worley ∈ [0, 1]: shape <= (perlin + 0.9) / 1.9, so reject before
 	// sampling uCloudWorley whenever even worley = 0 cannot clear the coverage threshold.
 	if ((perlin + 0.9) * profile <= 1.9 * one_m_cov) return 0.0;
-	float worley = textureLod(uCloudWorley, s * 0.9 + vec3(0.5, 0.2, 0.7), max(lfp + CLOUD_LOD_WORLEY, 0.0)).r;
+	float worley = textureLod(uCloudWorley, s * 0.9 + vec3(0.5, 0.2, 0.7), 0.0).r;
 	float w = (1.0 - worley) * 0.9;
 	float shape = (perlin + w) / (1.0 + w);
 	float d = (shape * profile - one_m_cov) / max(cov, 1e-5);
@@ -137,7 +134,7 @@ float cloud_density_cov_s(vec3 q, vec3 s, float hf, float detail, float fp, floa
 	if (detail > 0.0 && fp < 40.0) {
 		float k = detail * (1.0 - smoothstep(8.0, 40.0, fp));
 		if (k > 0.0) {
-			float e = textureLod(uCloudDetail, q * (1.0 / 820.0), max(lfp + CLOUD_LOD_DETAIL, 0.0)).r;
+			float e = textureLod(uCloudDetail, q * (1.0 / 820.0), 0.0).r;
 			e = mix(e, 1.0 - e, clamp(hf * 4.0, 0.0, 1.0));
 			float elo = e * 0.42 * k;
 			d = (d - elo) / max(1.0 - elo, 1e-5);
@@ -149,11 +146,10 @@ float cloud_density_cov_s(vec3 q, vec3 s, float hf, float detail, float fp, floa
 }
 
 // Density (extinction, 1/m) given the coverage. `detail` (0..1) weights the
-// erosion; `fp` is the footprint in metres, for the mip level.
+// erosion; `fp` is the footprint in metres, for the erosion fade.
 float cloud_density_cov(vec3 pp, float hf, float detail, float fp, float cov) {
 	vec3 q = pp + uCloudWind;
-	float lfp = fp > 0.0 ? log2(fp) : -40.0;
-	return cloud_density_cov_s(q, CLOUD_TURN * q * (1.0 / 6200.0), hf, detail, fp, lfp, cov);
+	return cloud_density_cov_s(q, CLOUD_TURN * q * (1.0 / 6200.0), hf, detail, fp, 0.0, cov);
 }
 
 float cloud_density_fp(vec3 pp, float detail, float fp) {
@@ -161,10 +157,9 @@ float cloud_density_fp(vec3 pp, float detail, float fp) {
 	float hf = cloud_hfrac(radius);
 	if (hf <= 0.0 || hf >= 1.0 || uCloudCoverage <= 0.0) return 0.0;
 	vec3 q = pp + uCloudWind;
-	float lfp = fp > 0.0 ? log2(fp) : -40.0;
-	float cov = cloud_coverage_lfp(pp, q, radius, lfp);
+	float cov = cloud_coverage_lfp(pp, q, radius, 0.0);
 	if (cov <= 0.0) return 0.0;
-	return cloud_density_cov_s(q, CLOUD_TURN * q * (1.0 / 6200.0), hf, detail, fp, lfp, cov);
+	return cloud_density_cov_s(q, CLOUD_TURN * q * (1.0 / 6200.0), hf, detail, fp, 0.0, cov);
 }
 
 float cloud_density_pp(vec3 pp, bool detail) {
@@ -228,9 +223,8 @@ float cloud_optical_depth_fp(vec3 local, vec3 dir, int n, float first, float fp,
 	vec3 pp0 = cloud_planet(local);
 	vec3 dir_p = uLocalToPlanet * dir;
 	vec3 q0 = pp0 + uCloudWind;
-	float lfp = fp > 0.0 ? log2(fp) : -40.0;
 	return cloud_optical_depth_ray(pp0, q0, CLOUD_TURN * q0 * (1.0 / 6200.0),
-		dir_p, CLOUD_TURN * dir_p * (1.0 / 6200.0), n, first, fp, lfp, cov);
+		dir_p, CLOUD_TURN * dir_p * (1.0 / 6200.0), n, first, fp, 0.0, cov);
 }
 
 float cloud_optical_depth(vec3 local, vec3 dir, int n, float first) {
