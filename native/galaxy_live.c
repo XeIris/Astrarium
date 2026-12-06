@@ -27,6 +27,8 @@
 #define LV_SUPER_MG 64
 #define LV_SUPER_PTS 768
 #define LV_PBUF 64
+#define LV_MAX_TOP_TASKS 256
+#define LV_MAX_TOP_NODES 512
 #define LV_SQRT __builtin_sqrt
 
 typedef struct {
@@ -38,7 +40,8 @@ typedef struct {
 	LvNode *nodes;
 	int nn, cap;
 	int *idx, *tmp;
-	/* Leaf source coordinates packed in tree order for contiguous traversal reads. */
+	uint8_t *oct;
+	/* Leaf source coordinates packed in tree order; se holds eps^2 (eps > 0). */
 	double *sx, *sy, *sz, *sgm, *se;
 	const double *P;
 	double theta, G;
@@ -53,10 +56,11 @@ typedef struct {
 typedef struct {
 	atomic_int busy;
 	int *idx, *tmp, *groups;
+	uint8_t *oct;
 	double *sx, *sy, *sz, *sgm, *se;
 	LvNode *nodes;
 	void *sgs;
-	LvSubArena sub[64];
+	LvSubArena sub[LV_MAX_TOP_TASKS];
 	int cap_n, cap_nodes;
 } LvWorkspace;
 
@@ -81,7 +85,7 @@ static void lv_fill_arena(LvSubArena *A, const LvTree *T, int nd, int lo, int hi
 		double x0, double y0, double z0, double half, int depth,
 		int *src_idx, int *dst_idx, int src_is_main, double out_ms[4]) {
 	const double *P = T->P;
-	double m = 0.0, sx = 0.0, sy = 0.0, sz = 0.0, eps = 0.0;
+	double m = 0.0, sx = 0.0, sy = 0.0, sz = 0.0, eps2 = 0.0;
 	A->nodes[nd].lo = lo;
 	A->nodes[nd].hi = hi;
 	if (hi - lo <= LV_LEAF || depth >= LV_DEPTH) {
@@ -92,24 +96,26 @@ static void lv_fill_arena(LvSubArena *A, const LvTree *T, int nd, int lo, int hi
 		for (int q = lo; q < hi; q++) {
 			const double *p = P + LV_STRIDE * T->idx[q];
 			double px = p[0], py = p[1], pz = p[2], pm = p[9], pe = p[10];
+			double pe2 = pe * pe;
 			m += pm;
 			sx += pm * px; sy += pm * py; sz += pm * pz;
-			if (pe > eps) eps = pe;
+			if (pe2 > eps2) eps2 = pe2;
 			T->sx[q] = px; T->sy[q] = py; T->sz[q] = pz;
-			T->sgm[q] = G * pm; T->se[q] = pe;
+			T->sgm[q] = G * pm; T->se[q] = pe2;
 		}
 	} else {
 		int cnt[8] = {0}, off[8];
+		uint8_t *oct = T->oct;
 		for (int q = lo; q < hi; q++) {
 			const double *p = P + LV_STRIDE * src_idx[q];
-			cnt[(p[0] >= x0) | ((p[1] >= y0) << 1) | ((p[2] >= z0) << 2)]++;
+			uint8_t oc = (uint8_t)((p[0] >= x0) | ((p[1] >= y0) << 1) | ((p[2] >= z0) << 2));
+			oct[q] = oc;
+			cnt[oc]++;
 		}
 		int o = lo, kids = 0;
 		for (int c = 0; c < 8; c++) { off[c] = o; o += cnt[c]; if (cnt[c]) kids++; }
 		for (int q = lo; q < hi; q++) {
-			int j = src_idx[q];
-			const double *p = P + LV_STRIDE * j;
-			dst_idx[off[(p[0] >= x0) | ((p[1] >= y0) << 1) | ((p[2] >= z0) << 2)]++] = j;
+			dst_idx[off[oct[q]]++] = src_idx[q];
 		}
 		int first = A->nn;
 		for (int c = 0; c < kids; c++) if (lv_arena_node(A) < 0) return;
@@ -127,14 +133,14 @@ static void lv_fill_arena(LvSubArena *A, const LvTree *T, int nd, int lo, int hi
 			const LvNode *C = &A->nodes[first + k];
 			m += cm[0];
 			sx += cm[1]; sy += cm[2]; sz += cm[3];
-			if (C->eps > eps) eps = C->eps;
+			if (C->eps > eps2) eps2 = C->eps;
 			a += cnt[c];
 			k++;
 		}
 	}
 	LvNode *N = &A->nodes[nd];
 	N->gm = T->G * m;
-	N->eps = eps;
+	N->eps = eps2;
 	out_ms[0] = m; out_ms[1] = sx; out_ms[2] = sy; out_ms[3] = sz;
 	N->cx = sx / m; N->cy = sy / m; N->cz = sz / m;
 	double dx = N->cx - x0, dy = N->cy - y0, dz = N->cz - z0;
@@ -150,6 +156,7 @@ typedef struct {
 	int hist[16][8];
 	int off[16][8];
 	int *dst;
+	uint8_t *oct;
 } LvL0Ctx;
 
 static void lv_l0_bbox_fn(void *arg, size_t wid) {
@@ -174,9 +181,12 @@ static void lv_l0_hist_fn(void *arg, size_t wid) {
 	int hi = (int)((long long)C->n * (long long)(wid + 1) / C->nt);
 	int h[8] = {0};
 	double rx0 = C->rx0, ry0 = C->ry0, rz0 = C->rz0;
+	uint8_t *oct = C->oct;
 	for (int i = lo; i < hi; i++) {
 		const double *p = C->P + LV_STRIDE * i;
-		h[(p[0] >= rx0) | ((p[1] >= ry0) << 1) | ((p[2] >= rz0) << 2)]++;
+		uint8_t oc = (uint8_t)((p[0] >= rx0) | ((p[1] >= ry0) << 1) | ((p[2] >= rz0) << 2));
+		oct[i] = oc;
+		h[oc]++;
 	}
 	for (int c = 0; c < 8; c++) C->hist[wid][c] = h[c];
 }
@@ -187,46 +197,59 @@ static void lv_l0_scatter_fn(void *arg, size_t wid) {
 	int hi = (int)((long long)C->n * (long long)(wid + 1) / C->nt);
 	int o[8];
 	for (int c = 0; c < 8; c++) o[c] = C->off[wid][c];
-	double rx0 = C->rx0, ry0 = C->ry0, rz0 = C->rz0;
 	int *dst = C->dst;
+	const uint8_t *oct = C->oct;
 	for (int i = lo; i < hi; i++) {
-		const double *p = C->P + LV_STRIDE * i;
-		dst[o[(p[0] >= rx0) | ((p[1] >= ry0) << 1) | ((p[2] >= rz0) << 2)]++] = i;
+		dst[o[oct[i]]++] = i;
 	}
 }
 
 typedef struct {
-	const double *P;
-	const int *src;
-	int *dst;
-	int lo[8], hi[8], active[8];
-	double x1[8], y1[8], z1[8];
-	int cnt1[8][8];
-} LvL1PartCtx;
+	int lo, hi, depth, src_is_main, is_split, task_idx;
+	double x0, y0, z0, half;
+	double ms[4];
+} LvTopMeta;
 
-static void lv_l1_part_fn(void *arg, size_t wid) {
-	LvL1PartCtx *C = (LvL1PartCtx *)arg;
-	int k = (int)wid;
-	if (!C->active[k]) return;
-	int lo = C->lo[k], hi = C->hi[k];
-	double x0 = C->x1[k], y0 = C->y1[k], z0 = C->z1[k];
-	int cnt[8] = {0}, off[8];
-	for (int q = lo; q < hi; q++) {
-		const double *p = C->P + LV_STRIDE * C->src[q];
-		cnt[(p[0] >= x0) | ((p[1] >= y0) << 1) | ((p[2] >= z0) << 2)]++;
-	}
-	int o = lo;
-	for (int c = 0; c < 8; c++) { off[c] = o; o += cnt[c]; C->cnt1[k][c] = cnt[c]; }
-	for (int q = lo; q < hi; q++) {
-		int j = C->src[q];
-		const double *p = C->P + LV_STRIDE * j;
-		C->dst[off[(p[0] >= x0) | ((p[1] >= y0) << 1) | ((p[2] >= z0) << 2)]++] = j;
+typedef struct {
+	const LvTree *T;
+	LvTopMeta *meta;
+	int nodes[LV_MAX_TOP_TASKS];
+	int cnt[LV_MAX_TOP_TASKS][8];
+	int n_sel;
+	atomic_int next;
+} LvPartCtx;
+
+static void lv_part_node_fn(void *arg, size_t wid) {
+	(void)wid;
+	LvPartCtx *C = (LvPartCtx *)arg;
+	const double *P = C->T->P;
+	uint8_t *oct = C->T->oct;
+	for (;;) {
+		int si = atomic_fetch_add_explicit(&C->next, 1, memory_order_relaxed);
+		if (si >= C->n_sel) break;
+		const LvTopMeta *M = &C->meta[C->nodes[si]];
+		int lo = M->lo, hi = M->hi;
+		const int *src = M->src_is_main ? C->T->idx : C->T->tmp;
+		int *dst = M->src_is_main ? C->T->tmp : C->T->idx;
+		double x0 = M->x0, y0 = M->y0, z0 = M->z0;
+		int cnt[8] = {0}, off[8];
+		for (int q = lo; q < hi; q++) {
+			const double *p = P + LV_STRIDE * src[q];
+			uint8_t oc = (uint8_t)((p[0] >= x0) | ((p[1] >= y0) << 1) | ((p[2] >= z0) << 2));
+			oct[q] = oc;
+			cnt[oc]++;
+		}
+		int o = lo;
+		for (int c = 0; c < 8; c++) { off[c] = o; o += cnt[c]; C->cnt[si][c] = cnt[c]; }
+		for (int q = lo; q < hi; q++) {
+			dst[off[oct[q]]++] = src[q];
+		}
 	}
 }
 
 typedef struct {
 	int parent_slot;
-	int lo, hi, depth, src_is_main;
+	int lo, hi, depth, src_is_main, merge_cursor;
 	double x0, y0, z0, half;
 	double ms[4];
 	LvSubArena arena;
@@ -235,6 +258,7 @@ typedef struct {
 typedef struct {
 	const LvTree *T;
 	LvBuildTask *tasks;
+	int *order;
 	LvSubArena *pool_arenas;
 	int ntasks;
 	atomic_int next;
@@ -244,8 +268,9 @@ static void lv_build_task_fn(void *ctx, size_t idx) {
 	(void)idx;
 	LvBuildCtx *B = (LvBuildCtx *)ctx;
 	for (;;) {
-		int ti = atomic_fetch_add_explicit(&B->next, 1, memory_order_relaxed);
-		if (ti >= B->ntasks) break;
+		int oi = atomic_fetch_add_explicit(&B->next, 1, memory_order_relaxed);
+		if (oi >= B->ntasks) break;
+		int ti = B->order[oi];
 		LvBuildTask *t = &B->tasks[ti];
 		int count = t->hi - t->lo;
 		int need_cap = count / 2 + 32;
@@ -266,6 +291,43 @@ static void lv_build_task_fn(void *ctx, size_t idx) {
 			t->half, t->depth, src, dst, t->src_is_main, t->ms);
 		t->arena = *A;
 	}
+}
+
+typedef struct {
+	LvTree *T;
+	LvBuildTask *tasks;
+	int ntasks;
+	atomic_int next;
+} LvMergeCtx;
+
+static void lv_merge_task_fn(void *ctx, size_t wid) {
+	(void)wid;
+	LvMergeCtx *M = (LvMergeCtx *)ctx;
+	LvTree *T = M->T;
+	for (;;) {
+		int i = atomic_fetch_add_explicit(&M->next, 1, memory_order_relaxed);
+		if (i >= M->ntasks) break;
+		LvBuildTask *tk = &M->tasks[i];
+		LvNode *src = tk->arena.nodes;
+		int sn = tk->arena.nn;
+		int slot = tk->parent_slot;
+		T->nodes[slot] = src[0];
+		if (sn > 1) {
+			int delta = tk->merge_cursor - 1;
+			T->nodes[slot].first = src[0].first + delta;
+			LvNode *dst = T->nodes + tk->merge_cursor;
+			memcpy(dst, src + 1, sizeof(LvNode) * (size_t)(sn - 1));
+			for (int j = 0; j < sn - 1; j++) {
+				if (dst[j].count > 0) dst[j].first += delta;
+			}
+		}
+		if (!T->owns_ws) free(src);
+	}
+}
+
+typedef struct { int idx, count; } LvTaskOrder;
+static int lv_cmp_order_desc(const void *a, const void *b) {
+	return ((const LvTaskOrder *)b)->count - ((const LvTaskOrder *)a)->count;
 }
 
 static void lv_finish_node(LvNode *N, double m, double sx, double sy, double sz, double eps,
@@ -290,6 +352,7 @@ static int lv_alloc_ws(LvTree *T, int n) {
 		if (g_lv_ws.cap_n < n) {
 			int *idx = (int *)realloc(g_lv_ws.idx, sizeof(int) * alloc_n);
 			int *tmp = (int *)realloc(g_lv_ws.tmp, sizeof(int) * alloc_n);
+			uint8_t *oct = (uint8_t *)realloc(g_lv_ws.oct, alloc_n);
 			double *sx = (double *)realloc(g_lv_ws.sx, sizeof(double) * alloc_n);
 			double *sy = (double *)realloc(g_lv_ws.sy, sizeof(double) * alloc_n);
 			double *sz = (double *)realloc(g_lv_ws.sz, sizeof(double) * alloc_n);
@@ -297,15 +360,16 @@ static int lv_alloc_ws(LvTree *T, int n) {
 			double *se = (double *)realloc(g_lv_ws.se, sizeof(double) * alloc_n);
 			if (idx) g_lv_ws.idx = idx;
 			if (tmp) g_lv_ws.tmp = tmp;
+			if (oct) g_lv_ws.oct = oct;
 			if (sx) g_lv_ws.sx = sx;
 			if (sy) g_lv_ws.sy = sy;
 			if (sz) g_lv_ws.sz = sz;
 			if (sgm) g_lv_ws.sgm = sgm;
 			if (se) g_lv_ws.se = se;
-			if (!idx || !tmp || !sx || !sy || !sz || !sgm || !se) return 0;
+			if (!idx || !tmp || !oct || !sx || !sy || !sz || !sgm || !se) return 0;
 			g_lv_ws.cap_n = n;
 		}
-		T->idx = g_lv_ws.idx; T->tmp = g_lv_ws.tmp;
+		T->idx = g_lv_ws.idx; T->tmp = g_lv_ws.tmp; T->oct = g_lv_ws.oct;
 		T->sx = g_lv_ws.sx; T->sy = g_lv_ws.sy; T->sz = g_lv_ws.sz;
 		T->sgm = g_lv_ws.sgm; T->se = g_lv_ws.se;
 		return 1;
@@ -313,12 +377,13 @@ static int lv_alloc_ws(LvTree *T, int n) {
 	T->owns_ws = 0;
 	T->idx = (int *)malloc(sizeof(int) * alloc_n);
 	T->tmp = (int *)malloc(sizeof(int) * alloc_n);
+	T->oct = (uint8_t *)malloc(alloc_n);
 	T->sx = (double *)malloc(sizeof(double) * alloc_n);
 	T->sy = (double *)malloc(sizeof(double) * alloc_n);
 	T->sz = (double *)malloc(sizeof(double) * alloc_n);
 	T->sgm = (double *)malloc(sizeof(double) * alloc_n);
 	T->se = (double *)malloc(sizeof(double) * alloc_n);
-	return T->idx && T->tmp && T->sx && T->sy && T->sz && T->sgm && T->se;
+	return T->idx && T->tmp && T->oct && T->sx && T->sy && T->sz && T->sgm && T->se;
 }
 
 static int lv_alloc_nodes(LvTree *T, int total_nn) {
@@ -347,10 +412,10 @@ static void lv_free(LvTree *T) {
 	if (T->owns_ws) {
 		atomic_store(&g_lv_ws.busy, 0);
 	} else {
-		free(T->nodes); free(T->idx); free(T->tmp);
+		free(T->nodes); free(T->idx); free(T->tmp); free(T->oct);
 		free(T->sx); free(T->sy); free(T->sz); free(T->sgm); free(T->se);
 	}
-	T->nodes = NULL; T->idx = T->tmp = NULL;
+	T->nodes = NULL; T->idx = T->tmp = NULL; T->oct = NULL;
 	T->sx = T->sy = T->sz = T->sgm = T->se = NULL;
 	T->cap = T->nn = 0;
 	T->owns_ws = 0;
@@ -406,7 +471,7 @@ static void lv_build(LvTree *T, const double *P, int n, double theta, double G, 
 	}
 
 	LvL0Ctx l0;
-	l0.P = P; l0.n = n; l0.nt = nt < 16 ? nt : 16; l0.dst = T->tmp;
+	l0.P = P; l0.n = n; l0.nt = nt < 16 ? nt : 16; l0.dst = T->tmp; l0.oct = T->oct;
 	worker_parallel_for(l0.nt, lv_l0_bbox_fn, &l0);
 	double lx = l0.bb[0][0], ly = l0.bb[0][1], lz = l0.bb[0][2];
 	double hx = l0.bb[0][3], hy = l0.bb[0][4], hz = l0.bb[0][5];
@@ -437,87 +502,127 @@ static void lv_build(LvTree *T, const double *P, int n, double theta, double G, 
 	}
 	worker_parallel_for(l0.nt, lv_l0_scatter_fn, &l0);
 
-	LvNode top[73];
+	/* Split dense upper octants in parallel down to depth 4 so galaxy cores do not straggle. */
+	LvNode top[LV_MAX_TOP_NODES];
+	LvTopMeta meta[LV_MAX_TOP_NODES];
 	int top_nn = 1;
 	memset(&top[0], 0, sizeof(LvNode));
+	memset(&meta[0], 0, sizeof(LvTopMeta));
 	top[0].lo = 0; top[0].hi = n;
+	meta[0].lo = 0; meta[0].hi = n;
+	meta[0].x0 = rx0; meta[0].y0 = ry0; meta[0].z0 = rz0; meta[0].half = half;
+	meta[0].is_split = 1;
 	int kids0 = 0;
 	for (int c = 0; c < 8; c++) if (cnt0[c]) kids0++;
 	top[0].first = 1;
 	top[0].count = kids0;
-	top_nn += kids0;
 
+	int frontier[LV_MAX_TOP_TASKS];
+	int nf = 0;
 	double h1 = 0.5 * half;
-	int split_thresh = n / 16;
-	if (split_thresh < LV_LEAF * 4) split_thresh = LV_LEAF * 4;
-
-	LvL1PartCtx l1p;
-	memset(&l1p, 0, sizeof l1p);
-	l1p.P = P; l1p.src = T->tmp; l1p.dst = T->idx;
-	int a0 = 0, k0 = 0, any_l1 = 0;
+	int a0 = 0;
 	for (int c0 = 0; c0 < 8; c0++) {
 		if (!cnt0[c0]) continue;
-		l1p.lo[k0] = a0; l1p.hi[k0] = a0 + cnt0[c0];
-		l1p.x1[k0] = rx0 + ((c0 & 1) ? h1 : -h1);
-		l1p.y1[k0] = ry0 + ((c0 & 2) ? h1 : -h1);
-		l1p.z1[k0] = rz0 + ((c0 & 4) ? h1 : -h1);
-		if (cnt0[c0] > split_thresh && cnt0[c0] > LV_LEAF) { l1p.active[k0] = 1; any_l1 = 1; }
+		int nd = top_nn++;
+		memset(&top[nd], 0, sizeof(LvNode));
+		memset(&meta[nd], 0, sizeof(LvTopMeta));
+		top[nd].lo = a0; top[nd].hi = a0 + cnt0[c0];
+		meta[nd].lo = a0; meta[nd].hi = a0 + cnt0[c0];
+		meta[nd].depth = 1; meta[nd].src_is_main = 0; meta[nd].task_idx = -1;
+		meta[nd].x0 = rx0 + ((c0 & 1) ? h1 : -h1);
+		meta[nd].y0 = ry0 + ((c0 & 2) ? h1 : -h1);
+		meta[nd].z0 = rz0 + ((c0 & 4) ? h1 : -h1);
+		meta[nd].half = h1;
+		frontier[nf++] = nd;
 		a0 += cnt0[c0];
-		k0++;
 	}
-	if (any_l1) worker_parallel_for(kids0, lv_l1_part_fn, &l1p);
 
-	typedef struct { int nd, first_task, ntasks; double x0, y0, z0, half; } L1Split;
-	L1Split l1_splits[8];
-	int n_l1 = 0, l1_is_split[8] = {0}, l1_task_idx[8] = {0};
-	LvBuildTask tasks[64];
+	int split_thresh = n / 32;
+	if (split_thresh < LV_LEAF * 8) split_thresh = LV_LEAF * 8;
+	LvBuildTask tasks[LV_MAX_TOP_TASKS];
 	int ntasks = 0;
-	for (int k = 0; k < kids0; k++) {
-		int nd1 = 1 + k;
-		memset(&top[nd1], 0, sizeof(LvNode));
-		top[nd1].lo = l1p.lo[k]; top[nd1].hi = l1p.hi[k];
-		if (l1p.active[k]) {
-			int kids1 = 0;
-			for (int c1 = 0; c1 < 8; c1++) if (l1p.cnt1[k][c1]) kids1++;
-			int first2 = top_nn;
-			top[nd1].first = first2;
-			top[nd1].count = kids1;
-			top_nn += kids1;
-			l1_is_split[k] = 1;
-			l1_splits[n_l1] = (L1Split){ nd1, ntasks, kids1, l1p.x1[k], l1p.y1[k], l1p.z1[k], h1 };
-			l1_task_idx[k] = n_l1++;
-			double h2 = 0.5 * h1;
-			int a1 = l1p.lo[k], k1 = 0;
-			for (int c1 = 0; c1 < 8; c1++) {
-				int cc = l1p.cnt1[k][c1];
-				if (!cc) continue;
-				LvBuildTask *tk = &tasks[ntasks++];
+	LvPartCtx pctx;
+	pctx.T = T; pctx.meta = meta;
+
+	for (int round = 0; round < 3 && nf > 0; round++) {
+		int next_f[LV_MAX_TOP_TASKS];
+		int next_nf = 0;
+		pctx.n_sel = 0;
+		int budget_nodes = LV_MAX_TOP_NODES - top_nn;
+		int budget_tasks = LV_MAX_TOP_TASKS - ntasks - nf;
+		for (int i = 0; i < nf; i++) {
+			int nd = frontier[i];
+			int count = meta[nd].hi - meta[nd].lo;
+			if (count > split_thresh && count > LV_LEAF && meta[nd].depth < LV_DEPTH
+					&& budget_nodes >= 8 && budget_tasks >= 7) {
+				pctx.nodes[pctx.n_sel++] = nd;
+				budget_nodes -= 8;
+				budget_tasks -= 7;
+			} else {
+				LvBuildTask *tk = &tasks[ntasks];
 				memset(tk, 0, sizeof(*tk));
-				tk->parent_slot = first2 + k1;
-				tk->lo = a1; tk->hi = a1 + cc;
-				tk->depth = 2; tk->src_is_main = 1;
-				tk->x0 = l1p.x1[k] + ((c1 & 1) ? h2 : -h2);
-				tk->y0 = l1p.y1[k] + ((c1 & 2) ? h2 : -h2);
-				tk->z0 = l1p.z1[k] + ((c1 & 4) ? h2 : -h2);
-				tk->half = h2;
-				a1 += cc;
-				k1++;
+				tk->parent_slot = nd;
+				tk->lo = meta[nd].lo; tk->hi = meta[nd].hi;
+				tk->depth = meta[nd].depth; tk->src_is_main = meta[nd].src_is_main;
+				tk->x0 = meta[nd].x0; tk->y0 = meta[nd].y0; tk->z0 = meta[nd].z0; tk->half = meta[nd].half;
+				meta[nd].task_idx = ntasks++;
 			}
-		} else {
-			l1_is_split[k] = 0;
-			l1_task_idx[k] = ntasks;
-			LvBuildTask *tk = &tasks[ntasks++];
-			memset(tk, 0, sizeof(*tk));
-			tk->parent_slot = nd1;
-			tk->lo = l1p.lo[k]; tk->hi = l1p.hi[k];
-			tk->depth = 1; tk->src_is_main = 0;
-			tk->x0 = l1p.x1[k]; tk->y0 = l1p.y1[k]; tk->z0 = l1p.z1[k];
-			tk->half = h1;
 		}
+		if (pctx.n_sel == 0) { nf = 0; break; }
+		atomic_init(&pctx.next, 0);
+		int pw = nt < pctx.n_sel ? nt : pctx.n_sel;
+		worker_parallel_for(pw, lv_part_node_fn, &pctx);
+		for (int s = 0; s < pctx.n_sel; s++) {
+			int nd = pctx.nodes[s];
+			LvTopMeta *M = &meta[nd];
+			M->is_split = 1;
+			int kids = 0;
+			for (int c = 0; c < 8; c++) if (pctx.cnt[s][c]) kids++;
+			int first = top_nn;
+			top[nd].first = first;
+			top[nd].count = kids;
+			double hc = 0.5 * M->half;
+			int ac = M->lo;
+			for (int c = 0; c < 8; c++) {
+				int cc = pctx.cnt[s][c];
+				if (!cc) continue;
+				int cnd = top_nn++;
+				memset(&top[cnd], 0, sizeof(LvNode));
+				memset(&meta[cnd], 0, sizeof(LvTopMeta));
+				top[cnd].lo = ac; top[cnd].hi = ac + cc;
+				meta[cnd].lo = ac; meta[cnd].hi = ac + cc;
+				meta[cnd].depth = M->depth + 1; meta[cnd].src_is_main = !M->src_is_main;
+				meta[cnd].task_idx = -1;
+				meta[cnd].x0 = M->x0 + ((c & 1) ? hc : -hc);
+				meta[cnd].y0 = M->y0 + ((c & 2) ? hc : -hc);
+				meta[cnd].z0 = M->z0 + ((c & 4) ? hc : -hc);
+				meta[cnd].half = hc;
+				next_f[next_nf++] = cnd;
+				ac += cc;
+			}
+		}
+		memcpy(frontier, next_f, sizeof(int) * (size_t)next_nf);
+		nf = next_nf;
 	}
+	for (int i = 0; i < nf; i++) {
+		int nd = frontier[i];
+		LvBuildTask *tk = &tasks[ntasks];
+		memset(tk, 0, sizeof(*tk));
+		tk->parent_slot = nd;
+		tk->lo = meta[nd].lo; tk->hi = meta[nd].hi;
+		tk->depth = meta[nd].depth; tk->src_is_main = meta[nd].src_is_main;
+		tk->x0 = meta[nd].x0; tk->y0 = meta[nd].y0; tk->z0 = meta[nd].z0; tk->half = meta[nd].half;
+		meta[nd].task_idx = ntasks++;
+	}
+
+	LvTaskOrder ord[LV_MAX_TOP_TASKS];
+	int order[LV_MAX_TOP_TASKS];
+	for (int i = 0; i < ntasks; i++) ord[i] = (LvTaskOrder){ i, tasks[i].hi - tasks[i].lo };
+	qsort(ord, (size_t)ntasks, sizeof(LvTaskOrder), lv_cmp_order_desc);
+	for (int i = 0; i < ntasks; i++) order[i] = ord[i].idx;
 
 	LvBuildCtx bctx;
-	bctx.T = T; bctx.tasks = tasks;
+	bctx.T = T; bctx.tasks = tasks; bctx.order = order;
 	bctx.pool_arenas = T->owns_ws ? g_lv_ws.sub : NULL;
 	bctx.ntasks = ntasks;
 	atomic_init(&bctx.next, 0);
@@ -527,6 +632,7 @@ static void lv_build(LvTree *T, const double *P, int n, double theta, double G, 
 	int total_nn = top_nn;
 	for (int i = 0; i < ntasks; i++) {
 		if (tasks[i].arena.failed) { T->failed = 1; break; }
+		tasks[i].merge_cursor = total_nn;
 		total_nn += tasks[i].arena.nn - 1;
 	}
 	if (!T->failed && !lv_alloc_nodes(T, total_nn)) T->failed = 1;
@@ -538,48 +644,28 @@ static void lv_build(LvTree *T, const double *P, int n, double theta, double G, 
 	}
 	T->nn = total_nn;
 	memcpy(T->nodes, top, sizeof(LvNode) * (size_t)top_nn);
-	int cursor = top_nn;
-	for (int i = 0; i < ntasks; i++) {
-		LvBuildTask *tk = &tasks[i];
-		LvNode *src = tk->arena.nodes;
-		int sn = tk->arena.nn;
-		int slot = tk->parent_slot;
-		T->nodes[slot] = src[0];
-		if (sn > 1) {
-			int delta = cursor - 1;
-			T->nodes[slot].first = src[0].first + delta;
-			LvNode *dst = T->nodes + cursor;
-			memcpy(dst, src + 1, sizeof(LvNode) * (size_t)(sn - 1));
-			for (int j = 0; j < sn - 1; j++) {
-				if (dst[j].count > 0) dst[j].first += delta;
-			}
-			cursor += sn - 1;
-		}
-		if (!T->owns_ws) free(src);
-	}
+	LvMergeCtx mctx = { T, tasks, ntasks, 0 };
+	int mworkers = nt < ntasks ? nt : ntasks;
+	worker_parallel_for(mworkers, lv_merge_task_fn, &mctx);
 
-	/* Combine level-1 split parents, then root, in exact octant order. */
-	double l1_ms[8][4];
-	for (int s = 0; s < n_l1; s++) {
-		const L1Split *sp = &l1_splits[s];
-		double m = 0.0, sx = 0.0, sy = 0.0, sz = 0.0, eps = 0.0;
-		for (int j = 0; j < sp->ntasks; j++) {
-			const LvBuildTask *tk = &tasks[sp->first_task + j];
-			m += tk->ms[0]; sx += tk->ms[1]; sy += tk->ms[2]; sz += tk->ms[3];
-			double ce = T->nodes[tk->parent_slot].eps;
-			if (ce > eps) eps = ce;
+	/* Combine split top-level nodes bottom-up in exact octant child order. */
+	for (int nd = top_nn - 1; nd >= 0; nd--) {
+		LvTopMeta *M = &meta[nd];
+		if (!M->is_split) {
+			memcpy(M->ms, tasks[M->task_idx].ms, sizeof(double) * 4);
+			continue;
 		}
-		l1_ms[s][0] = m; l1_ms[s][1] = sx; l1_ms[s][2] = sy; l1_ms[s][3] = sz;
-		lv_finish_node(&T->nodes[sp->nd], m, sx, sy, sz, eps, sp->x0, sp->y0, sp->z0, sp->half, theta, G);
+		double m = 0.0, sx = 0.0, sy = 0.0, sz = 0.0, eps2 = 0.0;
+		int first = T->nodes[nd].first, count = T->nodes[nd].count;
+		for (int j = 0; j < count; j++) {
+			int cnd = first + j;
+			m += meta[cnd].ms[0]; sx += meta[cnd].ms[1]; sy += meta[cnd].ms[2]; sz += meta[cnd].ms[3];
+			double ce = T->nodes[cnd].eps;
+			if (ce > eps2) eps2 = ce;
+		}
+		M->ms[0] = m; M->ms[1] = sx; M->ms[2] = sy; M->ms[3] = sz;
+		lv_finish_node(&T->nodes[nd], m, sx, sy, sz, eps2, M->x0, M->y0, M->z0, M->half, theta, G);
 	}
-	double rm = 0.0, rsx = 0.0, rsy = 0.0, rsz = 0.0, reps = 0.0;
-	for (int k = 0; k < kids0; k++) {
-		const double *ms = l1_is_split[k] ? l1_ms[l1_task_idx[k]] : tasks[l1_task_idx[k]].ms;
-		rm += ms[0]; rsx += ms[1]; rsy += ms[2]; rsz += ms[3];
-		double ce = T->nodes[1 + k].eps;
-		if (ce > reps) reps = ce;
-	}
-	lv_finish_node(&T->nodes[0], rm, rsx, rsy, rsz, reps, rx0, ry0, rz0, half, theta, G);
 }
 
 static inline double lv_gap(double c, double lo, double hi) {
@@ -612,23 +698,10 @@ static void lv_push(LvList *L, double x, double y, double z, double gm, double e
 	L->len++;
 }
 
-#ifdef __aarch64__
-#define LV_NEON_STEP(X, Y, Z, E, AX, AY, AZ, VCX, VCY, VCZ, VGM, VEQ) do { \
-	float64x2_t _s = vmaxq_f64(E, VEQ); \
-	float64x2_t _dx = vsubq_f64(VCX, X); \
-	float64x2_t _dy = vsubq_f64(VCY, Y); \
-	float64x2_t _dz = vsubq_f64(VCZ, Z); \
-	float64x2_t _r2 = vaddq_f64(vaddq_f64(vaddq_f64(vmulq_f64(_dx, _dx), vmulq_f64(_dy, _dy)), vmulq_f64(_dz, _dz)), vmulq_f64(_s, _s)); \
-	float64x2_t _f = vdivq_f64(VGM, vmulq_f64(_r2, vsqrtq_f64(_r2))); \
-	AX = vaddq_f64(AX, vmulq_f64(_f, _dx)); \
-	AY = vaddq_f64(AY, vmulq_f64(_f, _dy)); \
-	AZ = vaddq_f64(AZ, vmulq_f64(_f, _dz)); \
-} while (0)
-#endif
-
 /* Register-pinned SoA force accumulation on targets [lo..hi) across sources [0..ns).
- * Keeps summation order (q = 0..ns-1) and IEEE-754 operations exact. On ARM64, odd
- * slices save/restore 1 pad lane so every target executes in 2/4/6/8-wide NEON. */
+ * Softenings te/seq hold pre-squared eps^2 (eps > 0, so max(e, eq)^2 == max(e^2, eq^2)).
+ * Keeps summation order (q = 0..ns-1) and IEEE-754 operations exact; 4-wide x2 and 2-wide x4
+ * keep 4 independent fsqrt+fdiv chains in flight without spilling NEON registers. */
 static inline void lv_accum_slice(const double *tx, const double *ty, const double *tz, const double *te,
 		double *tax, double *tay, double *taz, int lo, int hi,
 		const double *scx, const double *scy, const double *scz, const double *sgm, const double *seq, int ns) {
@@ -642,47 +715,7 @@ static inline void lv_accum_slice(const double *tx, const double *ty, const doub
 		hi2 = hi + 1;
 	}
 	int a = lo;
-	/* 8-wide reloads te from L1 to keep 24 pinned target regs and avoid register spills. */
-	for (; a + 8 <= hi2; a += 8) {
-		float64x2_t x0 = vld1q_f64(tx + a),   x1 = vld1q_f64(tx + a + 2),   x2 = vld1q_f64(tx + a + 4),   x3 = vld1q_f64(tx + a + 6);
-		float64x2_t y0 = vld1q_f64(ty + a),   y1 = vld1q_f64(ty + a + 2),   y2 = vld1q_f64(ty + a + 4),   y3 = vld1q_f64(ty + a + 6);
-		float64x2_t z0 = vld1q_f64(tz + a),   z1 = vld1q_f64(tz + a + 2),   z2 = vld1q_f64(tz + a + 4),   z3 = vld1q_f64(tz + a + 6);
-		float64x2_t ax0 = vld1q_f64(tax + a), ax1 = vld1q_f64(tax + a + 2), ax2 = vld1q_f64(tax + a + 4), ax3 = vld1q_f64(tax + a + 6);
-		float64x2_t ay0 = vld1q_f64(tay + a), ay1 = vld1q_f64(tay + a + 2), ay2 = vld1q_f64(tay + a + 4), ay3 = vld1q_f64(tay + a + 6);
-		float64x2_t az0 = vld1q_f64(taz + a), az1 = vld1q_f64(taz + a + 2), az2 = vld1q_f64(taz + a + 4), az3 = vld1q_f64(taz + a + 6);
-		for (int q = 0; q < ns; q++) {
-			float64x2_t vcx = vdupq_n_f64(scx[q]), vcy = vdupq_n_f64(scy[q]), vcz = vdupq_n_f64(scz[q]);
-			float64x2_t vgm = vdupq_n_f64(sgm[q]), veq = vdupq_n_f64(seq[q]);
-			LV_NEON_STEP(x0, y0, z0, vld1q_f64(te + a),     ax0, ay0, az0, vcx, vcy, vcz, vgm, veq);
-			LV_NEON_STEP(x1, y1, z1, vld1q_f64(te + a + 2), ax1, ay1, az1, vcx, vcy, vcz, vgm, veq);
-			LV_NEON_STEP(x2, y2, z2, vld1q_f64(te + a + 4), ax2, ay2, az2, vcx, vcy, vcz, vgm, veq);
-			LV_NEON_STEP(x3, y3, z3, vld1q_f64(te + a + 6), ax3, ay3, az3, vcx, vcy, vcz, vgm, veq);
-		}
-		vst1q_f64(tax + a, ax0); vst1q_f64(tax + a + 2, ax1); vst1q_f64(tax + a + 4, ax2); vst1q_f64(tax + a + 6, ax3);
-		vst1q_f64(tay + a, ay0); vst1q_f64(tay + a + 2, ay1); vst1q_f64(tay + a + 4, ay2); vst1q_f64(tay + a + 6, ay3);
-		vst1q_f64(taz + a, az0); vst1q_f64(taz + a + 2, az1); vst1q_f64(taz + a + 4, az2); vst1q_f64(taz + a + 6, az3);
-	}
-	if (a + 6 <= hi2) {
-		float64x2_t x0 = vld1q_f64(tx + a),   x1 = vld1q_f64(tx + a + 2),   x2 = vld1q_f64(tx + a + 4);
-		float64x2_t y0 = vld1q_f64(ty + a),   y1 = vld1q_f64(ty + a + 2),   y2 = vld1q_f64(ty + a + 4);
-		float64x2_t z0 = vld1q_f64(tz + a),   z1 = vld1q_f64(tz + a + 2),   z2 = vld1q_f64(tz + a + 4);
-		float64x2_t e0 = vld1q_f64(te + a),   e1 = vld1q_f64(te + a + 2),   e2 = vld1q_f64(te + a + 4);
-		float64x2_t ax0 = vld1q_f64(tax + a), ax1 = vld1q_f64(tax + a + 2), ax2 = vld1q_f64(tax + a + 4);
-		float64x2_t ay0 = vld1q_f64(tay + a), ay1 = vld1q_f64(tay + a + 2), ay2 = vld1q_f64(tay + a + 4);
-		float64x2_t az0 = vld1q_f64(taz + a), az1 = vld1q_f64(taz + a + 2), az2 = vld1q_f64(taz + a + 4);
-		for (int q = 0; q < ns; q++) {
-			float64x2_t vcx = vdupq_n_f64(scx[q]), vcy = vdupq_n_f64(scy[q]), vcz = vdupq_n_f64(scz[q]);
-			float64x2_t vgm = vdupq_n_f64(sgm[q]), veq = vdupq_n_f64(seq[q]);
-			LV_NEON_STEP(x0, y0, z0, e0, ax0, ay0, az0, vcx, vcy, vcz, vgm, veq);
-			LV_NEON_STEP(x1, y1, z1, e1, ax1, ay1, az1, vcx, vcy, vcz, vgm, veq);
-			LV_NEON_STEP(x2, y2, z2, e2, ax2, ay2, az2, vcx, vcy, vcz, vgm, veq);
-		}
-		vst1q_f64(tax + a, ax0); vst1q_f64(tax + a + 2, ax1); vst1q_f64(tax + a + 4, ax2);
-		vst1q_f64(tay + a, ay0); vst1q_f64(tay + a + 2, ay1); vst1q_f64(tay + a + 4, ay2);
-		vst1q_f64(taz + a, az0); vst1q_f64(taz + a + 2, az1); vst1q_f64(taz + a + 4, az2);
-		a += 6;
-	}
-	if (a + 4 <= hi2) {
+	for (; a + 4 <= hi2; a += 4) {
 		float64x2_t x0 = vld1q_f64(tx + a),   x1 = vld1q_f64(tx + a + 2);
 		float64x2_t y0 = vld1q_f64(ty + a),   y1 = vld1q_f64(ty + a + 2);
 		float64x2_t z0 = vld1q_f64(tz + a),   z1 = vld1q_f64(tz + a + 2);
@@ -690,18 +723,47 @@ static inline void lv_accum_slice(const double *tx, const double *ty, const doub
 		float64x2_t ax0 = vld1q_f64(tax + a), ax1 = vld1q_f64(tax + a + 2);
 		float64x2_t ay0 = vld1q_f64(tay + a), ay1 = vld1q_f64(tay + a + 2);
 		float64x2_t az0 = vld1q_f64(taz + a), az1 = vld1q_f64(taz + a + 2);
-		for (int q = 0; q < ns; q++) {
+		int q = 0;
+		for (; q + 2 <= ns; q += 2) {
+			float64x2_t cx_p = vld1q_f64(scx + q), cy_p = vld1q_f64(scy + q), cz_p = vld1q_f64(scz + q);
+			float64x2_t gm_p = vld1q_f64(sgm + q), eq_p = vld1q_f64(seq + q);
+			float64x2_t cxa = vdupq_laneq_f64(cx_p, 0), cya = vdupq_laneq_f64(cy_p, 0), cza = vdupq_laneq_f64(cz_p, 0);
+			float64x2_t gma = vdupq_laneq_f64(gm_p, 0), eqa = vdupq_laneq_f64(eq_p, 0);
+			float64x2_t cxb = vdupq_laneq_f64(cx_p, 1), cyb = vdupq_laneq_f64(cy_p, 1), czb = vdupq_laneq_f64(cz_p, 1);
+			float64x2_t gmb = vdupq_laneq_f64(gm_p, 1), eqb = vdupq_laneq_f64(eq_p, 1);
+
+			float64x2_t dx0a = vsubq_f64(cxa, x0), dy0a = vsubq_f64(cya, y0), dz0a = vsubq_f64(cza, z0);
+			float64x2_t dx1a = vsubq_f64(cxa, x1), dy1a = vsubq_f64(cya, y1), dz1a = vsubq_f64(cza, z1);
+			float64x2_t dx0b = vsubq_f64(cxb, x0), dy0b = vsubq_f64(cyb, y0), dz0b = vsubq_f64(czb, z0);
+			float64x2_t dx1b = vsubq_f64(cxb, x1), dy1b = vsubq_f64(cyb, y1), dz1b = vsubq_f64(czb, z1);
+
+			float64x2_t r0a = vaddq_f64(vaddq_f64(vaddq_f64(vmulq_f64(dx0a, dx0a), vmulq_f64(dy0a, dy0a)), vmulq_f64(dz0a, dz0a)), vmaxq_f64(e0, eqa));
+			float64x2_t r1a = vaddq_f64(vaddq_f64(vaddq_f64(vmulq_f64(dx1a, dx1a), vmulq_f64(dy1a, dy1a)), vmulq_f64(dz1a, dz1a)), vmaxq_f64(e1, eqa));
+			float64x2_t r0b = vaddq_f64(vaddq_f64(vaddq_f64(vmulq_f64(dx0b, dx0b), vmulq_f64(dy0b, dy0b)), vmulq_f64(dz0b, dz0b)), vmaxq_f64(e0, eqb));
+			float64x2_t r1b = vaddq_f64(vaddq_f64(vaddq_f64(vmulq_f64(dx1b, dx1b), vmulq_f64(dy1b, dy1b)), vmulq_f64(dz1b, dz1b)), vmaxq_f64(e1, eqb));
+
+			float64x2_t f0a = vdivq_f64(gma, vmulq_f64(r0a, vsqrtq_f64(r0a)));
+			float64x2_t f1a = vdivq_f64(gma, vmulq_f64(r1a, vsqrtq_f64(r1a)));
+			float64x2_t f0b = vdivq_f64(gmb, vmulq_f64(r0b, vsqrtq_f64(r0b)));
+			float64x2_t f1b = vdivq_f64(gmb, vmulq_f64(r1b, vsqrtq_f64(r1b)));
+
+			ax0 = vaddq_f64(vaddq_f64(ax0, vmulq_f64(f0a, dx0a)), vmulq_f64(f0b, dx0b));
+			ay0 = vaddq_f64(vaddq_f64(ay0, vmulq_f64(f0a, dy0a)), vmulq_f64(f0b, dy0b));
+			az0 = vaddq_f64(vaddq_f64(az0, vmulq_f64(f0a, dz0a)), vmulq_f64(f0b, dz0b));
+			ax1 = vaddq_f64(vaddq_f64(ax1, vmulq_f64(f1a, dx1a)), vmulq_f64(f1b, dx1b));
+			ay1 = vaddq_f64(vaddq_f64(ay1, vmulq_f64(f1a, dy1a)), vmulq_f64(f1b, dy1b));
+			az1 = vaddq_f64(vaddq_f64(az1, vmulq_f64(f1a, dz1a)), vmulq_f64(f1b, dz1b));
+		}
+		if (q < ns) {
 			float64x2_t vcx = vdupq_n_f64(scx[q]), vcy = vdupq_n_f64(scy[q]), vcz = vdupq_n_f64(scz[q]);
 			float64x2_t vgm = vdupq_n_f64(sgm[q]), veq = vdupq_n_f64(seq[q]);
-			float64x2_t s0 = vmaxq_f64(e0, veq), s1 = vmaxq_f64(e1, veq);
 			float64x2_t dx0 = vsubq_f64(vcx, x0), dx1 = vsubq_f64(vcx, x1);
 			float64x2_t dy0 = vsubq_f64(vcy, y0), dy1 = vsubq_f64(vcy, y1);
 			float64x2_t dz0 = vsubq_f64(vcz, z0), dz1 = vsubq_f64(vcz, z1);
-			float64x2_t r20 = vaddq_f64(vaddq_f64(vaddq_f64(vmulq_f64(dx0, dx0), vmulq_f64(dy0, dy0)), vmulq_f64(dz0, dz0)), vmulq_f64(s0, s0));
-			float64x2_t r21 = vaddq_f64(vaddq_f64(vaddq_f64(vmulq_f64(dx1, dx1), vmulq_f64(dy1, dy1)), vmulq_f64(dz1, dz1)), vmulq_f64(s1, s1));
-			float64x2_t sq0 = vsqrtq_f64(r20), sq1 = vsqrtq_f64(r21);
-			float64x2_t f0 = vdivq_f64(vgm, vmulq_f64(r20, sq0));
-			float64x2_t f1 = vdivq_f64(vgm, vmulq_f64(r21, sq1));
+			float64x2_t r20 = vaddq_f64(vaddq_f64(vaddq_f64(vmulq_f64(dx0, dx0), vmulq_f64(dy0, dy0)), vmulq_f64(dz0, dz0)), vmaxq_f64(e0, veq));
+			float64x2_t r21 = vaddq_f64(vaddq_f64(vaddq_f64(vmulq_f64(dx1, dx1), vmulq_f64(dy1, dy1)), vmulq_f64(dz1, dz1)), vmaxq_f64(e1, veq));
+			float64x2_t f0 = vdivq_f64(vgm, vmulq_f64(r20, vsqrtq_f64(r20)));
+			float64x2_t f1 = vdivq_f64(vgm, vmulq_f64(r21, vsqrtq_f64(r21)));
 			ax0 = vaddq_f64(ax0, vmulq_f64(f0, dx0)); ax1 = vaddq_f64(ax1, vmulq_f64(f1, dx1));
 			ay0 = vaddq_f64(ay0, vmulq_f64(f0, dy0)); ay1 = vaddq_f64(ay1, vmulq_f64(f1, dy1));
 			az0 = vaddq_f64(az0, vmulq_f64(f0, dz0)); az1 = vaddq_f64(az1, vmulq_f64(f1, dz1));
@@ -709,15 +771,46 @@ static inline void lv_accum_slice(const double *tx, const double *ty, const doub
 		vst1q_f64(tax + a, ax0); vst1q_f64(tax + a + 2, ax1);
 		vst1q_f64(tay + a, ay0); vst1q_f64(tay + a + 2, ay1);
 		vst1q_f64(taz + a, az0); vst1q_f64(taz + a + 2, az1);
-		a += 4;
 	}
 	if (a + 2 <= hi2) {
 		float64x2_t x0 = vld1q_f64(tx + a), y0 = vld1q_f64(ty + a), z0 = vld1q_f64(tz + a), e0 = vld1q_f64(te + a);
 		float64x2_t ax0 = vld1q_f64(tax + a), ay0 = vld1q_f64(tay + a), az0 = vld1q_f64(taz + a);
-		for (int q = 0; q < ns; q++) {
+		int q = 0;
+		for (; q + 4 <= ns; q += 4) {
+			float64x2_t cx01 = vld1q_f64(scx + q), cx23 = vld1q_f64(scx + q + 2);
+			float64x2_t cy01 = vld1q_f64(scy + q), cy23 = vld1q_f64(scy + q + 2);
+			float64x2_t cz01 = vld1q_f64(scz + q), cz23 = vld1q_f64(scz + q + 2);
+			float64x2_t gm01 = vld1q_f64(sgm + q), gm23 = vld1q_f64(sgm + q + 2);
+			float64x2_t eq01 = vld1q_f64(seq + q), eq23 = vld1q_f64(seq + q + 2);
+
+			float64x2_t dx0 = vsubq_f64(vdupq_laneq_f64(cx01, 0), x0), dy0 = vsubq_f64(vdupq_laneq_f64(cy01, 0), y0), dz0 = vsubq_f64(vdupq_laneq_f64(cz01, 0), z0);
+			float64x2_t dx1 = vsubq_f64(vdupq_laneq_f64(cx01, 1), x0), dy1 = vsubq_f64(vdupq_laneq_f64(cy01, 1), y0), dz1 = vsubq_f64(vdupq_laneq_f64(cz01, 1), z0);
+			float64x2_t dx2 = vsubq_f64(vdupq_laneq_f64(cx23, 0), x0), dy2 = vsubq_f64(vdupq_laneq_f64(cy23, 0), y0), dz2 = vsubq_f64(vdupq_laneq_f64(cz23, 0), z0);
+			float64x2_t dx3 = vsubq_f64(vdupq_laneq_f64(cx23, 1), x0), dy3 = vsubq_f64(vdupq_laneq_f64(cy23, 1), y0), dz3 = vsubq_f64(vdupq_laneq_f64(cz23, 1), z0);
+
+			float64x2_t r0 = vaddq_f64(vaddq_f64(vaddq_f64(vmulq_f64(dx0, dx0), vmulq_f64(dy0, dy0)), vmulq_f64(dz0, dz0)), vmaxq_f64(e0, vdupq_laneq_f64(eq01, 0)));
+			float64x2_t r1 = vaddq_f64(vaddq_f64(vaddq_f64(vmulq_f64(dx1, dx1), vmulq_f64(dy1, dy1)), vmulq_f64(dz1, dz1)), vmaxq_f64(e0, vdupq_laneq_f64(eq01, 1)));
+			float64x2_t r2 = vaddq_f64(vaddq_f64(vaddq_f64(vmulq_f64(dx2, dx2), vmulq_f64(dy2, dy2)), vmulq_f64(dz2, dz2)), vmaxq_f64(e0, vdupq_laneq_f64(eq23, 0)));
+			float64x2_t r3 = vaddq_f64(vaddq_f64(vaddq_f64(vmulq_f64(dx3, dx3), vmulq_f64(dy3, dy3)), vmulq_f64(dz3, dz3)), vmaxq_f64(e0, vdupq_laneq_f64(eq23, 1)));
+
+			float64x2_t f0 = vdivq_f64(vdupq_laneq_f64(gm01, 0), vmulq_f64(r0, vsqrtq_f64(r0)));
+			float64x2_t f1 = vdivq_f64(vdupq_laneq_f64(gm01, 1), vmulq_f64(r1, vsqrtq_f64(r1)));
+			float64x2_t f2 = vdivq_f64(vdupq_laneq_f64(gm23, 0), vmulq_f64(r2, vsqrtq_f64(r2)));
+			float64x2_t f3 = vdivq_f64(vdupq_laneq_f64(gm23, 1), vmulq_f64(r3, vsqrtq_f64(r3)));
+
+			ax0 = vaddq_f64(vaddq_f64(vaddq_f64(vaddq_f64(ax0, vmulq_f64(f0, dx0)), vmulq_f64(f1, dx1)), vmulq_f64(f2, dx2)), vmulq_f64(f3, dx3));
+			ay0 = vaddq_f64(vaddq_f64(vaddq_f64(vaddq_f64(ay0, vmulq_f64(f0, dy0)), vmulq_f64(f1, dy1)), vmulq_f64(f2, dy2)), vmulq_f64(f3, dy3));
+			az0 = vaddq_f64(vaddq_f64(vaddq_f64(vaddq_f64(az0, vmulq_f64(f0, dz0)), vmulq_f64(f1, dz1)), vmulq_f64(f2, dz2)), vmulq_f64(f3, dz3));
+		}
+		for (; q < ns; q++) {
 			float64x2_t vcx = vdupq_n_f64(scx[q]), vcy = vdupq_n_f64(scy[q]), vcz = vdupq_n_f64(scz[q]);
 			float64x2_t vgm = vdupq_n_f64(sgm[q]), veq = vdupq_n_f64(seq[q]);
-			LV_NEON_STEP(x0, y0, z0, e0, ax0, ay0, az0, vcx, vcy, vcz, vgm, veq);
+			float64x2_t dx0 = vsubq_f64(vcx, x0), dy0 = vsubq_f64(vcy, y0), dz0 = vsubq_f64(vcz, z0);
+			float64x2_t r20 = vaddq_f64(vaddq_f64(vaddq_f64(vmulq_f64(dx0, dx0), vmulq_f64(dy0, dy0)), vmulq_f64(dz0, dz0)), vmaxq_f64(e0, veq));
+			float64x2_t f0 = vdivq_f64(vgm, vmulq_f64(r20, vsqrtq_f64(r20)));
+			ax0 = vaddq_f64(ax0, vmulq_f64(f0, dx0));
+			ay0 = vaddq_f64(ay0, vmulq_f64(f0, dy0));
+			az0 = vaddq_f64(az0, vmulq_f64(f0, dz0));
 		}
 		vst1q_f64(tax + a, ax0); vst1q_f64(tay + a, ay0); vst1q_f64(taz + a, az0);
 	}
@@ -726,13 +819,13 @@ static inline void lv_accum_slice(const double *tx, const double *ty, const doub
 	}
 #else
 	for (int a = lo; a < hi; a++) {
-		double x = tx[a], y = ty[a], z = tz[a], e = te[a];
+		double x = tx[a], y = ty[a], z = tz[a], e2 = te[a];
 		double ax = tax[a], ay = tay[a], az = taz[a];
 		for (int q = 0; q < ns; q++) {
-			double eq = seq[q];
-			double s = e > eq ? e : eq;
+			double eq2 = seq[q];
+			double s2 = e2 > eq2 ? e2 : eq2;
 			double dx = scx[q] - x, dy = scy[q] - y, dz = scz[q] - z;
-			double r2 = dx * dx + dy * dy + dz * dz + s * s;
+			double r2 = dx * dx + dy * dy + dz * dz + s2;
 			double f = sgm[q] / (r2 * LV_SQRT(r2));
 			ax += f * dx; ay += f * dy; az += f * dz;
 		}
@@ -786,14 +879,14 @@ static void lv_group_eval(const LvTree *T, double *P, int g, const LvList *L, in
 			L->x, L->y, L->z, L->gm, L->e, L->len);
 		if (want_phi) {
 			for (int q = 0; q < L->len; q++) {
-				double cx = L->x[q], cy = L->y[q], cz = L->z[q], gm = L->gm[q], eq = L->e[q];
+				double cx = L->x[q], cy = L->y[q], cz = L->z[q], gm = L->gm[q], eq2 = L->e[q];
 				int lj = L->j[q];
 				for (int a = 0; a < k; a++) {
 					if (lj == id[a]) continue;
-					double e = T->se[b + a];
-					double s = e > eq ? e : eq;
+					double e2 = T->se[b + a];
+					double s2 = e2 > eq2 ? e2 : eq2;
 					double dx = cx - T->sx[b + a], dy = cy - T->sy[b + a], dz = cz - T->sz[b + a];
-					phi[a] -= gm / LV_SQRT(dx * dx + dy * dy + dz * dz + s * s);
+					phi[a] -= gm / LV_SQRT(dx * dx + dy * dy + dz * dz + s2);
 				}
 			}
 		}
@@ -805,12 +898,23 @@ static void lv_group_eval(const LvTree *T, double *P, int g, const LvList *L, in
 	}
 }
 
-/* Hacker's Delight 64x64 bit-matrix transpose: source-row bit g -> group-row bit q. */
-static inline void lv_transpose64(uint64_t A[64]) {
-	uint64_t m = 0x00000000FFFFFFFFULL;
-	for (int j = 32; j != 0; j >>= 1, m ^= (m << j)) {
+/* Hacker's Delight bit-matrix transpose: 32x32 fast path when both m and len <= 32. */
+static inline void lv_transpose_k(uint64_t A[64], int m, int len) {
+	if (len <= 32 && m <= 32) {
+		uint64_t mask = 0x0000FFFFULL;
+		for (int j = 16; j != 0; j >>= 1, mask ^= (mask << j)) {
+			for (int k = 0; k < 32; k = (k + j + 1) & ~j) {
+				uint64_t t = ((A[k] >> j) ^ A[k + j]) & mask;
+				A[k + j] ^= t;
+				A[k] ^= (t << j);
+			}
+		}
+		return;
+	}
+	uint64_t mask = 0x00000000FFFFFFFFULL;
+	for (int j = 32; j != 0; j >>= 1, mask ^= (mask << j)) {
 		for (int k = 0; k < 64; k = (k + j + 1) & ~j) {
-			uint64_t t = ((A[k] >> j) ^ A[k + j]) & m;
+			uint64_t t = ((A[k] >> j) ^ A[k + j]) & mask;
 			A[k + j] ^= t;
 			A[k] ^= (t << j);
 		}
@@ -834,8 +938,9 @@ static inline void lv_flush_pbuf(LvPBuf *pb, int m, const int *goff,
 		pb->all_same_full = 1;
 		return;
 	}
-	if (len < 64) memset(pb->mask + len, 0, sizeof(uint64_t) * (size_t)(64 - len));
-	lv_transpose64(pb->mask);
+	int nclr = (len <= 32 && m <= 32) ? 32 : 64;
+	if (len < nclr) memset(pb->mask + len, 0, sizeof(uint64_t) * (size_t)(nclr - len));
+	lv_transpose_k(pb->mask, m, len);
 	uint64_t full_bits = (len == 64) ? ~0ULL : ((1ULL << len) - 1ULL);
 	_Alignas(64) double tcx[LV_PBUF], tcy[LV_PBUF], tcz[LV_PBUF], tgm[LV_PBUF], teq[LV_PBUF];
 	int g = 0;
@@ -1035,7 +1140,9 @@ static void lv_worker_body(void *arg, size_t worker_id) {
 
 			uint64_t open = act & ~acc;
 			if (acc) {
-				if (pb.len == LV_PBUF) lv_flush_pbuf(&pb, m, goff, tx, ty, tz, te, tax, tay, taz, tot_k);
+				/* Flush an all-group prefix before a partial mask poisons it into transpose+gather. */
+				if ((acc != all_mask && pb.all_same_full && pb.len >= 8) || pb.len == LV_PBUF)
+					lv_flush_pbuf(&pb, m, goff, tx, ty, tz, te, tax, tay, taz, tot_k);
 				int b = pb.len++;
 				pb.cx[b] = cx; pb.cy[b] = cy; pb.cz[b] = cz; pb.gm[b] = N->gm; pb.eq[b] = N->eps;
 				pb.mask[b] = acc;
@@ -1044,7 +1151,8 @@ static void lv_worker_body(void *arg, size_t worker_id) {
 			if (open) {
 				if (N->count == 0) {
 					int nq = N->hi - N->lo;
-					if (pb.len + nq > LV_PBUF) lv_flush_pbuf(&pb, m, goff, tx, ty, tz, te, tax, tay, taz, tot_k);
+					if ((open != all_mask && pb.all_same_full && pb.len >= 8) || pb.len + nq > LV_PBUF)
+						lv_flush_pbuf(&pb, m, goff, tx, ty, tz, te, tax, tay, taz, tot_k);
 					if (nq <= LV_PBUF) {
 						int b = pb.len;
 						memcpy(pb.cx + b, sx + N->lo, sizeof(double) * (size_t)nq);
@@ -1081,6 +1189,11 @@ done:
 	free(L.x); free(L.y); free(L.z); free(L.gm); free(L.e); free(L.j);
 }
 
+typedef struct { LvSuperGroup sg; int pts; } LvSgSort;
+static int lv_cmp_sg_desc(const void *a, const void *b) {
+	return ((const LvSgSort *)b)->pts - ((const LvSgSort *)a)->pts;
+}
+
 static int lv_forces(double *P, int n, double theta, double G, int want_phi, int threads) {
 	LvTree T;
 	memset(&T, 0, sizeof T);
@@ -1095,6 +1208,20 @@ static int lv_forces(double *P, int n, double theta, double G, int want_phi, int
 	}
 	int ng = 0, nsg = 0;
 	lv_collect_super(&T, 0, groups, &ng, sgs, &nsg);
+	if (nsg > 1) {
+		/* Largest-first scheduling keeps big supergroups off slow tail workers. */
+		LvSgSort *ord = (LvSgSort *)malloc(sizeof(LvSgSort) * (size_t)nsg);
+		if (ord) {
+			for (int i = 0; i < nsg; i++) {
+				int m = sgs[i].g_count;
+				int pts = T.nodes[groups[sgs[i].g_start + m - 1]].hi - T.nodes[groups[sgs[i].g_start]].lo;
+				ord[i] = (LvSgSort){ sgs[i], pts };
+			}
+			qsort(ord, (size_t)nsg, sizeof(LvSgSort), lv_cmp_sg_desc);
+			for (int i = 0; i < nsg; i++) sgs[i] = ord[i].sg;
+			free(ord);
+		}
+	}
 	LvForces F;
 	F.T = &T; F.P = P; F.groups = groups; F.sgs = sgs; F.nsg = nsg; F.want_phi = want_phi;
 	atomic_init(&F.next, 0);
