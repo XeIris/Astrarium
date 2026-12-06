@@ -19,6 +19,7 @@ var _fa: Array[RID] = []
 var _fb: Array[RID] = []
 var _disp: Array[RID] = []
 var _deriv: Array[RID] = []
+var _sets: Array[RID] = []
 var _read := {}
 
 func _init(f: OceanField) -> void:
@@ -93,6 +94,9 @@ func _init_rt(spectra: Array) -> void:
 		RDU.rd().texture_clear(_disp[c], Color(0, 0, 0, 0), 0, 1, 0, 1)
 		disp[c].texture_rd_rid = _disp[c]
 		deriv[c].texture_rd_rid = _deriv[c]
+		var uniforms: Array[RDUniform] = [RDU.u_image(0, _h0[c]), RDU.u_image(1, _wk[c]), RDU.u_image(2, _fa[c]),
+			RDU.u_image(3, _fb[c]), RDU.u_image(4, _disp[c]), RDU.u_image(5, _deriv[c])]
+		_sets.append(RDU.rd().uniform_set_create(uniforms, _kernel.shader, 0))
 	_upload_rt(spectra)
 	ready = true
 
@@ -105,19 +109,23 @@ func _upload_rt(spectra: Array) -> void:
 func _run_rt(t: float, dt: float) -> void:
 	if not ready: return
 	var dev := RDU.rd()
+	# Batch all 4 cascades into one compute list: 4 parallel pass-0 dispatches, 1 barrier, 4 parallel pass-1 dispatches.
+	var cl := dev.compute_list_begin()
+	dev.compute_list_bind_compute_pipeline(cl, _kernel.pipeline)
 	for c in OceanField.CASCADES:
 		var nn := field.n[c]
-		var uniforms: Array[RDUniform] = [RDU.u_image(0, _h0[c]), RDU.u_image(1, _wk[c]), RDU.u_image(2, _fa[c]),
-			RDU.u_image(3, _fb[c]), RDU.u_image(4, _disp[c]), RDU.u_image(5, _deriv[c])]
-		var us := UniformSetCacheRD.get_cache(_kernel.shader, 0, uniforms)
-		for mode in 4:
-			var push := RDU.pack([mode, nn, t, dt, 0.0, 0.0, 0.0, 0.0])
-			var cl := dev.compute_list_begin()
-			dev.compute_list_bind_compute_pipeline(cl, _kernel.pipeline)
-			dev.compute_list_bind_uniform_set(cl, us, 0)
-			dev.compute_list_set_push_constant(cl, push, push.size())
-			dev.compute_list_dispatch(cl, nn, 1, 1)
-			dev.compute_list_end()
+		var push := RDU.pack([0.0, float(nn), t, dt, 0.0, 0.0, 0.0, 0.0])
+		dev.compute_list_bind_uniform_set(cl, _sets[c], 0)
+		dev.compute_list_set_push_constant(cl, push, push.size())
+		dev.compute_list_dispatch(cl, nn, 1, 1)
+	dev.compute_list_add_barrier(cl)
+	for c in OceanField.CASCADES:
+		var nn := field.n[c]
+		var push := RDU.pack([1.0, float(nn), t, dt, 0.0, 0.0, 0.0, 0.0])
+		dev.compute_list_bind_uniform_set(cl, _sets[c], 0)
+		dev.compute_list_set_push_constant(cl, push, push.size())
+		dev.compute_list_dispatch(cl, nn, 1, 1)
+	dev.compute_list_end()
 
 func _read_rt(c: int) -> void:
 	if not ready: return
@@ -127,7 +135,7 @@ func _free_rt() -> void:
 	for c in disp.size():
 		disp[c].texture_rd_rid = RID()
 		deriv[c].texture_rd_rid = RID()
-	for list in [_h0, _wk, _fa, _fb, _disp, _deriv]:
+	for list in [_sets, _h0, _wk, _fa, _fb, _disp, _deriv]:
 		for r in list: RDU.free_rid(r)
 		list.clear()
 	if _kernel != null: _kernel.release()

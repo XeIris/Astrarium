@@ -27,6 +27,10 @@ uniform float uRivers = 0.0;      // 1: UV2.y is log₁₀ drainage area, and wa
 // The grids' heights (SurfaceRelief), one texel a vertex, and the drop's radius.
 uniform sampler2D uNearH : filter_nearest, repeat_disable;
 uniform sampler2D uFarH : filter_nearest, repeat_disable;
+// Cached cast-shadow visibility maps (SurfaceShadowGPU) when uShadowMap > 0.5.
+uniform sampler2D uNearVis : filter_linear, repeat_disable;
+uniform sampler2D uFarVis : filter_linear, repeat_disable;
+uniform float uShadowMap = 0.0;
 uniform float uNearHalf = 3200.0;
 uniform float uFarHalf = 60000.0;
 uniform float uRadius = 6.371e6;
@@ -371,6 +375,23 @@ float sun_visibility(vec3 p, vec3 sun, float near_m1, float inv_near_n, float in
 	return smoothstep(0.0, 1.0, vis);
 }
 
+float sample_vis_grid(sampler2D tex, float half_m, vec2 en) {
+	float inv_n = 1.0 / float(textureSize(tex, 0).x);
+	vec2 uv = clamp(en / (2.0 * half_m) + 0.5, vec2(0.0), vec2(1.0));
+	return textureLod(tex, uv * (1.0 - inv_n) + 0.5 * inv_n, 0.0).r;
+}
+
+float sample_shadow_map(vec2 en) {
+	float edge = max(abs(en.x), abs(en.y));
+	if (edge >= uFarHalf) return 1.0;
+	if (edge < uNearHalf * 0.9) return sample_vis_grid(uNearVis, uNearHalf, en);
+	if (edge < uNearHalf) {
+		float u = smoothstep(0.9, 1.0, edge / uNearHalf);
+		return mix(sample_vis_grid(uNearVis, uNearHalf, en), sample_vis_grid(uFarVis, uFarHalf, en), u);
+	}
+	return sample_vis_grid(uFarVis, uFarHalf, en);
+}
+
 void vertex() {
 	vPlace = vec3(UV.x, UV2.x, UV.y);
 	vNormalL = NORMAL;
@@ -655,9 +676,10 @@ void fragment() {
 	ALBEDO = col;
 	ROUGHNESS = 1.0;
 
-	// Smooth Catmull-Rom shadow march (zero stipple, zero triangle popping).
+	// Smooth Catmull-Rom shadow visibility (cached GPU map when available, inline march fallback).
 	vec3 sun = normalize(uSunDir);
-	vSunVis = sun_visibility(vec3(p.x, here_y, p.y), sun, near_m1, inv_near_n, inv_near_step, far_m1, inv_far_n, inv_far_step, inv_2R);
+	vSunVis = uShadowMap > 0.5 ? sample_shadow_map(p)
+		: sun_visibility(vec3(p.x, here_y, p.y), sun, near_m1, inv_near_n, inv_near_step, far_m1, inv_far_n, inv_far_step, inv_2R);
 	vSunView = normalize((VIEW_MATRIX * MODEL_MATRIX * vec4(sun, 0.0)).xyz);
 
 	// Skylight modulated by micro-AO so crevices and ripple troughs feel genuinely grounded.

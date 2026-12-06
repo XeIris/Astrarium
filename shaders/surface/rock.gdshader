@@ -20,6 +20,9 @@ uniform float uAirless = 0.0;
 // Terrain height textures for macro self-shadowing (so rocks inside a mountain shadow are darkened too).
 uniform sampler2D uNearH : filter_nearest, repeat_disable;
 uniform sampler2D uFarH : filter_nearest, repeat_disable;
+uniform sampler2D uNearVis : filter_linear, repeat_disable;
+uniform sampler2D uFarVis : filter_linear, repeat_disable;
+uniform float uShadowMap = 0.0;
 uniform float uNearHalf = 3200.0;
 uniform float uFarHalf = 60000.0;
 uniform float uRadius = 6.371e6;
@@ -132,6 +135,23 @@ float rock_terrain_vis(vec3 site_p, vec3 sun) {
 	return smoothstep(0.0, 1.0, vis);
 }
 
+float sample_vis_grid(sampler2D tex, float half_m, vec2 en) {
+	float inv_n = 1.0 / float(textureSize(tex, 0).x);
+	vec2 uv = clamp(en / (2.0 * half_m) + 0.5, vec2(0.0), vec2(1.0));
+	return textureLod(tex, uv * (1.0 - inv_n) + 0.5 * inv_n, 0.0).r;
+}
+
+float sample_shadow_map(vec2 en) {
+	float edge = max(abs(en.x), abs(en.y));
+	if (edge >= uFarHalf) return 1.0;
+	if (edge < uNearHalf * 0.9) return sample_vis_grid(uNearVis, uNearHalf, en);
+	if (edge < uNearHalf) {
+		float u = smoothstep(0.9, 1.0, edge / uNearHalf);
+		return mix(sample_vis_grid(uNearVis, uNearHalf, en), sample_vis_grid(uFarVis, uFarHalf, en), u);
+	}
+	return sample_vis_grid(uFarVis, uFarHalf, en);
+}
+
 void vertex() {
 	vObjPos = VERTEX;
 	vRockUv = UV;
@@ -142,7 +162,8 @@ void vertex() {
 	vSitePos = inv_site * inst_world;
 	mat3 normal_world = transpose(inverse(mat3(MODEL_MATRIX)));
 	vSiteNormal = normalize(inv_site * (normal_world * NORMAL));
-	vSunVis = rock_terrain_vis(vSitePos, normalize(uSunDir));
+	vSunVis = uShadowMap > 0.5 ? sample_shadow_map(vec2(-vSitePos.x, vSitePos.z))
+		: rock_terrain_vis(vSitePos, normalize(uSunDir));
 }
 
 void fragment() {

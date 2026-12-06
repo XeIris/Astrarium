@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://dfl81t1o5xesr"
+path="res://.godot/imported/shadow_map.glsl-5c92eb594c47ac7b45d00553285ddbec.res"
+
+[deps]
+
+source_file="res://shaders/surface/shadow_map.glsl"
+dest_files=["res://.godot/imported/shadow_map.glsl-5c92eb594c47ac7b45d00553285ddbec.res"]
+
+[params]
+
