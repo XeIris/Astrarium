@@ -381,7 +381,8 @@ float sample_vis_grid(sampler2D tex, float half_m, vec2 en) {
 	return textureLod(tex, uv * (1.0 - inv_n) + 0.5 * inv_n, 0.0).r;
 }
 
-float sample_shadow_map(vec2 en) {
+float sample_shadow_map(vec2 en, vec3 sun) {
+	if (sun.y <= -uSunAng) return 0.0;
 	float edge = max(abs(en.x), abs(en.y));
 	if (edge >= uFarHalf) return 1.0;
 	if (edge < uNearHalf * 0.9) return sample_vis_grid(uNearVis, uNearHalf, en);
@@ -678,7 +679,7 @@ void fragment() {
 
 	// Smooth Catmull-Rom shadow visibility (cached GPU map when available, inline march fallback).
 	vec3 sun = normalize(uSunDir);
-	vSunVis = uShadowMap > 0.5 ? sample_shadow_map(p)
+	vSunVis = uShadowMap > 0.5 ? sample_shadow_map(p, sun)
 		: sun_visibility(vec3(p.x, here_y, p.y), sun, near_m1, inv_near_n, inv_near_step, far_m1, inv_far_n, inv_far_step, inv_2R);
 	vSunView = normalize((VIEW_MATRIX * MODEL_MATRIX * vec4(sun, 0.0)).xyz);
 

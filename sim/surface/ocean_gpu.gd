@@ -21,6 +21,7 @@ var _disp: Array[RID] = []
 var _deriv: Array[RID] = []
 var _sets: Array[RID] = []
 var _read := {}
+var _disposed_rt := false
 
 func _init(f: OceanField) -> void:
 	field = f
@@ -83,20 +84,31 @@ static func _image(nn: int, fmt: int) -> RID:
 	return RDU.rd().texture_create(f, RDTextureView.new())
 
 func _init_rt(spectra: Array) -> void:
+	if _disposed_rt: return
 	_kernel = RDU.Kernel.new(SHADER)
 	if not _kernel.valid(): return
 	var f32 := RenderingDevice.DATA_FORMAT_R32G32B32A32_SFLOAT
 	for c in OceanField.CASCADES:
 		var nn := field.n[c]
-		_h0.append(_image(nn, f32)); _wk.append(_image(nn, f32))
-		_fa.append(_image(nn, f32)); _fb.append(_image(nn, f32))
-		_disp.append(_image(nn, f32)); _deriv.append(_image(nn, RDU.RGBA16F))
-		RDU.rd().texture_clear(_disp[c], Color(0, 0, 0, 0), 0, 1, 0, 1)
-		disp[c].texture_rd_rid = _disp[c]
-		deriv[c].texture_rd_rid = _deriv[c]
-		var uniforms: Array[RDUniform] = [RDU.u_image(0, _h0[c]), RDU.u_image(1, _wk[c]), RDU.u_image(2, _fa[c]),
-			RDU.u_image(3, _fb[c]), RDU.u_image(4, _disp[c]), RDU.u_image(5, _deriv[c])]
-		_sets.append(RDU.rd().uniform_set_create(uniforms, _kernel.shader, 0))
+		var r_h0 := _image(nn, f32); var r_wk := _image(nn, f32)
+		var r_fa := _image(nn, f32); var r_fb := _image(nn, f32)
+		var r_disp := _image(nn, f32); var r_deriv := _image(nn, RDU.RGBA16F)
+		_h0.append(r_h0); _wk.append(r_wk)
+		_fa.append(r_fa); _fb.append(r_fb)
+		_disp.append(r_disp); _deriv.append(r_deriv)
+		if not (r_h0.is_valid() and r_wk.is_valid() and r_fa.is_valid() and r_fb.is_valid() and r_disp.is_valid() and r_deriv.is_valid()):
+			_free_rt()
+			return
+		var uniforms: Array[RDUniform] = [RDU.u_image(0, r_h0), RDU.u_image(1, r_wk), RDU.u_image(2, r_fa),
+			RDU.u_image(3, r_fb), RDU.u_image(4, r_disp), RDU.u_image(5, r_deriv)]
+		var uset := RDU.rd().uniform_set_create(uniforms, _kernel.shader, 0)
+		_sets.append(uset)
+		if not uset.is_valid():
+			_free_rt()
+			return
+		RDU.rd().texture_clear(r_disp, Color(0, 0, 0, 0), 0, 1, 0, 1)
+		disp[c].texture_rd_rid = r_disp
+		deriv[c].texture_rd_rid = r_deriv
 	_upload_rt(spectra)
 	ready = true
 
@@ -132,10 +144,16 @@ func _read_rt(c: int) -> void:
 	_read[c] = RDU.rd().texture_get_data(_disp[c], 0).to_float32_array()
 
 func _free_rt() -> void:
+	_disposed_rt = true
+	ready = false
 	for c in disp.size():
 		disp[c].texture_rd_rid = RID()
 		deriv[c].texture_rd_rid = RID()
-	for list in [_sets, _h0, _wk, _fa, _fb, _disp, _deriv]:
+	var dev := RDU.rd()
+	for r in _sets:
+		if r.is_valid() and dev.uniform_set_is_valid(r): dev.free_rid(r)
+	_sets.clear()
+	for list in [_h0, _wk, _fa, _fb, _disp, _deriv]:
 		for r in list: RDU.free_rid(r)
 		list.clear()
 	if _kernel != null: _kernel.release()

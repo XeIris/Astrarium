@@ -31,6 +31,7 @@ var _cell_mask := RID()
 var _cluster_idx := RID()
 var _cell_mask_tex := Texture2DRD.new()
 var _cluster_idx_tex := Texture2DRD.new()
+var _released := false
 
 ## `parent` must render after the cache: a child viewport is drawn before its parent.
 ## `users` are the sky materials that sample the diffuse cache; `accel_users` also receive
@@ -62,25 +63,33 @@ func _init(parent: SubViewport, users: Array, accel_users: Array = []) -> void:
 	RenderingServer.call_on_render_thread(_build_accel_rt)
 
 func _build_accel_rt() -> void:
-	if not RDU.available(): return
+	if not RDU.available() or _released: return
 	var dev := RDU.rd()
 	_cell_mask = RDU.make_tex(1536, 1024, RenderingDevice.DATA_FORMAT_R8G8B8A8_UNORM)
 	_cluster_idx = RDU.make_tex(768, 256, RenderingDevice.DATA_FORMAT_R8G8B8A8_UNORM)
 	var gen := RDU.Kernel.new("res://shaders/sky/sky_accel_build.glsl")
 	if gen.valid() and _cell_mask.is_valid() and _cluster_idx.is_valid():
 		var us := dev.uniform_set_create([RDU.u_image(0, _cell_mask), RDU.u_image(1, _cluster_idx)], gen.shader, 0)
-		var cl := dev.compute_list_begin()
-		dev.compute_list_bind_compute_pipeline(cl, gen.pipeline)
-		dev.compute_list_bind_uniform_set(cl, us, 0)
-		dev.compute_list_dispatch(cl, 192, 128, 1)
-		dev.compute_list_end()
-		dev.free_rid(us)
-		_cell_mask_tex.texture_rd_rid = _cell_mask
-		_cluster_idx_tex.texture_rd_rid = _cluster_idx
-		call_deferred("_bind_accel")
+		if us.is_valid():
+			var cl := dev.compute_list_begin()
+			dev.compute_list_bind_compute_pipeline(cl, gen.pipeline)
+			dev.compute_list_bind_uniform_set(cl, us, 0)
+			dev.compute_list_dispatch(cl, 192, 128, 1)
+			dev.compute_list_end()
+			dev.free_rid(us)
+			_cell_mask_tex.texture_rd_rid = _cell_mask
+			_cluster_idx_tex.texture_rd_rid = _cluster_idx
+			call_deferred("_bind_accel")
+		else:
+			RDU.free_rid(_cell_mask); RDU.free_rid(_cluster_idx)
+			_cell_mask = RID(); _cluster_idx = RID()
+	else:
+		RDU.free_rid(_cell_mask); RDU.free_rid(_cluster_idx)
+		_cell_mask = RID(); _cluster_idx = RID()
 	gen.release()
 
 func _bind_accel() -> void:
+	if _released: return
 	for m in _accel_users:
 		if m != null:
 			(m as ShaderMaterial).set_shader_parameter("uSkyCellMask", _cell_mask_tex)
@@ -88,6 +97,7 @@ func _bind_accel() -> void:
 			(m as ShaderMaterial).set_shader_parameter("uSkyMaskReady", true)
 
 func release() -> void:
+	_released = true
 	RenderingServer.call_on_render_thread(func():
 		_cell_mask_tex.texture_rd_rid = RID()
 		_cluster_idx_tex.texture_rd_rid = RID()

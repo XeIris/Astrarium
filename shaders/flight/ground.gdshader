@@ -279,9 +279,9 @@ void fragment() {
 			float hf = (radius - base_r) * inv_thick;
 			if (hf > 0.0 && hf < 1.0) {
 				vec3 q = q0 + sun_p * t;
-				float cov = cloud_coverage_lfp(pp, q, radius, -40.0);
+				float cov = cloud_coverage_q(pp, q, radius);
 				if (cov > 0.0)
-					od += cloud_density_cov_s(q, s0 + s_sun * t, hf, 0.0, 0.0, -40.0, cov) * ds;
+					od += cloud_density_cov_s(q, s0 + s_sun * t, hf, 0.0, 0.0, cov) * ds;
 			}
 		}
 		// direct beam, or what diffuses through (two-stream, as the cloud pass)

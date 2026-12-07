@@ -23,15 +23,24 @@ uniform vec3 uExt = vec3(0.748, 1.0, 1.324);
 // galaxylookcheck only: no light nearer than this.
 uniform float uInner = 0.0;
 #ifdef CAT_MAP
-// Real far stars' light seen from the Sun, padded by one wrapped longitude column on each side
-// so hardware linear filtering wraps longitude and clamps latitude.
-uniform sampler2D uCatMap : filter_linear, repeat_disable;
-uniform float uCatW = 256.0;
+// Real far stars' light seen from the Sun (sim/galaxy/gal_neighbourhood.gd): read with
+// texelFetch so RGB32F never relies on float32 linear filtering, wrapped in longitude and clamped in latitude.
+uniform sampler2D uCatMap : filter_nearest, repeat_disable;
 uniform mat3 uSunBasis = mat3(1.0);
 uniform float uCatGain = 0.0;
 
 vec3 cat_map(vec2 uv) {
-	return textureLod(uCatMap, vec2((uv.x * uCatW + 1.0) / (uCatW + 2.0), uv.y), 0.0).rgb;
+	ivec2 size = textureSize(uCatMap, 0);
+	vec2 p = uv * vec2(size) - 0.5;
+	vec2 f = p - floor(p);
+	int x0 = int(floor(p.x));
+	x0 = ((x0 % size.x) + size.x) % size.x;
+	int x1 = (x0 + 1) % size.x;
+	int y0 = clamp(int(floor(p.y)), 0, size.y - 1);
+	int y1 = clamp(int(floor(p.y)) + 1, 0, size.y - 1);
+	vec3 a = mix(texelFetch(uCatMap, ivec2(x0, y0), 0).rgb, texelFetch(uCatMap, ivec2(x1, y0), 0).rgb, f.x);
+	vec3 b = mix(texelFetch(uCatMap, ivec2(x0, y1), 0).rgb, texelFetch(uCatMap, ivec2(x1, y1), 0).rgb, f.x);
+	return mix(a, b, f.y);
 }
 #endif
 // The thinnest dust layer's scale height (kpc); large where there is none thinner.
@@ -63,12 +72,13 @@ vec2 sphere_hit(vec3 o, vec3 d, float r) {
 }
 
 // Light through a step of optical depth kd (V-band), using precomputed invExt = 1/uExt.
-vec3 even_step_kd(mediump float kd, mediump vec3 invExt, inout mediump vec3 trans) {
+// Kept in full float32: FP16 overflows invExt/kd and rounds exp(-kc) to 1.0 on thin dust.
+vec3 even_step_kd(float kd, vec3 invExt, inout vec3 trans) {
 	if (kd <= 1e-6) return trans;
-	mediump vec3 kc = kd * uExt;
-	mediump vec3 t_next = trans * exp(-kc);
-	mediump vec3 inv_kc = invExt / kd;
-	mediump vec3 a = mix(trans * (vec3(1.0) - 0.5 * kc), (trans - t_next) * inv_kc, step(vec3(1e-4), kc));
+	vec3 kc = kd * uExt;
+	vec3 t_next = trans * exp(-kc);
+	vec3 inv_kc = invExt / kd;
+	vec3 a = mix(trans * (vec3(1.0) - 0.5 * kc), (trans - t_next) * inv_kc, step(vec3(1e-4), kc));
 	trans = t_next;
 	return a;
 }
@@ -81,8 +91,8 @@ vec3 march_disc(vec3 o, vec3 d, float t0, float t1, float tc, float sc, float ji
 	const bool ld = false;
 #endif
 	vec3 acc = vec3(0.0);
-	mediump float tau = 0.0;
-	mediump vec3 trans = vec3(1.0);
+	float tau = 0.0;
+	vec3 trans = vec3(1.0);
 	float tm = clamp(uRes, t0, t1);
 	float dn = (tm - t0) / float(N_NEAR);
 	int ks = 0;
@@ -118,7 +128,7 @@ vec3 march_disc(vec3 o, vec3 d, float t0, float t1, float tc, float sc, float ji
 	const float ism_d = 1.0;
 #endif
 	float ref_ratio = du > 0.0 ? du_ref / du : 0.0;
-	mediump vec3 invExt = 1.0 / uExt;
+	vec3 invExt = 1.0 / uExt;
 	float ea = exp(u0 + jit * du);
 	float iea = 1.0 / ea;
 	float ea_step = exp(du);
@@ -245,8 +255,10 @@ vec3 march_disc(vec3 o, vec3 d, float t0, float t1, float tc, float sc, float ji
 		}
 #endif
 #elif defined(MAP_DISC)
-		vec2 q = o_arm + d_arm * t;
-		if (q.x > 0.0 && q.y > 0.0 && q.x < 1.0 && q.y < 1.0) m = textureLod(uArmMap, q, 0.0).rgb;
+		if (uYoung.w >= 0.5) {
+			vec2 q = o_arm + d_arm * t;
+			if (q.x > 0.0 && q.y > 0.0 && q.x < 1.0 && q.y < 1.0) m = textureLod(uArmMap, q, 0.0).rgb;
+		}
 		float jd = max(uDiscMap.x * m.b * exp(-ay / uDiscMap.y) / (2.0 * uDiscMap.y), 0.0) * smoothstep(uEdge, 0.8 * uEdge, R);
 		float env = gal_envelope(R);
 		float jy = uYoung.x > 0.0 ? uYoung.x * env * m.r * exp(-ay / uYoung.y) / (2.0 * uYoung.y) : 0.0;
@@ -302,7 +314,7 @@ vec3 march_disc(vec3 o, vec3 d, float t0, float t1, float tc, float sc, float ji
 		float in_mask = step(uInner, t);
 		float near = (t < uRes ? faint : 1.0) * in_mask;
 		float kd = kk * ds;
-		mediump vec3 att = even_step_kd(kd, invExt, trans);
+		vec3 att = even_step_kd(kd, invExt, trans);
 		acc += (jd * near * uDiscCol + jy * ism.y * in_mask * uYoungCol) * ds * att;
 		tau += kd;
 	}
@@ -328,7 +340,7 @@ vec3 march_sphere(vec3 o, vec3 d, float t0, float t1, float tc, float sc, float 
 	float k_bar = inv_bz * inv_bw;
 	// A flattened power-cutoff bulge (c/a = 0.26 in the Milky Way) is < 1e-7 past 4*rc in bar frame.
 	float max_r2 = uSphere.x < 0.5 ? 16.0 * uSphere.w * uSphere.w : 1e30;
-	float inv_rc2 = 1.0 / (uSphere.w * uSphere.w);
+	float inv_rc2 = uSphere.x < 0.5 ? 1.0 / (uSphere.w * uSphere.w) : 0.0;
 	if (uSphere.x < 0.5) {
 		float disc_e = 0.25 * two_ob_db * two_ob_db - db2 * (ob2 - max_r2);
 		if (disc_e <= 0.0) return vec3(0.0);

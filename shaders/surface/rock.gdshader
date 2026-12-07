@@ -141,7 +141,8 @@ float sample_vis_grid(sampler2D tex, float half_m, vec2 en) {
 	return textureLod(tex, uv * (1.0 - inv_n) + 0.5 * inv_n, 0.0).r;
 }
 
-float sample_shadow_map(vec2 en) {
+float sample_shadow_map(vec2 en, vec3 sun) {
+	if (sun.y <= -uSunAng) return 0.0;
 	float edge = max(abs(en.x), abs(en.y));
 	if (edge >= uFarHalf) return 1.0;
 	if (edge < uNearHalf * 0.9) return sample_vis_grid(uNearVis, uNearHalf, en);
@@ -162,8 +163,9 @@ void vertex() {
 	vSitePos = inv_site * inst_world;
 	mat3 normal_world = transpose(inverse(mat3(MODEL_MATRIX)));
 	vSiteNormal = normalize(inv_site * (normal_world * NORMAL));
-	vSunVis = uShadowMap > 0.5 ? sample_shadow_map(vec2(-vSitePos.x, vSitePos.z))
-		: rock_terrain_vis(vSitePos, normalize(uSunDir));
+	vec3 sun = normalize(uSunDir);
+	vSunVis = uShadowMap > 0.5 ? sample_shadow_map(vec2(-vSitePos.x, vSitePos.z), sun)
+		: rock_terrain_vis(vSitePos, sun);
 }
 
 void fragment() {

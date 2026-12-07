@@ -74,6 +74,8 @@ class Kernel:
 	func release() -> void:
 		RDU.free_rid(pipeline)
 		RDU.free_rid(shader)
+		pipeline = RID()
+		shader = RID()
 
 static func u_image(binding: int, tex: RID) -> RDUniform:
 	var u := RDUniform.new()
@@ -117,6 +119,8 @@ static func dispatch(k: Kernel, uniforms: Array[RDUniform], w: int, h: int,
 	var dev := rd()
 	if profiling: dev.capture_timestamp("astrarium:start:" + k.path)
 	var us := UniformSetCacheRD.get_cache(k.shader, 0, uniforms) if cache_uniforms else dev.uniform_set_create(uniforms, k.shader, 0)
+	if not us.is_valid():
+		return
 	var cl := dev.compute_list_begin()
 	dev.compute_list_bind_compute_pipeline(cl, specialized if specialized.is_valid() else k.pipeline)
 	dev.compute_list_bind_uniform_set(cl, us, 0)

@@ -257,9 +257,9 @@ float gal_dust_joined(vec3 mid, vec3 dir, float dist, float foot) {
 // the dust gathered into sheets at the field's zeros, the young light log-normal. uISMOct[o] is octave o's
 // sheet contrast (0: none), uISMYoung its young log-amplitude, uISMLam its longest wavelength
 // (kpc), uISMM its turn and scale into the field (two columns) and uISMOff its offset;
-// uISMTurn's row o is its turn back (rad) on 64 radii from 0 to uISMTurnR.
+// uISMTurn's row o is its turn back (rad) on 64 radii from 0 to uISMTurnR, read by hand.
 uniform sampler2D uISM : filter_linear, repeat_enable;
-uniform sampler2D uISMTurn : filter_linear, repeat_disable;
+uniform sampler2D uISMTurn : filter_nearest, repeat_disable;
 uniform float uISMOct[9];
 uniform float uISMYoung[9];
 uniform float uISMLam[9];
@@ -339,8 +339,9 @@ float gal_feather(vec2 q, float foot) {
 vec2 gal_ism(vec3 p, float foot) {
 	if (uISMOct[0] <= 0.0) return vec2(1.0);
 	vec3 q = vec3(p.x * uArmRot.x + p.z * uArmRot.y, p.y, p.z * uArmRot.x - p.x * uArmRot.y);
-	// Hardware linear interpolation along row o's texel centres (64 radii, 9 octave rows).
-	float turn_u = (clamp(length(q.xz) / uISMTurnR, 0.0, 1.0) * 63.0 + 0.5) * (1.0 / 64.0);
+	float x = clamp(length(q.xz) / uISMTurnR, 0.0, 1.0) * 63.0;
+	int i = min(int(x), 62);
+	float f = x - float(i);
 	float ld = 0.0;
 	float ly = 0.0;
 	float foot8 = 8.0 * foot;
@@ -350,7 +351,7 @@ vec2 gal_ism(vec3 p, float foot) {
 		float b = uISMOct[o] * w;
 		float a = uISMYoung[o] * w;
 		// Where this gas was an eddy lifetime ago.
-		float ang = -textureLod(uISMTurn, vec2(turn_u, (float(o) + 0.5) * (1.0 / 9.0)), 0.0).r;
+		float ang = -mix(texelFetch(uISMTurn, ivec2(i, o), 0).r, texelFetch(uISMTurn, ivec2(i + 1, o), 0).r, f);
 		float ca = cos(ang);
 		float sa = sin(ang);
 		vec2 h = vec2(q.x * ca - q.z * sa, q.x * sa + q.z * ca);
@@ -369,47 +370,3 @@ float gal_ism_dust(float m) {
 	return 1.0 + uISMLayer.x * (m - 1.0);
 }
 #endif
-
-
-// Disc light, young light and V optical depth per kpc at p, from one map lookup (the
-// glow's march; gal_disc_j, gal_young_j and gal_dust give the same apart). With `dust` false the
-// optical depth is left at zero, for a step whose dust is the measured map's alone. dtau is the
-// model's dust, whole; dgrid the measured grid's, read over the step's length `foot` and already
-// times its weight wgrid, which the caller takes from the model's share.
-void gal_disc_sample(vec3 p, float foot, out float jd, out float jy, out float dtau, out float dgrid, out float wgrid, bool dust) {
-	vec3 m = gal_arm_map3(p);
-	float R2 = p.x * p.x + p.z * p.z;
-	float R = sqrt(R2);
-	if (uDiscMap.x > 0.0) {
-		jd = uDiscMap.x * m.b * exp(-abs(p.y) / uDiscMap.y) / (2.0 * uDiscMap.y);
-	} else {
-		float a = uDisc.y;
-		float zb2 = p.y * p.y + uDisc.z * uDisc.z;
-		float zb = sqrt(zb2);
-		float s = a + zb;
-		float q = R2 + s * s;
-		jd = uDisc.x * (a * R2 + (a + 3.0 * zb) * s * s) * inversesqrt(q) / (q * q * zb2 * zb);
-	}
-	if (uSpiral.x > 0.0) jd += uSpiral.x * m.b * gal_sech2(p.y / uSpiral.w);
-	jd = max(jd, 0.0) * smoothstep(uEdge, 0.8 * uEdge, R);
-	float env = gal_envelope(R);
-	jy = uYoung.x > 0.0 ? uYoung.x * env * m.r * exp(-abs(p.y) / uYoung.y) / (2.0 * uYoung.y) : 0.0;
-	dtau = 0.0;
-	dgrid = 0.0;
-	wgrid = 0.0;
-	if (!dust) return;
-	if (uDustMap.x > 0.0) dtau = uDustMap.x * m.g * exp(-abs(p.y) / uDustMap.y) / (2.0 * uDustMap.y);
-	if (uDust.x > 0.0) {
-		float hd = uDust.z + (R > uDustB.x ? uDust.w * (R - uDustB.x) : 0.0);
-		dtau = uDust.x * env * gal_sech2(p.y / hd);
-		if (uDustArm.x > 0.0) {
-			float dr = R - uDustB.z;
-			float ha = uDustB.y + (dr > 0.0 ? uDustB.w * dr * dr : 0.0);
-			float yha = p.y / ha;
-			dtau += uDustArm.x * m.g * exp(-yha * yha);
-		}
-	}
-	dtau += gal_rings(R, p.y);
-	float g = gal_ld3(p, foot, wgrid);
-	dgrid = g * wgrid;
-}

@@ -337,7 +337,7 @@ float sky_cellWeight(vec2 fc){
 // of a ray at fractional cell position f. The equiangular map spans at least π/6
 // radians per grid unit (its smallest singular value, at a face corner); 0.9 covers
 // chord and tangent-projection slack. Skipped cells only held rejected sources.
-ivec4 sky_neighbours(vec2 f, vec2 fc, float cells, float reach){
+ivec4 sky_neighbours(vec2 f, float cells, float reach){
 	if (uSkyExhaustive) return ivec4(-1, -1, 1, 1);
 	float span = reach * cells * (3.0 / SKY_PI) / 0.9;
 	return ivec4(f.x < span ? -1 : 0, f.y < span ? -1 : 0,
@@ -389,8 +389,10 @@ float sky_spike(vec2 p){
 const float SKY_GRID_BOUND2 = (6.0 / SKY_PI) * (6.0 / SKY_PI) / (0.82 * 0.82);
 
 // Fine and coarse grid-coordinate radii covered by uSkyCellMask (must match sky_accel_build.glsl).
-const float SKY_MASK_R2 = 0.010 * 0.010;
-const float SKY_MASK_R2_COARSE = 0.12 * 0.12;
+const float SKY_MASK_R = 0.010;
+const float SKY_MASK_R2 = SKY_MASK_R * SKY_MASK_R;
+const float SKY_MASK_R_COARSE = 0.12;
+const float SKY_MASK_R2_COARSE = SKY_MASK_R_COARSE * SKY_MASK_R_COARSE;
 
 void sky_clusterCell(vec3 dir, float face, vec2 g, vec2 cell, vec2 cc,
                      bool isOpen, float invCells, float baseRad, float seed,
@@ -520,7 +522,7 @@ float sky_galaxies(vec3 dir, float face, vec2 fc, vec2 g, float w2){
 	vec2 cell = floor(cellPos);
 	// The widest galaxy (2.82e-3 rad) bounds the r2 > 30 sig2 reject below.
 	float maxRad = sqrt(30.0) * max(2.82e-3, pixSig);
-	ivec4 nb = sky_neighbours(cellPos - cell, fc, cells, maxRad);
+	ivec4 nb = sky_neighbours(cellPos - cell, cells, maxRad);
 	float gridMax2 = maxRad * maxRad * SKY_GRID_BOUND2;
 	float acceptLim = 0.30 * uGalaxies;
 
@@ -558,7 +560,7 @@ float sky_compact(vec3 dir, vec3 ddx, vec3 ddy, float ga, float gb, float gc,
 	float acc = 0.0;
 	vec2 cellPos = (g * 0.5 + 0.5) * cells;
 	vec2 cell = floor(cellPos);
-	ivec4 nb = sky_neighbours(cellPos - cell, fc, cells, reach);
+	ivec4 nb = sky_neighbours(cellPos - cell, cells, reach);
 	float maxAccept = accept * (1.0 + SKY_THICK_STRENGTH * plane);
 	float deltaMax2 = 400.0 * w2 * uPsfPx * uPsfPx;
 	float gridMax2 = reach * reach * SKY_GRID_BOUND2;
@@ -602,7 +604,7 @@ float sky_snr(vec3 dir, float face, vec2 fc, vec2 g, float w2){
 	vec2 cellPos = (g * 0.5 + 0.5) * cells;
 	vec2 cell = floor(cellPos);
 	// Beyond e^2 = 40, exp(-20) = 2e-9, well below 8-bit / HDR log stretch noise.
-	ivec4 nb = sky_neighbours(cellPos - cell, fc, cells, 0.055 + sqrt(40.0) * maxThick);
+	ivec4 nb = sky_neighbours(cellPos - cell, cells, 0.055 + sqrt(40.0) * maxThick);
 
 	for (int oy = nb.y; oy <= nb.w; oy++) {
 		for (int ox = nb.x; ox <= nb.z; ox++) {
@@ -848,7 +850,7 @@ vec3 skyRadianceD(vec3 dir, vec3 ddx_in, vec3 ddy_in, float D){
 			if (diffuseMix < 0.999 && (starBits & (1u << uint(t))) != 0u) {
 				vec2 cellPos = (g * 0.5 + 0.5) * cells;
 				vec2 cell = floor(cellPos);
-				ivec4 nb = sky_neighbours(cellPos - cell, fc, cells, reach);
+				ivec4 nb = sky_neighbours(cellPos - cell, cells, reach);
 				float keyZ = face * 64.0 + tier * 7.31;
 				float pointGain = uStarGain * (1.0 - diffuseMix) * invW2;
 				bool hasSpike = t == 0;

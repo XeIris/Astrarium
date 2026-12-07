@@ -16,6 +16,7 @@ const UNIFORM_BYTES := (28 + 2 + 4) * 16
 
 var color := Texture2DRD.new()
 var clip := Texture2DRD.new()
+var failed := false
 
 var _input := Vector2i.ZERO
 var _target := Vector2i.ZERO
@@ -47,8 +48,9 @@ func prepare(mat: ShaderMaterial, viewport: SubViewport, camera: Camera3D) -> vo
 	var idx := 0
 	for param in PARAMS:
 		var value: Variant = mat.get_shader_parameter(param)
-		if value is Basis:
-			var b := value as Basis
+		if param == &"uLocalToPlanet":
+			# Always reserve 3 vec4 columns even if uLocalToPlanet has not been bound yet.
+			var b: Basis = value if value is Basis else Basis.IDENTITY
 			for i in 3:
 				var column: Vector3 = b[i]
 				values[idx] = column.x; values[idx + 1] = column.y; values[idx + 2] = column.z
@@ -58,7 +60,7 @@ func prepare(mat: ShaderMaterial, viewport: SubViewport, camera: Camera3D) -> vo
 			values[idx] = v.x; values[idx + 1] = v.y; values[idx + 2] = v.z
 			idx += 4
 		else:
-			values[idx] = float(value)
+			values[idx] = float(value) if value != null else 0.0
 			idx += 4
 	var noise: Array[Texture3D] = []
 	for param in NOISE:
@@ -67,13 +69,16 @@ func prepare(mat: ShaderMaterial, viewport: SubViewport, camera: Camera3D) -> vo
 		_prepare_rt.bind(input, values, noise, Vector2(camera.near, camera.far)))
 
 func _prepare_rt(input: Vector2i, values: PackedFloat32Array, noise: Array[Texture3D], planes: Vector2) -> void:
+	if failed: return
 	_input = input
 	_values = values
 	_noise = noise
 	_planes = planes
 	if _march == null:
 		_march = RDU.Kernel.new(SHADER)
-		if not _march.valid(): return
+		if not _march.valid():
+			failed = true
+			return
 		var sampler := RDSamplerState.new()
 		_depth_sampler = RDU.rd().sampler_create(sampler)
 		sampler.mag_filter = RenderingDevice.SAMPLER_FILTER_LINEAR
@@ -84,6 +89,10 @@ func _prepare_rt(input: Vector2i, values: PackedFloat32Array, noise: Array[Textu
 		sampler.repeat_w = RenderingDevice.SAMPLER_REPEAT_MODE_REPEAT
 		_noise_sampler = RDU.rd().sampler_create(sampler)
 		_ubo = RDU.rd().uniform_buffer_create(UNIFORM_BYTES)
+		if not (_depth_sampler.is_valid() and _noise_sampler.is_valid() and _ubo.is_valid()):
+			release_rt()
+			failed = true
+			return
 	if not _march.valid(): return
 	var target := (input + Vector2i.ONE) / 2
 	if target == _target: return
@@ -153,11 +162,13 @@ func _render_callback(_type: int, data: RenderData) -> void:
 	var bytes := _values.to_byte_array()
 	RDU.rd().buffer_update(_ubo, 0, bytes.size(), bytes)
 	var dev := RDU.rd()
+	if RDU.profiling: dev.capture_timestamp("astrarium:start:" + _march.path)
 	var cl := dev.compute_list_begin()
 	dev.compute_list_bind_compute_pipeline(cl, _march.pipeline)
 	dev.compute_list_bind_uniform_set(cl, _set, 0)
 	dev.compute_list_dispatch(cl, ceili(float(_target.x) / 8.0), ceili(float(_target.y) / 4.0), 1)
 	dev.compute_list_end()
+	if RDU.profiling: dev.capture_timestamp("astrarium:end:" + _march.path)
 
 # Godot frees a uniform set with any texture it names (the depth buffer on a reconfigure,
 # a rebuilt noise volume), so the cached set may already be gone.
@@ -178,5 +189,11 @@ func release_rt() -> void:
 	for rid in [_color, _clip, _ubo, _depth_sampler, _noise_sampler]:
 		RDU.free_rid(rid)
 	if _march != null: _march.release()
+	_march = null
 	_color = RID()
 	_clip = RID()
+	_ubo = RID()
+	_depth_sampler = RID()
+	_noise_sampler = RID()
+	_input = Vector2i.ZERO
+	_target = Vector2i.ZERO

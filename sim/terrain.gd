@@ -43,8 +43,8 @@ static func terrain_uniforms(opts: VisualOpts) -> Dictionary:
 		"uArid": float(U.nz(opts.arid, 0.0)),
 	}
 
-# cloud_global_z is 3600 terms and a world's cover moves most frames, so a look that eases reads
-# this table. Probit z runs off to ±8 at 0 and 1 but is nearly linear in the logit of cover.
+# A world's cover moves most frames, so a look that eases reads this table instead of running
+# cloud_global_z's Newton solve. Probit z runs off to ±8 at 0 and 1 but is nearly linear in logit(cover).
 const _COVER_N := 128
 const _COVER_LOGIT := 9.0
 static var _cover_z := PackedFloat32Array()

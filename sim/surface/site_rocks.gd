@@ -169,7 +169,7 @@ func follow(e: float, n: float, over: float) -> void:
 			var dist := mid.distance_to(at)
 			if dist > OUTER_M: continue
 			var keep := 1.0 - smoothstep(OUTER_M * 0.65, OUTER_M, dist)
-			var dst: PackedFloat32Array = buf_near if dist <= NEAR_LOD_M else buf_far
+			var is_near := dist <= NEAR_LOD_M
 			# The nearer the eye, the smaller the classes drawn with the larger.
 			for which in range(mini(int(dist / OUTER_M * BANDS), BANDS - 1), BANDS):
 				var key := Vector3i(ci + di, cj + dj, which)
@@ -179,10 +179,14 @@ func follow(e: float, n: float, over: float) -> void:
 				var rolls: PackedFloat32Array = made[1]
 				if buf_near.size() + buf_far.size() + rows.size() > MAX * ROW: continue
 				if keep >= 1.0:
-					dst.append_array(rows)
+					if is_near: buf_near.append_array(rows)
+					else: buf_far.append_array(rows)
 					continue
 				for i in rolls.size():
-					if rolls[i] <= keep: dst.append_array(rows.slice(i * ROW, (i + 1) * ROW))
+					if rolls[i] <= keep:
+						var sl := rows.slice(i * ROW, (i + 1) * ROW)
+						if is_near: buf_near.append_array(sl)
+						else: buf_far.append_array(sl)
 	var mm := node.multimesh
 	mm.instance_count = buf_near.size() / ROW
 	if not buf_near.is_empty(): mm.buffer = buf_near

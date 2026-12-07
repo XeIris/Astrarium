@@ -359,7 +359,7 @@ func _build_glow(model: Dictionary) -> void:
 	box.size = Vector3(ext, h, ext) * 2.0
 	glow_mat = ShaderMaterial.new()
 	var local := String(model.key) == "milky_way" and GalNeighbourhood.available() and GalLocalDust.available()
-	var is_map := not disc_map.is_empty() and rings.is_empty() and dust.is_empty()
+	var is_map := not disc_map.is_empty() and rings.is_empty() and dust.is_empty() and sphere_tab.is_empty()
 	glow_mat.shader = GLOW_LOCAL_SHADER if local else (GLOW_MAP_SHADER if is_map else GLOW_SHADER)
 	_light_uniforms(model, glow_mat)
 	_glow_box = Vector3(ext, h, ext)
@@ -876,16 +876,7 @@ func apply_neighbourhood(baked: Dictionary) -> void:
 	catalogue.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	catalogue.custom_aabb = AABB(Vector3(-1e5, -1e5, -1e5), Vector3(2e5, 2e5, 2e5))
 	group.add_child(catalogue)
-	# Pad one wrapped longitude column on each side so hardware linear filtering wraps l and clamps b.
-	var src: Image = baked.map
-	var mw := src.get_width()
-	var mh := src.get_height()
-	var padded := Image.create_empty(mw + 2, mh, false, src.get_format())
-	padded.blit_rect(src, Rect2i(mw - 1, 0, 1, mh), Vector2i(0, 0))
-	padded.blit_rect(src, Rect2i(0, 0, mw, mh), Vector2i(1, 0))
-	padded.blit_rect(src, Rect2i(0, 0, 1, mh), Vector2i(mw + 1, 0))
-	glow_mat.set_shader_parameter("uCatMap", ImageTexture.create_from_image(padded))
-	glow_mat.set_shader_parameter("uCatW", float(mw))
+	glow_mat.set_shader_parameter("uCatMap", ImageTexture.create_from_image(baked.map))
 
 ## On the main thread: the measured dust around the Sun on the glow's and the stars' materials.
 func apply_local_dust(m: Dictionary) -> void:
@@ -944,8 +935,8 @@ func _sync_glow_shader(cam_local: Vector3) -> void:
 	var cat_on := has_sun and join_enabled and catalogue != null and show_stars and far_w > 0.0
 	var outside := absf(cam_local.y) > GalISM.OUTSIDE or absf(cam_local.x) > _glow_box.x \
 		or absf(cam_local.y) > _glow_box.y or absf(cam_local.z) > _glow_box.z
-	var analytic := disc_map.is_empty() and dust_map.is_empty() and rings.is_empty()
-	var is_map := not disc_map.is_empty() and rings.is_empty() and dust.is_empty()
+	var analytic := disc_map.is_empty() and dust_map.is_empty() and rings.is_empty() and sphere_tab.is_empty()
+	var is_map := not disc_map.is_empty() and rings.is_empty() and dust.is_empty() and sphere_tab.is_empty()
 	# Drop unused dust/ISM/catalogue/disc-model code per regime: dead branches still cost registers.
 	var want: Shader
 	if analytic and f >= 1.0 and not outside:

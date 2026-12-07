@@ -109,10 +109,10 @@ void fragment() {
 	vec2 at = vPlace.xz;
 	vec2 uv = vec2(-at.x, at.y) / (2.0 * uHeightsHalf) + 0.5;
 	bool inside = abs(uv.x - 0.5) < 0.5 && abs(uv.y - 0.5) < 0.5;
-	if (!inside && uOpen < 0.5) discard;
-	float bed = texture(uHeights, uv).r;
-	// Discarded only after uScreen's implicit-LOD sample: a GLSL discard ends the lane and leaves its
-	// quad's derivatives undefined along the shore. Ground in front already depth-rejects most of these.
+	// Defer both outside and dry discards until after uHeights and uScreen implicit-LOD samples
+	// so 2x2 quad derivatives stay defined along coasts and the height grid's rim.
+	bool outside = !inside && uOpen < 0.5;
+	float bed = texture(uHeights, clamp(uv, vec2(0.0), vec2(1.0))).r;
 	bool dry = bed > uTide + 0.5 && inside;
 
 	// In the site's own axes: in flight the site is turned to the local frame.
@@ -192,7 +192,7 @@ void fragment() {
 	float mean_rho = uScaleH * (1.0 - exp(-max(uCamLocal.y, 1.0) / uScaleH)) / max(uCamLocal.y, 1.0);
 	float fog = 1.0 - exp(-uDensity * dist * mean_rho);
 	col = mix(col, uHaze * uLight * clamp(uSunDir.y * 1.1 + 0.25, 0.02, 1.0), fog);
-	if (dry) discard;
+	if (dry || outside) discard;
 	ALBEDO = col;
 	ALPHA = 1.0;
 }

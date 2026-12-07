@@ -63,6 +63,7 @@ var metalfx := "off"
 var fast_clouds := false
 var _cloud_pass: FlightCloudPass
 var _sky_lut_pass: SkyLutPass
+var sky_lut_enabled := true
 var _local_sky_mat: ShaderMaterial
 var _local_sky_visible := false
 var _local_ground_visible := false
@@ -261,7 +262,8 @@ func set_metalfx(preset: String) -> void:
 	_sync_3d_scale()
 
 func prepare_clouds(mat: ShaderMaterial, visible_now: bool) -> void:
-	if not fast_clouds or not visible_now:
+	if not fast_clouds or not visible_now or not FlightCloudPass.available() \
+			or (_cloud_pass != null and _cloud_pass.failed):
 		if _cloud_pass != null: _cloud_pass.enabled = false
 		if mat.shader != FULL_CLOUD_SHADER: mat.shader = FULL_CLOUD_SHADER
 		return
@@ -278,12 +280,13 @@ func prepare_clouds(mat: ShaderMaterial, visible_now: bool) -> void:
 	_cloud_pass.enabled = true
 
 func prepare_sky_lut(mat: ShaderMaterial, visible_now: bool, ground_visible := false) -> void:
+	var mat_changed := _local_sky_mat != mat
 	_local_sky_mat = mat
 	_local_sky_visible = visible_now
 	_local_ground_visible = ground_visible
 	var phys: Variant = mat.get_shader_parameter("uPhysical")
 	var has_air: Variant = mat.get_shader_parameter("uHasAir")
-	var active := visible_now and RDU.available() \
+	var active := sky_lut_enabled and visible_now and RDU.available() \
 		and phys != null and float(phys) > 0.5 \
 		and (has_air == null or float(has_air) > 0.5)
 	if not active:
@@ -295,12 +298,15 @@ func prepare_sky_lut(mat: ShaderMaterial, visible_now: bool, ground_visible := f
 		var effects := local_cam.compositor.compositor_effects
 		effects.append(_sky_lut_pass)
 		local_cam.compositor.compositor_effects = effects
+		mat_changed = true
+	if mat_changed:
 		mat.set_shader_parameter("uSkyLut0", _sky_lut_pass.lut0)
 		mat.set_shader_parameter("uSkyLut1", _sky_lut_pass.lut1)
 		mat.set_shader_parameter("uSkyLutTv", _sky_lut_pass.tv)
 	if _sky_lut_pass.prepare(mat):
 		_sky_lut_pass.enabled = true
-		mat.set_shader_parameter("uSkyLut", 1.0)
+		# Keep the live march on frame 0 until the first LUT dispatch completes (avoids a black frame on failure).
+		mat.set_shader_parameter("uSkyLut", 1.0 if _sky_lut_pass.dispatched else 0.0)
 	else:
 		_sky_lut_pass.enabled = false
 		mat.set_shader_parameter("uSkyLut", 0.0)
@@ -349,6 +355,9 @@ func set_mode(m: int) -> void:
 	mode = m
 	if mode != Mode.FLIGHT:
 		_local_opaque = false
+		_local_sky_mat = null
+		_local_sky_visible = false
+		_local_ground_visible = false
 	_sync_update_modes()
 
 ## The space map covers the frame: nothing 3D needs drawing behind it.
@@ -398,8 +407,8 @@ func _sync_galaxy_glow() -> void:
 	if _glow_vp.size != size: _glow_vp.size = size
 
 func _is_local_opaque() -> bool:
-	# Daytime Earth sky + opaque ground cover 100% of local_vp (alpha == 1 everywhere),
-	# so compose.glsl multiplies scene_vp by 0 and both scene_vp and compose can be skipped.
+	# Daytime physical sky + opaque ground cover 100% of local_vp (alpha == 1 everywhere on
+	# the dome, including zenith), so scene_vp and compose.glsl can be skipped without loss.
 	if mode != Mode.FLIGHT or map_open or use_lens or postfx.band != Spectrum.VISIBLE_BAND:
 		return false
 	if _local_sky_mat == null or not _local_sky_visible or not _local_ground_visible:
@@ -412,23 +421,41 @@ func _is_local_opaque() -> bool:
 	if cover_max != null and float(cover_max) < 0.9999: return false
 	var moon_r: Variant = _local_sky_mat.get_shader_parameter("uMoonR")
 	if moon_r != null and float(moon_r) > 0.0: return false
-	var eye_v: Variant = _local_sky_mat.get_shader_parameter("uEye")
-	var eye := float(eye_v) if eye_v != null else 0.0
-	if eye >= 4000.0: return false
 	var sun_v: Variant = _local_sky_mat.get_shader_parameter("uSunDir")
 	if not (sun_v is Vector3): return false
 	var sun_y := (sun_v as Vector3).normalized().y
-	if sun_y <= 0.08: return false
-	if exp(-eye / 8000.0) * minf(sun_y * 3.5, 1.0) <= 0.30: return false
+	if sun_y < 0.32: return false
+	var eye_v: Variant = _local_sky_mat.get_shader_parameter("uEye")
+	var eye := maxf(float(eye_v) if eye_v != null else 0.0, 0.0)
+	var top_v: Variant = _local_sky_mat.get_shader_parameter("uTop")
+	var top := float(top_v) if top_v != null else 96000.0
+	if eye >= top: return false
+	var hr_v: Variant = _local_sky_mat.get_shader_parameter("uHR")
+	var hm_v: Variant = _local_sky_mat.get_shader_parameter("uHM")
+	var hr := float(hr_v) if hr_v != null else 8000.0
+	var hm := float(hm_v) if hm_v != null else 1200.0
 	var br_v: Variant = _local_sky_mat.get_shader_parameter("uBetaR")
+	var bme_v: Variant = _local_sky_mat.get_shader_parameter("uBetaMExt")
+	var bo_v: Variant = _local_sky_mat.get_shader_parameter("uBetaO")
 	if not (br_v is Vector3): return false
+	var br_b: float = (br_v as Vector3).z
+	var bme_b: float = (bme_v as Vector3).z if bme_v is Vector3 else 4.44e-6
+	var bo_b: float = (bo_v as Vector3).z if bo_v is Vector3 else 0.085e-6
 	var flux_v: Variant = _local_sky_mat.get_shader_parameter("uSkyFlux")
 	var exp_v: Variant = _local_sky_mat.get_shader_parameter("uSkyExposure")
 	var gain_v: Variant = _local_sky_mat.get_shader_parameter("uGain")
 	var flux := float(flux_v) if flux_v != null else 1.0
 	var sky_exp := float(exp_v) if exp_v != null else 1.0
-	var gain := float(gain_v) if gain_v != null else 10.0
-	return (br_v as Vector3).z * flux * sky_exp * gain > 2.0e-4
+	var gain := float(gain_v) if gain_v != null else 10.0223
+	# Closed-form zenith single-scatter Rayleigh alpha lower bound (ignoring Mie and multiple
+	# scattering, which add >= 1.5x at sun_y >= 0.32): >= 0.55 guarantees sky_dome ALPHA == 1.0
+	# across the entire dome with zero false positives on twilight, high altitude, or Mars.
+	var br_col := br_b * hr * (exp(-eye / hr) - exp(-top / hr))
+	var tau_b := br_b * hr * exp(-eye / hr) + bme_b * hm * exp(-eye / hm) + bo_b * 15000.0
+	if tau_b <= 1e-6: return false
+	var trans := exp(-tau_b) if sun_y >= 0.999 else (exp(-tau_b) - exp(-tau_b / sun_y)) / ((1.0 / sun_y - 1.0) * tau_b)
+	var single_zen_a := (3.0 / (16.0 * PI)) * br_col * trans * flux * sky_exp * gain * 6.0
+	return single_zen_a >= 0.55
 
 func _sync_update_modes() -> void:
 	var off := SubViewport.UPDATE_DISABLED
@@ -469,14 +496,14 @@ func prepare_frame(lens_params, t: float) -> void:
 	var g2 := grav * grav
 	sky_mat.set_shader_parameter("u_grav", grav)
 	var need_sky_lum := use_lens and postfx.band != Spectrum.VISIBLE_BAND \
-		and mode != Mode.MODEL and not map_open and RDU.available()
+		and mode != Mode.MODEL and not map_open and RDU.available() and not _sky_lum.failed
 	_sky_lum.enabled = need_sky_lum
 	var want_comp := _scene_comp if need_sky_lum else null
 	if scene_cam.compositor != want_comp:
 		scene_cam.compositor = want_comp
 	if need_sky_lum:
 		_sky_lum.prepare(render_size)
-	sky_temp_mat.set_shader_parameter("u_use_sky_lum", need_sky_lum)
+	sky_temp_mat.set_shader_parameter("u_use_sky_lum", need_sky_lum and _sky_lum.dispatched)
 	sky_temp_mat.set_shader_parameter("u_inv_beaming", 1.0 / (g2 * g2))
 	if use_lens and not map_open:
 		lens.dispatch(lens_params)
@@ -546,15 +573,20 @@ class LocalCoverage extends CompositorEffect:
 	func _render_callback(_type: int, data: RenderData) -> void:
 		# MetalFX returns opaque colour. Keep the resolved coverage at its input size.
 		var buffers := data.get_render_scene_buffers() as RenderSceneBuffersRD
+		if buffers == null: return
 		var source := buffers.get_color_layer(0)
 		var extent := buffers.get_internal_size()
+		if not source.is_valid(): return
 		if _copy == null:
 			_copy = RDU.Kernel.new("res://shaders/post/local_coverage.glsl")
 			_sampler = RDU.linear_sampler()
+		if not _copy.valid() or not _sampler.is_valid(): return
 		if size != extent:
 			clear_rt()
 			texture = RDU.make_tex(extent.x, extent.y, RenderingDevice.DATA_FORMAT_R16_SFLOAT)
+			if not texture.is_valid(): return
 			size = extent
+		if not texture.is_valid(): return
 		RDU.dispatch(_copy, [RDU.u_sampled(0, _sampler, source), RDU.u_image(1, texture)], size.x, size.y)
 
 	func clear_rt() -> void:
@@ -565,12 +597,16 @@ class LocalCoverage extends CompositorEffect:
 	func release_rt() -> void:
 		clear_rt()
 		RDU.free_rid(_sampler)
+		_sampler = RID()
 		if _copy != null: _copy.release()
+		_copy = null
 
 class SkyLuminance extends CompositorEffect:
 	var tex := Texture2DRD.new()
 	var texture := RID()
 	var size := Vector2i.ZERO
+	var dispatched := false
+	var failed := false
 	var _sampler := RID()
 	var _kernel: RDU.Kernel
 
@@ -583,13 +619,20 @@ class SkyLuminance extends CompositorEffect:
 		RenderingServer.call_on_render_thread(_prepare_rt.bind(extent))
 
 	func _prepare_rt(extent: Vector2i) -> void:
+		if failed: return
 		if _kernel == null:
 			_kernel = RDU.Kernel.new("res://shaders/sky/sky_lum.glsl")
 			_sampler = RDU.linear_sampler()
+			if not _kernel.valid() or not _sampler.is_valid():
+				release_rt()
+				failed = true
+				return
 		if size == extent and texture.is_valid():
 			return
 		var next := RDU.make_tex(extent.x, extent.y, RenderingDevice.DATA_FORMAT_R16_SFLOAT)
 		if not next.is_valid():
+			dispatched = false
+			failed = true
 			return
 		var old := texture
 		tex.texture_rd_rid = next
@@ -598,20 +641,24 @@ class SkyLuminance extends CompositorEffect:
 		RDU.free_rid(old)
 
 	func _render_callback(_type: int, data: RenderData) -> void:
+		if failed: return
 		var buffers := data.get_render_scene_buffers() as RenderSceneBuffersRD
 		if buffers == null: return
 		var source := buffers.get_color_layer(0)
 		var extent := buffers.get_internal_size()
 		if not source.is_valid(): return
 		_prepare_rt(extent)
-		if not texture.is_valid() or _kernel == null or not _kernel.valid(): return
+		if not texture.is_valid() or _kernel == null or not _kernel.valid() or not _sampler.is_valid(): return
 		RDU.dispatch(_kernel, [RDU.u_sampled(0, _sampler, source), RDU.u_image(1, texture)], size.x, size.y)
+		dispatched = true
 
 	func release_rt() -> void:
 		tex.texture_rd_rid = RID()
 		RDU.free_rid(texture)
 		texture = RID()
 		size = Vector2i.ZERO
+		dispatched = false
 		RDU.free_rid(_sampler)
 		_sampler = RID()
 		if _kernel != null: _kernel.release()
+		_kernel = null

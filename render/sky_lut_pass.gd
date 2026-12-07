@@ -23,6 +23,8 @@ var _ms_tex: Texture2D
 var _dirty := true
 var _last_values := PackedFloat32Array()
 var _last_ms_rid := RID()
+## Set on the render thread once the LUT has been populated by a real dispatch.
+var dispatched := false
 ## Set on the render thread when the kernel or its textures cannot be made; the sky then
 ## keeps its live march instead of sampling an empty LUT.
 var failed := false
@@ -67,10 +69,12 @@ func prepare(mat: ShaderMaterial) -> bool:
 		el_max = -acos(clampf((R + top) / maxf(R + h, 1.0), 0.0, 1.0))
 	mat.set_shader_parameter("uSkyLutRange", Vector4(el_hor, el_max, float(LUT_W), float(LUT_H)))
 
+	# sky_lut.glsl is azimuthally symmetric (reads only sun.y), so keep x/z zero to avoid
+	# rebuilding on pure azimuth turns.
 	var values := PackedFloat32Array([
 		R, h, top, hr,
 		hm, msn, el_hor, el_max,
-		sun.x, sun.y, sun.z, 0.0,
+		0.0, sun.y, 0.0, 0.0,
 		br.x, br.y, br.z, 0.0,
 		bm.x, bm.y, bm.z, 0.0,
 		bme.x, bme.y, bme.z, 0.0,
@@ -81,6 +85,7 @@ func prepare(mat: ShaderMaterial) -> bool:
 	return true
 
 func _prepare_rt(values: PackedFloat32Array, ms: Texture2D) -> void:
+	if failed: return
 	if _kernel == null:
 		_kernel = RDU.Kernel.new(SHADER)
 		if not _kernel.valid():
@@ -91,7 +96,7 @@ func _prepare_rt(values: PackedFloat32Array, ms: Texture2D) -> void:
 		_lut0 = RDU.make_tex(LUT_W, LUT_H, RDU.RGBA16F)
 		_lut1 = RDU.make_tex(LUT_W, LUT_H, RDU.RGBA16F)
 		_tv = RDU.make_tex(1, LUT_H, RDU.RGBA16F)
-		if not _lut0.is_valid() or not _lut1.is_valid() or not _tv.is_valid():
+		if not (_ms_sampler.is_valid() and _ubo.is_valid() and _lut0.is_valid() and _lut1.is_valid() and _tv.is_valid()):
 			release_rt()
 			failed = true
 			return
@@ -107,7 +112,7 @@ func _prepare_rt(values: PackedFloat32Array, ms: Texture2D) -> void:
 		_dirty = true
 
 func _render_callback(_type: int, _data: RenderData) -> void:
-	if not _dirty or _kernel == null or not _kernel.valid() or not _lut0.is_valid(): return
+	if not _dirty or failed or _kernel == null or not _kernel.valid() or not _lut0.is_valid(): return
 	if _ms_tex == null or _values.size() != 32: return
 	var ms_rid := RenderingServer.texture_get_rd_texture(_ms_tex.get_rid())
 	if not ms_rid.is_valid(): return
@@ -124,6 +129,7 @@ func _render_callback(_type: int, _data: RenderData) -> void:
 	_last_values = _values.duplicate()
 	_last_ms_rid = ms_rid
 	_dirty = false
+	dispatched = true
 
 func release_rt() -> void:
 	lut0.texture_rd_rid = RID()
@@ -137,3 +143,4 @@ func release_rt() -> void:
 	_last_values.clear()
 	_last_ms_rid = RID()
 	_dirty = true
+	dispatched = false

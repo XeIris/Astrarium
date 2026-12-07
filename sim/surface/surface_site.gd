@@ -363,9 +363,8 @@ func _set_ground_uniforms() -> void:
 		_shadow_gpu = SurfaceShadowGPU.new(_near_h_tex, _far_h_tex, float(grids[0].half), float(grids[1].half), relief.radius_m, top + 50.0)
 		_mat.set_shader_parameter("uNearVis", _shadow_gpu.near_tex)
 		_mat.set_shader_parameter("uFarVis", _shadow_gpu.far_tex)
-		_mat.set_shader_parameter("uShadowMap", 1.0)
-	else:
-		_mat.set_shader_parameter("uShadowMap", 0.0)
+	# Keep the inline march active until the first GPU dispatch populates both maps.
+	_mat.set_shader_parameter("uShadowMap", 0.0)
 	if relief.hurst > 0.0 and relief.stats.has("cell_roughness_m"):
 		_mat.set_shader_parameter("uRoughCell", float(relief.stats.cell_roughness_m))
 		_mat.set_shader_parameter("uCellM", float(relief.stats.cell_m))
@@ -600,7 +599,11 @@ func light_terrain(sun_l: Vector3, eye_y: float, cover: float, sun_ang := 0.0046
 	var ang := maxf(sun_ang, 1e-4)
 	if _shadow_gpu != null:
 		if _shadow_gpu.failed: _drop_shadow_map()
-		else: _shadow_gpu.update(sun_l, ang)
+		else:
+			_shadow_gpu.update(sun_l, ang)
+			var use_map := 1.0 if _shadow_gpu.dispatched else 0.0
+			_mat.set_shader_parameter("uShadowMap", use_map)
+			if rocks != null and rocks.material != null: rocks.material.set_shader_parameter("uShadowMap", use_map)
 	_mat.set_shader_parameter("uSunDir", sun_l)
 	_mat.set_shader_parameter("uSunAng", ang)
 	_mat.set_shader_parameter("uEye", maxf(eye_y - patch_y, 1.0))
