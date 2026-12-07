@@ -54,7 +54,9 @@ static void edd_int_worker(void *arg, size_t wid) {
 		}
 #endif
 		for (; j < n - 1; j++) {
-			sum += g2[j] * (__builtin_sqrt(jmax(e - psi[j + 1], 0.0)) - __builtin_sqrt(jmax(e - psi[j], 0.0)));
+			double d1 = e - psi[j + 1];
+			double d0 = e - psi[j];
+			sum += g2[j] * (KERNEL_SQRT(d1 > 0.0 ? d1 : 0.0) - KERNEL_SQRT(d0 > 0.0 ? d0 : 0.0));
 		}
 		C->integral[k] = sum;
 	}
@@ -111,9 +113,10 @@ void astrarium_galaxy_eddington(double *state) {
 	}
 
 	int nt = worker_cores();
-	if (nt > 64) nt = 64;
+	if (nt > WORKER_POOL_MAX) nt = WORKER_POOL_MAX;
 	if (nt < 1) nt = 1;
-	EddIntCtx ictx = { psi, g2, integral, n, 0 };
+	EddIntCtx ictx = { .psi = psi, .g2 = g2, .integral = integral, .n = n };
+	atomic_init(&ictx.next, 0);
 	worker_parallel_for(n >= 128 ? (nt < n ? nt : n) : 1, edd_int_worker, &ictx);
 
 	for (int k = 0; k < n; k++) {
@@ -123,7 +126,8 @@ void astrarium_galaxy_eddington(double *state) {
 	}
 	free(integral);
 
-	EddCdfCtx cctx = { psi, f, row_psi, cdf, n, rows, samples, 0 };
+	EddCdfCtx cctx = { .psi = psi, .f = f, .row_psi = row_psi, .cdf = cdf, .n = n, .rows = rows, .samples = samples };
+	atomic_init(&cctx.next, 0);
 	worker_parallel_for((long long)rows * samples >= 2048 ? (nt < rows ? nt : rows) : 1, edd_cdf_worker, &cctx);
 	state[0] = 0.0;
 }

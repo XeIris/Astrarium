@@ -30,7 +30,7 @@
 #define STRIDE 24
 #define STEP_GUARD 8000
 #define NB_STACK_N 256
-#define NB_SQRT __builtin_sqrt
+#define NB_SQRT KERNEL_SQRT
 
 enum { PX, PY, PZ, VX, VY, VZ, MASS, RS, ISBH, SOFT, RADIUS, CONTACT, EMITSGW, ALIVE, PN,
        MDOT, K2, LAG, SPIN, IOM, DONOR, GAINED, SHED };
@@ -49,7 +49,6 @@ typedef struct {
 	double *px, *py, *pz, *vx, *vy, *vz, *mass, *soft, *soft2, *ax, *ay, *az, *c_rad;
 	int *orig;
 	unsigned char *isbh;
-	int cap;
 } NbSoA;
 
 static inline double distance_xyz(double x, double y, double z) {
@@ -103,6 +102,12 @@ static const double PN_LIMIT = 0.1;
 static unsigned char *pn_ok = NULL;
 static double *pn_phi = NULL, *pn_aN = NULL;
 static int pn_cap = 0;
+
+void astrarium_nbody_shutdown(void) {
+	free(pn_ok); free(pn_phi); free(pn_aN);
+	pn_ok = NULL; pn_phi = NULL; pn_aN = NULL;
+	pn_cap = 0;
+}
 
 /* `reuse`: pn_ok and pn_phi already hold this position's set (the substep's second pass). */
 static int eih(const double *B, int n, Scratch *S, int reuse) {
@@ -699,15 +704,11 @@ void astrarium_nbody(double *A) {
 	unsigned char *heap_u = NULL;
 	NbSoA soa;
 	int alloc_n = n > 0 ? n : 1;
+	double *soa_d = NULL;
 	if (alloc_n <= NB_STACK_N) {
 		S = stack_S;
 		memset(S, 0, sizeof(Scratch) * (size_t)alloc_n);
-		double *p = stack_d;
-		soa.px = p; p += alloc_n; soa.py = p; p += alloc_n; soa.pz = p; p += alloc_n;
-		soa.vx = p; p += alloc_n; soa.vy = p; p += alloc_n; soa.vz = p; p += alloc_n;
-		soa.mass = p; p += alloc_n; soa.soft = p; p += alloc_n; soa.soft2 = p; p += alloc_n;
-		soa.ax = p; p += alloc_n; soa.ay = p; p += alloc_n; soa.az = p; p += alloc_n;
-		soa.c_rad = p;
+		soa_d = stack_d;
 		soa.orig = stack_i;
 		soa.isbh = stack_u;
 	} else {
@@ -715,16 +716,17 @@ void astrarium_nbody(double *A) {
 		heap_d = (double *)malloc(sizeof(double) * 13 * (size_t)alloc_n);
 		heap_i = (int *)malloc(sizeof(int) * (size_t)alloc_n);
 		heap_u = (unsigned char *)malloc((size_t)alloc_n);
-		if (heap_d) {
-			double *p = heap_d;
-			soa.px = p; p += alloc_n; soa.py = p; p += alloc_n; soa.pz = p; p += alloc_n;
-			soa.vx = p; p += alloc_n; soa.vy = p; p += alloc_n; soa.vz = p; p += alloc_n;
-			soa.mass = p; p += alloc_n; soa.soft = p; p += alloc_n; soa.soft2 = p; p += alloc_n;
-			soa.ax = p; p += alloc_n; soa.ay = p; p += alloc_n; soa.az = p; p += alloc_n;
-			soa.c_rad = p;
-		}
+		soa_d = heap_d;
 		soa.orig = heap_i;
 		soa.isbh = heap_u;
+	}
+	if (soa_d) {
+		double *p = soa_d;
+		soa.px = p; p += alloc_n; soa.py = p; p += alloc_n; soa.pz = p; p += alloc_n;
+		soa.vx = p; p += alloc_n; soa.vy = p; p += alloc_n; soa.vz = p; p += alloc_n;
+		soa.mass = p; p += alloc_n; soa.soft = p; p += alloc_n; soa.soft2 = p; p += alloc_n;
+		soa.ax = p; p += alloc_n; soa.ay = p; p += alloc_n; soa.az = p; p += alloc_n;
+		soa.c_rad = p;
 	}
 	int limited = (!S || (alloc_n > NB_STACK_N && (!heap_d || !heap_i || !heap_u)));
 	if (!isfinite(remaining) || !isfinite(requested) || !isfinite(stepped) || !isfinite(max_step) || !isfinite(gw) || max_step <= 0.0 || !finite_state(B, n)) limited = 1;

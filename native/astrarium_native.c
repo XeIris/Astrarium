@@ -182,7 +182,11 @@ static void initialize(void *ud, GDExtensionInitializationLevel level) {
 
 static void deinitialize(void *ud, GDExtensionInitializationLevel level) {
 	(void)ud;
-	if (level == GDEXTENSION_INITIALIZATION_SCENE) worker_pool_shutdown();
+	if (level == GDEXTENSION_INITIALIZATION_SCENE) {
+		worker_pool_shutdown();
+		astrarium_galaxy_live_shutdown();
+		astrarium_nbody_shutdown();
+	}
 }
 
 #ifdef _WIN32

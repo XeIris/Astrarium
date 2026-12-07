@@ -6,11 +6,15 @@
 
 enum { NB_HDR = 12, TR_PAT = 21, EN_HDR = 5, LV_HDR = 10, FZ_SIZE = 18, EDD_HDR = 4 };
 
+#define KERNEL_SQRT __builtin_sqrt
+
 void astrarium_nbody(double *state);
+void astrarium_nbody_shutdown(void);
 void astrarium_galaxy_tracers(double *state);
 void astrarium_galaxy_encounter(double *state);
 void astrarium_galaxy_eddington(double *state);
 void astrarium_galaxy_live(double *state);
+void astrarium_galaxy_live_shutdown(void);
 void astrarium_flight_zonal(double *state);
 
 /* Validate serialized counts before converting or using them in offsets. */

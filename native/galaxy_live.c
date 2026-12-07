@@ -29,7 +29,7 @@
 #define LV_PBUF 64
 #define LV_MAX_TOP_TASKS 256
 #define LV_MAX_TOP_NODES 512
-#define LV_SQRT __builtin_sqrt
+#define LV_SQRT KERNEL_SQRT
 
 typedef struct {
 	double gm, cx, cy, cz, ropen2, eps;
@@ -60,14 +60,26 @@ typedef struct {
 	double *sx, *sy, *sz, *sgm, *se;
 	LvNode *nodes;
 	void *sgs;
+	void *top_scratch;
 	LvSubArena sub[LV_MAX_TOP_TASKS];
 	int cap_n, cap_nodes;
 } LvWorkspace;
 
 static LvWorkspace g_lv_ws = {0};
 
+void astrarium_galaxy_live_shutdown(void) {
+	free(g_lv_ws.idx); free(g_lv_ws.tmp); free(g_lv_ws.groups);
+	free(g_lv_ws.oct);
+	free(g_lv_ws.sx); free(g_lv_ws.sy); free(g_lv_ws.sz);
+	free(g_lv_ws.sgm); free(g_lv_ws.se);
+	free(g_lv_ws.nodes); free(g_lv_ws.sgs); free(g_lv_ws.top_scratch);
+	for (int i = 0; i < LV_MAX_TOP_TASKS; i++) free(g_lv_ws.sub[i].nodes);
+	memset(&g_lv_ws, 0, sizeof g_lv_ws);
+}
+
 static int lv_arena_node(LvSubArena *A) {
 	if (A->nn == A->cap) {
+		if (A->cap > INT_MAX / 2) { A->failed = 1; return -1; }
 		int cap = A->cap ? 2 * A->cap : 256;
 		LvNode *grown = (LvNode *)realloc(A->nodes, sizeof(LvNode) * (size_t)cap);
 		if (!grown) { A->failed = 1; return -1; }
@@ -96,7 +108,7 @@ static void lv_fill_arena(LvSubArena *A, const LvTree *T, int nd, int lo, int hi
 		for (int q = lo; q < hi; q++) {
 			const double *p = P + LV_STRIDE * T->idx[q];
 			double px = p[0], py = p[1], pz = p[2], pm = p[9], pe = p[10];
-			double pe2 = pe * pe;
+			double pe2 = pe > 0.0 ? pe * pe : 0.0;
 			m += pm;
 			sx += pm * px; sy += pm * py; sz += pm * pz;
 			if (pe2 > eps2) eps2 = pe2;
@@ -274,7 +286,8 @@ static void lv_build_task_fn(void *ctx, size_t idx) {
 		LvBuildTask *t = &B->tasks[ti];
 		int count = t->hi - t->lo;
 		int need_cap = count / 2 + 32;
-		LvSubArena *A = B->pool_arenas ? &B->pool_arenas[ti] : &t->arena;
+		/* Index persistent arenas by LPT rank `oi` (largest first) so peak arena memory stays ~1x tree size. */
+		LvSubArena *A = B->pool_arenas ? &B->pool_arenas[oi] : &t->arena;
 		if (A->cap < need_cap) {
 			LvNode *grown = (LvNode *)realloc(A->nodes, sizeof(LvNode) * (size_t)need_cap);
 			if (!grown) { A->failed = 1; t->arena.failed = 1; continue; }
@@ -386,9 +399,17 @@ static int lv_alloc_ws(LvTree *T, int n) {
 	return T->idx && T->tmp && T->oct && T->sx && T->sy && T->sz && T->sgm && T->se;
 }
 
+typedef struct {
+	LvNode top[LV_MAX_TOP_NODES];
+	LvTopMeta meta[LV_MAX_TOP_NODES];
+	LvBuildTask tasks[LV_MAX_TOP_TASKS];
+	LvPartCtx pctx;
+} LvTopScratch;
+
 static int lv_alloc_nodes(LvTree *T, int total_nn) {
 	if (T->owns_ws) {
 		if (g_lv_ws.cap_nodes < total_nn) {
+			if (total_nn > INT_MAX - total_nn / 4 - 64) return 0;
 			int cap = total_nn + total_nn / 4 + 64;
 			LvNode *nodes = (LvNode *)realloc(g_lv_ws.nodes, sizeof(LvNode) * (size_t)cap);
 			int *groups = (int *)realloc(g_lv_ws.groups, sizeof(int) * (size_t)cap);
@@ -421,54 +442,48 @@ static void lv_free(LvTree *T) {
 	T->owns_ws = 0;
 }
 
-static void lv_build(LvTree *T, const double *P, int n, double theta, double G, int threads) {
-	T->P = P;
-	T->theta = theta;
-	T->G = G;
-	T->nn = 0;
-	T->failed = 0;
-	if (!lv_alloc_ws(T, n)) { T->failed = 1; return; }
-	/* Finite padding tail lets the padded NEON accumulator avoid scalar tails safely. */
-	for (int p = 0; p < 8; p++) {
-		T->sx[n + p] = 0.0; T->sy[n + p] = 0.0; T->sz[n + p] = 0.0;
-		T->sgm[n + p] = 0.0; T->se[n + p] = 1.0;
+static void lv_build_serial(LvTree *T, const double *P, int n) {
+	double lx = P[0], ly = P[1], lz = P[2], hx = lx, hy = ly, hz = lz;
+	for (int i = 0; i < n; i++) {
+		T->idx[i] = i;
+		const double *p = P + LV_STRIDE * i;
+		if (p[0] < lx) lx = p[0]; if (p[0] > hx) hx = p[0];
+		if (p[1] < ly) ly = p[1]; if (p[1] > hy) hy = p[1];
+		if (p[2] < lz) lz = p[2]; if (p[2] > hz) hz = p[2];
 	}
+	double half = 0.0;
+	if (0.5 * (hx - lx) > half) half = 0.5 * (hx - lx);
+	if (0.5 * (hy - ly) > half) half = 0.5 * (hy - ly);
+	if (0.5 * (hz - lz) > half) half = 0.5 * (hz - lz);
+	if (half <= 0.0) half = 1.0;
+	double rx0 = 0.5 * (lx + hx), ry0 = 0.5 * (ly + hy), rz0 = 0.5 * (lz + hz);
 
-	int nt = threads > 0 ? threads : worker_cores();
-	if (nt > 64) nt = 64;
-	if (n < 2048 || nt <= 1) {
-		double lx = P[0], ly = P[1], lz = P[2], hx = lx, hy = ly, hz = lz;
-		for (int i = 0; i < n; i++) {
-			T->idx[i] = i;
-			const double *p = P + LV_STRIDE * i;
-			if (p[0] < lx) lx = p[0]; if (p[0] > hx) hx = p[0];
-			if (p[1] < ly) ly = p[1]; if (p[1] > hy) hy = p[1];
-			if (p[2] < lz) lz = p[2]; if (p[2] > hz) hz = p[2];
-		}
-		double half = 0.0;
-		if (0.5 * (hx - lx) > half) half = 0.5 * (hx - lx);
-		if (0.5 * (hy - ly) > half) half = 0.5 * (hy - ly);
-		if (0.5 * (hz - lz) > half) half = 0.5 * (hz - lz);
-		if (half <= 0.0) half = 1.0;
-		double rx0 = 0.5 * (lx + hx), ry0 = 0.5 * (ly + hy), rz0 = 0.5 * (lz + hz);
-
-		LvSubArena arena = {0};
-		arena.cap = n / 2 + 64;
-		arena.nodes = (LvNode *)malloc(sizeof(LvNode) * (size_t)arena.cap);
-		if (!arena.nodes) { T->failed = 1; return; }
-		int root = lv_arena_node(&arena);
-		double ms[4];
-		if (root >= 0) lv_fill_arena(&arena, T, root, 0, n, rx0, ry0, rz0, half, 0, T->idx, T->tmp, 1, ms);
-		if (arena.failed || !lv_alloc_nodes(T, arena.nn)) {
-			free(arena.nodes);
-			T->failed = 1;
-			return;
-		}
-		memcpy(T->nodes, arena.nodes, sizeof(LvNode) * (size_t)arena.nn);
-		T->nn = arena.nn;
+	LvSubArena arena = {0};
+	arena.cap = n / 2 + 64;
+	arena.nodes = (LvNode *)malloc(sizeof(LvNode) * (size_t)arena.cap);
+	if (!arena.nodes) { T->failed = 1; return; }
+	int root = lv_arena_node(&arena);
+	double ms[4];
+	if (root >= 0) lv_fill_arena(&arena, T, root, 0, n, rx0, ry0, rz0, half, 0, T->idx, T->tmp, 1, ms);
+	if (arena.failed || !lv_alloc_nodes(T, arena.nn)) {
 		free(arena.nodes);
+		T->failed = 1;
 		return;
 	}
+	memcpy(T->nodes, arena.nodes, sizeof(LvNode) * (size_t)arena.nn);
+	T->nn = arena.nn;
+	free(arena.nodes);
+}
+
+static void lv_build_parallel(LvTree *T, const double *P, int n, double theta, double G, int nt) {
+	LvTopScratch *S = NULL;
+	if (T->owns_ws) {
+		if (!g_lv_ws.top_scratch) g_lv_ws.top_scratch = malloc(sizeof(LvTopScratch));
+		S = (LvTopScratch *)g_lv_ws.top_scratch;
+	} else {
+		S = (LvTopScratch *)malloc(sizeof(LvTopScratch));
+	}
+	if (!S) { T->failed = 1; return; }
 
 	LvL0Ctx l0;
 	l0.P = P; l0.n = n; l0.nt = nt < 16 ? nt : 16; l0.dst = T->tmp; l0.oct = T->oct;
@@ -503,8 +518,10 @@ static void lv_build(LvTree *T, const double *P, int n, double theta, double G, 
 	worker_parallel_for(l0.nt, lv_l0_scatter_fn, &l0);
 
 	/* Split dense upper octants in parallel down to depth 4 so galaxy cores do not straggle. */
-	LvNode top[LV_MAX_TOP_NODES];
-	LvTopMeta meta[LV_MAX_TOP_NODES];
+	LvNode *top = S->top;
+	LvTopMeta *meta = S->meta;
+	LvBuildTask *tasks = S->tasks;
+	LvPartCtx *pctx = &S->pctx;
 	int top_nn = 1;
 	memset(&top[0], 0, sizeof(LvNode));
 	memset(&meta[0], 0, sizeof(LvTopMeta));
@@ -539,15 +556,13 @@ static void lv_build(LvTree *T, const double *P, int n, double theta, double G, 
 
 	int split_thresh = n / 32;
 	if (split_thresh < LV_LEAF * 8) split_thresh = LV_LEAF * 8;
-	LvBuildTask tasks[LV_MAX_TOP_TASKS];
 	int ntasks = 0;
-	LvPartCtx pctx;
-	pctx.T = T; pctx.meta = meta;
+	pctx->T = T; pctx->meta = meta;
 
 	for (int round = 0; round < 3 && nf > 0; round++) {
 		int next_f[LV_MAX_TOP_TASKS];
 		int next_nf = 0;
-		pctx.n_sel = 0;
+		pctx->n_sel = 0;
 		int budget_nodes = LV_MAX_TOP_NODES - top_nn;
 		int budget_tasks = LV_MAX_TOP_TASKS - ntasks - nf;
 		for (int i = 0; i < nf; i++) {
@@ -555,7 +570,7 @@ static void lv_build(LvTree *T, const double *P, int n, double theta, double G, 
 			int count = meta[nd].hi - meta[nd].lo;
 			if (count > split_thresh && count > LV_LEAF && meta[nd].depth < LV_DEPTH
 					&& budget_nodes >= 8 && budget_tasks >= 7) {
-				pctx.nodes[pctx.n_sel++] = nd;
+				pctx->nodes[pctx->n_sel++] = nd;
 				budget_nodes -= 8;
 				budget_tasks -= 7;
 			} else {
@@ -568,23 +583,23 @@ static void lv_build(LvTree *T, const double *P, int n, double theta, double G, 
 				meta[nd].task_idx = ntasks++;
 			}
 		}
-		if (pctx.n_sel == 0) { nf = 0; break; }
-		atomic_init(&pctx.next, 0);
-		int pw = nt < pctx.n_sel ? nt : pctx.n_sel;
-		worker_parallel_for(pw, lv_part_node_fn, &pctx);
-		for (int s = 0; s < pctx.n_sel; s++) {
-			int nd = pctx.nodes[s];
+		if (pctx->n_sel == 0) { nf = 0; break; }
+		atomic_init(&pctx->next, 0);
+		int pw = nt < pctx->n_sel ? nt : pctx->n_sel;
+		worker_parallel_for(pw, lv_part_node_fn, pctx);
+		for (int s = 0; s < pctx->n_sel; s++) {
+			int nd = pctx->nodes[s];
 			LvTopMeta *M = &meta[nd];
 			M->is_split = 1;
 			int kids = 0;
-			for (int c = 0; c < 8; c++) if (pctx.cnt[s][c]) kids++;
+			for (int c = 0; c < 8; c++) if (pctx->cnt[s][c]) kids++;
 			int first = top_nn;
 			top[nd].first = first;
 			top[nd].count = kids;
 			double hc = 0.5 * M->half;
 			int ac = M->lo;
 			for (int c = 0; c < 8; c++) {
-				int cc = pctx.cnt[s][c];
+				int cc = pctx->cnt[s][c];
 				if (!cc) continue;
 				int cnd = top_nn++;
 				memset(&top[cnd], 0, sizeof(LvNode));
@@ -639,12 +654,14 @@ static void lv_build(LvTree *T, const double *P, int n, double theta, double G, 
 	if (T->failed) {
 		if (!T->owns_ws) {
 			for (int i = 0; i < ntasks; i++) free(tasks[i].arena.nodes);
+			free(S);
 		}
 		return;
 	}
 	T->nn = total_nn;
 	memcpy(T->nodes, top, sizeof(LvNode) * (size_t)top_nn);
-	LvMergeCtx mctx = { T, tasks, ntasks, 0 };
+	LvMergeCtx mctx = { .T = T, .tasks = tasks, .ntasks = ntasks };
+	atomic_init(&mctx.next, 0);
 	int mworkers = nt < ntasks ? nt : ntasks;
 	worker_parallel_for(mworkers, lv_merge_task_fn, &mctx);
 
@@ -666,6 +683,25 @@ static void lv_build(LvTree *T, const double *P, int n, double theta, double G, 
 		M->ms[0] = m; M->ms[1] = sx; M->ms[2] = sy; M->ms[3] = sz;
 		lv_finish_node(&T->nodes[nd], m, sx, sy, sz, eps2, M->x0, M->y0, M->z0, M->half, theta, G);
 	}
+	if (!T->owns_ws) free(S);
+}
+
+static void lv_build(LvTree *T, const double *P, int n, double theta, double G, int threads) {
+	T->P = P;
+	T->theta = theta;
+	T->G = G;
+	T->nn = 0;
+	T->failed = 0;
+	if (!lv_alloc_ws(T, n)) { T->failed = 1; return; }
+	/* Finite padding tail lets the padded NEON accumulator avoid scalar tails safely. */
+	for (int p = 0; p < 8; p++) {
+		T->sx[n + p] = 0.0; T->sy[n + p] = 0.0; T->sz[n + p] = 0.0;
+		T->sgm[n + p] = 0.0; T->se[n + p] = 1.0;
+	}
+	int nt = threads > 0 ? threads : worker_cores();
+	if (nt > WORKER_POOL_MAX) nt = WORKER_POOL_MAX;
+	if (n < 2048 || nt <= 1) lv_build_serial(T, P, n);
+	else lv_build_parallel(T, P, n, theta, G, nt);
 }
 
 static inline double lv_gap(double c, double lo, double hi) {
@@ -686,6 +722,7 @@ static int lv_grow(void **p, size_t bytes) {
 static void lv_push(LvList *L, double x, double y, double z, double gm, double e, int j) {
 	if (L->failed) return;
 	if (L->len == L->cap) {
+		if (L->cap > INT_MAX / 2) { L->failed = 1; return; }
 		int cap = L->cap ? 2 * L->cap : 4096;
 		size_t d = sizeof(double) * (size_t)cap;
 		int ok = lv_grow((void **)&L->x, d) & lv_grow((void **)&L->y, d) & lv_grow((void **)&L->z, d)
@@ -1055,7 +1092,7 @@ static void lv_worker_body(void *arg, size_t worker_id) {
 			continue;
 		}
 
-		double ulx = 1e300, uly = 1e300, ulz = 1e300, uhx = -1e300, uhy = -1e300, uhz = -1e300;
+		double ulx = 0.0, uly = 0.0, ulz = 0.0, uhx = 0.0, uhy = 0.0, uhz = 0.0;
 		for (int g = 0; g < m; g++) {
 			const LvNode *Gn = &nodes[F->groups[sg.g_start + g]];
 			int lo = Gn->lo, hi = Gn->hi;
@@ -1068,9 +1105,13 @@ static void lv_worker_body(void *arg, size_t worker_id) {
 				if (pz < lz) lz = pz; if (pz > hz) hz = pz;
 			}
 			glx[g] = lx; ghx[g] = hx; gly[g] = ly; ghy[g] = hy; glz[g] = lz; ghz[g] = hz;
-			if (lx < ulx) ulx = lx; if (hx > uhx) uhx = hx;
-			if (ly < uly) uly = ly; if (hy > uhy) uhy = hy;
-			if (lz < ulz) ulz = lz; if (hz > uhz) uhz = hz;
+			if (g == 0) {
+				ulx = lx; uhx = hx; uly = ly; uhy = hy; ulz = lz; uhz = hz;
+			} else {
+				if (lx < ulx) ulx = lx; if (hx > uhx) uhx = hx;
+				if (ly < uly) uly = ly; if (hy > uhy) uhy = hy;
+				if (lz < ulz) ulz = lz; if (hz > uhz) uhz = hz;
+			}
 		}
 		goff[m] = tot_k;
 		if (m & 1) {
@@ -1105,7 +1146,7 @@ static void lv_worker_body(void *arg, size_t worker_id) {
 			double ugx = lv_gap(cx, ulx, uhx), ugy = lv_gap(cy, uly, uhy), ugz = lv_gap(cz, ulz, uhz);
 			if (ugx * ugx + ugy * ugy + ugz * ugz > rop) {
 				acc = act;
-			} else {
+			} else if (m > 1) {
 				double mxl = fabs(cx - ulx), mxh = fabs(cx - uhx), mx = mxl > mxh ? mxl : mxh;
 				double myl = fabs(cy - uly), myh = fabs(cy - uhy), my = myl > myh ? myl : myh;
 				double mzl = fabs(cz - ulz), mzh = fabs(cz - uhz), mz = mzl > mzh ? mzl : mzh;
@@ -1164,7 +1205,7 @@ static void lv_worker_body(void *arg, size_t worker_id) {
 						pb.len = b + nq;
 						if (open != all_mask) pb.all_same_full = 0;
 					} else {
-						lv_flush_pbuf(&pb, m, goff, tx, ty, tz, te, tax, tay, taz, tot_k);
+						/* pb was already flushed above because pb.len + nq > LV_PBUF. */
 						uint64_t mk = open;
 						while (mk) {
 							int g = __builtin_ctzll(mk); mk &= mk - 1;
@@ -1227,7 +1268,7 @@ static int lv_forces(double *P, int n, double theta, double G, int want_phi, int
 	atomic_init(&F.next, 0);
 	atomic_init(&F.failed, 0);
 	int nt = threads > 0 ? threads : worker_cores();
-	if (nt > 64) nt = 64;
+	if (nt > WORKER_POOL_MAX) nt = WORKER_POOL_MAX;
 	if (nt > nsg) nt = nsg;
 	if (nt < 1) nt = 1;
 	worker_parallel_for(nt, lv_worker_body, &F);
@@ -1286,7 +1327,7 @@ void astrarium_galaxy_live(double *A) {
 	long long need = LV_HDR + (long long)LV_STRIDE * n + 2LL * nl;
 	if (n <= 0 || nl > n || need != A[0]) return;
 	int nt = threads > 0 ? threads : worker_cores();
-	if (nt > 64) nt = 64;
+	if (nt > WORKER_POOL_MAX) nt = WORKER_POOL_MAX;
 	if (nt < 1) nt = 1;
 	int used = 1;
 	if (A[6] == 0.0) {

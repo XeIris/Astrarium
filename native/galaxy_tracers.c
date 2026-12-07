@@ -73,14 +73,14 @@ static void tr_integrate_range(double *A, const double *G, double ln2, int start
 			x += vx * h; y += vy * h; z += vz * h;
 			double ax = 0.0, ay = 0.0, az = 0.0;
 			if (mn_gm != 0.0) {
-				double zb = __builtin_sqrt(y * y + mn_b2);
+				double zb = KERNEL_SQRT(y * y + mn_b2);
 				double sa = mn_a + zb;
 				double d = x * x + z * z + sa * sa;
-				double f = -mn_gm / (d * __builtin_sqrt(d));
+				double f = -mn_gm / (d * KERNEL_SQRT(d));
 				ax += f * x; ay += f * y * sa / zb; az += f * z;
 			}
 			double r2 = x * x + y * y + z * z;
-			double r = __builtin_sqrt(r2);
+			double r = KERNEL_SQRT(r2);
 			double m = 0.0;
 			if (s1_gm != 0.0) {
 				double q = r / s1_a;
@@ -138,7 +138,7 @@ static void tr_integrate_range(double *A, const double *G, double ln2, int start
 				} else {
 					/* Cox & Gómez spiral, one term. */
 					double R2 = x * x + z * z;
-					double R = __builtin_sqrt(R2);
+					double R = KERNEL_SQRT(R2);
 					if (R < 1e-6) continue;
 					double nn = P[6], sa = gg[4], ta = gg[5], r0 = P[8], rs = P[9], H = P[10];
 					double K = nn / (R * sa);
@@ -237,7 +237,7 @@ void astrarium_galaxy_tracers(double *A) {
 	int threads = 1;
 	if (n >= 128 && (double)n * k * (np + 1.0) >= TR_PARALLEL_MIN) {
 		threads = worker_cores();
-		if (threads > 64) threads = 64;
+		if (threads > WORKER_POOL_MAX) threads = WORKER_POOL_MAX;
 		int max_chunks = (n + TR_CHUNK - 1) / TR_CHUNK;
 		if (threads > max_chunks) threads = max_chunks;
 		if (threads < 1) threads = 1;
@@ -245,7 +245,8 @@ void astrarium_galaxy_tracers(double *A) {
 	if (threads <= 1) {
 		tr_integrate_range(A, G, ln2, 0, n);
 	} else {
-		TracerCtx ctx = { A, G, ln2, n, 0 };
+		TracerCtx ctx = { .data = A, .growth = G, .ln2 = ln2, .n = n };
+		atomic_init(&ctx.next, 0);
 		worker_parallel_for(threads, tr_worker, &ctx);
 	}
 	if (G != stack_G) free(G);

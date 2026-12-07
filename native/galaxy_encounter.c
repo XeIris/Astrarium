@@ -19,7 +19,7 @@
 static inline void en_accel_scalar(const double *P, double px, double py, double pz,
 		double cx, double cy, double cz, double *acc) {
 	double dx = px - cx, dy = py - cy, dz = pz - cz;
-	double r = __builtin_sqrt(dx * dx + dy * dy + dz * dz);
+	double r = KERNEL_SQRT(dx * dx + dy * dy + dz * dz);
 	if (r < 1e-6) return;
 	double ax = 0.0, ay = 0.0, az = 0.0;
 	for (int k = 0; k <= 5; k += 5) {
@@ -37,10 +37,10 @@ static inline void en_accel_scalar(const double *P, double px, double py, double
 		double ly = dx * B[3] + dy * B[4] + dz * B[5];
 		double lz = dx * B[6] + dy * B[7] + dz * B[8];
 		double b = P[4];
-		double zb = __builtin_sqrt(ly * ly + b * b);
+		double zb = KERNEL_SQRT(ly * ly + b * b);
 		double sa = P[3] + zb;
 		double q = lx * lx + lz * lz + sa * sa;
-		double f = -gd / (q * __builtin_sqrt(q));
+		double f = -gd / (q * KERNEL_SQRT(q));
 		double fx = f * lx, fy = f * ly * sa / zb, fz = f * lz;
 		ax += fx * B[0] + fy * B[3] + fz * B[6];
 		ay += fx * B[1] + fy * B[4] + fz * B[7];
@@ -50,6 +50,21 @@ static inline void en_accel_scalar(const double *P, double px, double py, double
 }
 
 #ifdef __aarch64__
+static inline float64x2_t en_pair_f64(double a, double b) {
+	return vsetq_lane_f64(b, vdupq_n_f64(a), 1);
+}
+
+static inline void en_hernquist_neon2(double gmk, double ak, float64x2_t r,
+		float64x2_t dx, float64x2_t dy, float64x2_t dz,
+		float64x2_t *ax, float64x2_t *ay, float64x2_t *az) {
+	if (gmk == 0.0) return;
+	float64x2_t ra = vaddq_f64(r, vdupq_n_f64(ak));
+	float64x2_t f = vdivq_f64(vdupq_n_f64(-gmk), vmulq_f64(vmulq_f64(r, ra), ra));
+	*ax = vaddq_f64(*ax, vmulq_f64(f, dx));
+	*ay = vaddq_f64(*ay, vmulq_f64(f, dy));
+	*az = vaddq_f64(*az, vmulq_f64(f, dz));
+}
+
 /* Exact IEEE-754 double NEON evaluation for 2 stars against one galaxy.
  * Keeps every intermediate operation and order identical to en_accel_scalar. */
 static inline void en_accel_neon2(const double *P,
@@ -61,24 +76,14 @@ static inline void en_accel_neon2(const double *P,
 	float64x2_t dz = vsubq_f64(pz, vdupq_n_f64(cz));
 	float64x2_t r2 = vaddq_f64(vaddq_f64(vmulq_f64(dx, dx), vmulq_f64(dy, dy)), vmulq_f64(dz, dz));
 	float64x2_t r = vsqrtq_f64(r2);
-	uint64x2_t ok = vcgeq_f64(r, vdupq_n_f64(1e-6));
+	/* Negate `r < 1e-6` rather than testing `r >= 1e-6` so NaN still propagates as in scalar. */
+	uint64x2_t skip = vcltq_f64(r, vdupq_n_f64(1e-6));
+	uint64x2_t ok = vreinterpretq_u64_u32(vmvnq_u32(vreinterpretq_u32_u64(skip)));
 	if ((vgetq_lane_u64(ok, 0) | vgetq_lane_u64(ok, 1)) == 0) return;
 
 	float64x2_t ax = vdupq_n_f64(0.0), ay = ax, az = ax;
-	if (P[0] != 0.0) {
-		float64x2_t ra = vaddq_f64(r, vdupq_n_f64(P[1]));
-		float64x2_t f = vdivq_f64(vdupq_n_f64(-P[0]), vmulq_f64(vmulq_f64(r, ra), ra));
-		ax = vaddq_f64(ax, vmulq_f64(f, dx));
-		ay = vaddq_f64(ay, vmulq_f64(f, dy));
-		az = vaddq_f64(az, vmulq_f64(f, dz));
-	}
-	if (P[5] != 0.0) {
-		float64x2_t ra = vaddq_f64(r, vdupq_n_f64(P[6]));
-		float64x2_t f = vdivq_f64(vdupq_n_f64(-P[5]), vmulq_f64(vmulq_f64(r, ra), ra));
-		ax = vaddq_f64(ax, vmulq_f64(f, dx));
-		ay = vaddq_f64(ay, vmulq_f64(f, dy));
-		az = vaddq_f64(az, vmulq_f64(f, dz));
-	}
+	en_hernquist_neon2(P[0], P[1], r, dx, dy, dz, &ax, &ay, &az);
+	en_hernquist_neon2(P[5], P[6], r, dx, dy, dz, &ax, &ay, &az);
 	if (P[2] != 0.0) {
 		const double *B = P + 7;
 		float64x2_t b0 = vdupq_n_f64(B[0]), b1 = vdupq_n_f64(B[1]), b2 = vdupq_n_f64(B[2]);
@@ -139,10 +144,10 @@ static void en_worker(void *arg, size_t wid) {
 		/* 4 stars in flight (2 NEON pairs) hides vsqrtq/vdivq latency on Apple Silicon. */
 		for (; i + 4 <= hi; i += 4) {
 			double *p = pos + i * 3, *v = vel + i * 3;
-			float64x2_t x0 = { p[0], p[3] }, y0 = { p[1], p[4] }, z0 = { p[2], p[5] };
-			float64x2_t vx0 = { v[0], v[3] }, vy0 = { v[1], v[4] }, vz0 = { v[2], v[5] };
-			float64x2_t x1 = { p[6], p[9] }, y1 = { p[7], p[10] }, z1 = { p[8], p[11] };
-			float64x2_t vx1 = { v[6], v[9] }, vy1 = { v[7], v[10] }, vz1 = { v[8], v[11] };
+			float64x2_t x0 = en_pair_f64(p[0], p[3]), y0 = en_pair_f64(p[1], p[4]), z0 = en_pair_f64(p[2], p[5]);
+			float64x2_t vx0 = en_pair_f64(v[0], v[3]), vy0 = en_pair_f64(v[1], v[4]), vz0 = en_pair_f64(v[2], v[5]);
+			float64x2_t x1 = en_pair_f64(p[6], p[9]), y1 = en_pair_f64(p[7], p[10]), z1 = en_pair_f64(p[8], p[11]);
+			float64x2_t vx1 = en_pair_f64(v[6], v[9]), vy1 = en_pair_f64(v[7], v[10]), vz1 = en_pair_f64(v[8], v[11]);
 			for (int s = 0; s < k; s++) {
 				x0 = vaddq_f64(x0, vmulq_f64(vx0, vh));
 				y0 = vaddq_f64(y0, vmulq_f64(vy0, vh));
@@ -222,11 +227,12 @@ void astrarium_galaxy_encounter(double *A) {
 	double *pos = (double *)(mids + k * ng * 3);
 	double *vel = pos + 3 * n;
 	unsigned char *draw = (unsigned char *)(vel + 3 * n);
-	EnCtx ctx = { G, mids, pos, vel, draw, n, k, ng, dt, h, 0 };
+	EnCtx ctx = { .G = G, .mids = mids, .pos = pos, .vel = vel, .draw = draw, .n = n, .k = k, .ng = ng, .dt = dt, .h = h };
+	atomic_init(&ctx.next, 0);
 	int nt = 1;
 	if (n >= 512 && (long long)n * k * (ng + 1) >= 4096) {
 		nt = worker_cores();
-		if (nt > 64) nt = 64;
+		if (nt > WORKER_POOL_MAX) nt = WORKER_POOL_MAX;
 		int max_chunks = (n + EN_CHUNK - 1) / EN_CHUNK;
 		if (nt > max_chunks) nt = max_chunks;
 		if (nt < 1) nt = 1;
