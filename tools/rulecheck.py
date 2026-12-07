@@ -72,13 +72,31 @@ RULES = (
     Rule("lessons-data-only", "sim/lessons.gd is data with no scene access; lessonui.gd executes its requests",
          ("sim/lessons.gd",), r"\b(?:get_tree|get_node|get_parent|Engine\.get_main_loop|add_child)\s*\(|(?<![\w\"'])\$[A-Za-z_\"]",
          ("get_tree().paused = true", "var hud = $HUD"), ('"do": {"focus": "earth"}', 'var cost := "$5"')),
+    Rule("no-native-fma", "native kernels must match GDScript bit for bit; explicit FMA breaks IEEE rounding parity",
+         ("native/*",), r"\b(?:vfmaq?_\w+|vfmsq?_\w+|fmaf?)\s*\(",
+         ("acc = vfmaq_f64(acc, a, b);", "double x = fma(a, b, c);"), ("acc = vaddq_f64(acc, vmulq_f64(a, b));",)),
+    Rule("native-fp-flags", "native/build.sh must never enable fast-math or FP contraction",
+         ("native/build.sh",), r"-ffast-math|-ffp-contract=(?:on|fast)\b",
+         ("cc -O3 -ffast-math foo.c", "cc -O3 -ffp-contract=fast foo.c"), ("cc -O3 -ffp-contract=off -fno-fast-math foo.c",)),
+    Rule("no-shader-isnan", "Metal fast-math can fold isnan/isinf away; guard denominators and check bounds directly",
+         ("shaders/*",), r"\b(?:isnan|isinf)\s*\(",
+         ("if (isnan(x)) x = 0.0;", "if (isinf(v.x)) return;"), ("if (!(x >= 0.0)) x = 0.0;",)),
 )
 
-# Constants both N-body kernels define: they must agree exactly (both must stay bit-identical).
+# Flags native/build.sh must always pass to keep C kernels bit-identical with GDScript.
+REQUIRED_NATIVE_FLAGS = ("-ffp-contract=off", "-fno-fast-math", "-fno-builtin-sin", "-fno-builtin-cos")
+
+# Constants shared across paired files: they must agree exactly.
 TWINS = (("sim/physics.gd", "native/nbody.c", {"G": "G", "C": "C_LIGHT", "PN_LIMIT": "PN_LIMIT", "YOSHIDA_W1": "YOSHIDA_W1",
                                                 "YOSHIDA_W0": "YOSHIDA_W0", "TIDE_REACH": "TIDE_REACH"}),
          ("sim/nbody.gd", "native/nbody.c", {"STRIDE": "STRIDE"}),
-         ("main.gd", "native/nbody.c", {"STEP_GUARD": "STEP_GUARD"}))
+         ("main.gd", "native/nbody.c", {"STEP_GUARD": "STEP_GUARD"}),
+         ("sim/galaxy/gal_live.gd", "native/galaxy_live.c", {"STRIDE": "LV_STRIDE", "LEAF": "LV_LEAF",
+                                                              "DEPTH": "LV_DEPTH", "GROUP": "LV_GROUP"}),
+         ("sim/galaxy/gal_encounter.gd", "native/galaxy_encounter.c", {"G_STRIDE": "EN_STRIDE"}),
+         ("shaders/sky/sky.gdshaderinc", "shaders/sky/sky_accel_build.glsl",
+          {"SKY_THICK_STRENGTH": "SKY_THICK_STRENGTH", "SKY_GRID_BOUND2": "SKY_GRID_BOUND2",
+           "SKY_MASK_R": "SKY_MASK_R", "SKY_MASK_R_COARSE": "SKY_MASK_R_COARSE"}))
 
 
 def strip_comments(text, suffix):
@@ -117,7 +135,7 @@ def tracked(patterns, exclude=()):
                                      capture_output=True, text=True, check=True, timeout=60).stdout.splitlines())
     listed = LISTED
     return sorted(p for p in listed if any(fnmatch.fnmatch(p, g) for g in patterns) and not any(fnmatch.fnmatch(p, g) for g in exclude)
-                  and p.endswith((".gd", ".c", ".h")) and (ROOT / p).is_file())
+                  and p.endswith((".gd", ".c", ".h", ".gdshader", ".gdshaderinc", ".glsl", ".sh")) and (ROOT / p).is_file())
 
 
 def constants(path):
@@ -130,6 +148,9 @@ def constants(path):
         found = re.findall(r"^const\s+(\w+)\s*:?=\s*([^\n]+)$", rocketry, re.M)
         env.update({f"Rocketry.{k}": v for k, v in evaluate(found, {"PI": math.pi, "TAU": math.tau}).items()})
         pairs = re.findall(r"^const\s+(\w+)\s*(?::\s*\w+\s*)?:?=\s*([^\n]+)$", text, re.M)
+    elif path.endswith((".gdshader", ".gdshaderinc", ".glsl")):
+        pairs = re.findall(r"^(?:#define\s+(\w+)\s+([^\n]+)|const\s+(?:float|int)\s+(\w+)\s*=\s*([^;]+);)", text, re.M)
+        pairs = [(a or c, b or d) for a, b, c, d in pairs]
     else:
         pairs = re.findall(r"^static\s+const\s+double\s+(\w+)\s*=\s*([^;]+);", text, re.M)
         pairs += re.findall(r"^#define\s+(\w+)\s+([-+0-9.eE]+)\s*$", text, re.M)
@@ -151,12 +172,48 @@ def evaluate(pairs, env):
     return values
 
 
+PACKED_ALIAS_DECL = re.compile(r"^(\s*)var\s+(\w+)\s*(?::\s*Packed\w+Array\s*=?|:=)\s*([^\n]+)$")
+PACKED_ALIAS_HINT = re.compile(r"\bPacked\w+Array\b")
+
+
+def check_packed_alias_mutations(code):
+    """Find GDScript variables aliased to an existing Packed*Array (e.g. ternary or var copy)
+    that are subsequently mutated in place — copy-on-write detaches the local copy and drops writes."""
+    hits = []
+    lines = code.splitlines()
+    for i, line in enumerate(lines):
+        m = PACKED_ALIAS_DECL.match(line)
+        if not m:
+            continue
+        indent, name, rhs = m.group(1), m.group(2), m.group(3).strip()
+        if not PACKED_ALIAS_HINT.search(line):
+            continue
+        # Only flag aliases referencing existing variables (skip fresh constructors like PackedFloat32Array()).
+        if re.match(r"^Packed\w+Array\s*\(", rhs) or not re.search(r"\bif\b", rhs):
+            continue
+        mut_rx = re.compile(rf"\b{re.escape(name)}\s*(?:\.(?:append|append_array|push_back|resize|fill|set|insert|remove_at|clear)\s*\(|\[[^\]]+\]\s*(?:[-+*/]?=)(?!=))")
+        for j in range(i + 1, len(lines)):
+            nxt = lines[j]
+            if re.match(r"^(?:static\s+)?func\b", nxt):
+                break
+            if mut_rx.search(nxt):
+                hits.append((i + 1, j + 1, line.strip()[:120], nxt.strip()[:120]))
+                break
+    return hits
+
+
 def selftest():
     problems = []
     for rule in RULES:
         regex = re.compile(rule.pattern)
         problems += [f"{rule.name}: bad sample not matched: {s!r}" for s in rule.bad if not regex.search(s)]
         problems += [f"{rule.name}: good sample matched: {s!r}" for s in rule.good if regex.search(s)]
+    bad_cow = "func f():\n\tvar dst: PackedFloat32Array = a if c else b\n\tdst.append(1.0)\n"
+    good_cow = "func f():\n\tvar ch: PackedFloat32Array = a if c else b\n\treturn ch[0]\n"
+    if not check_packed_alias_mutations(bad_cow):
+        problems.append("packed-array-alias-mutation: bad sample not matched")
+    if check_packed_alias_mutations(good_cow):
+        problems.append("packed-array-alias-mutation: good sample matched")
     return problems
 
 
@@ -168,7 +225,9 @@ def main():
     if options.list:
         for rule in RULES:
             print(f"{rule.name}: {rule.why}")
-        print("kernel-twins: a constant both N-body kernels define has one value (they must stay bit-identical)")
+        print("packed-array-alias-mutation: mutating a conditionally aliased Packed*Array detaches a copy-on-write clone")
+        print("native-required-flags: native/build.sh keeps exact IEEE FP flags (-ffp-contract=off, -fno-fast-math, -fno-builtin-sin/cos)")
+        print("kernel-twins: constants shared across paired kernels or shaders have one value")
         return 0
     failures = selftest()
     for problem in failures:
@@ -184,6 +243,21 @@ def main():
                 if regex.search(line):
                     violations += 1
                     print(f"RULECHECK VIOLATION {rule.name} {path}:{number}: {line.strip()[:160]}\n  rule: {rule.why}")
+    for path in tracked(("sim/*", "render/*", "core/*", "ui/*", "main.gd")):
+        if options.paths and path not in options.paths:
+            continue
+        code = strip_comments((ROOT / path).read_text(encoding="utf-8", errors="replace"), Path(path).suffix)
+        for decl_ln, mut_ln, decl, mut in check_packed_alias_mutations(code):
+            violations += 1
+            print(f"RULECHECK VIOLATION packed-array-alias-mutation {path}:{decl_ln} -> {mut_ln}: {decl} / {mut}\n"
+                  "  rule: Packed*Array is copy-on-write; mutating a conditional alias leaves the source arrays untouched")
+    if not options.paths or "native/build.sh" in options.paths:
+        build_sh = strip_comments((ROOT / "native/build.sh").read_text(encoding="utf-8"), ".sh")
+        for flag in REQUIRED_NATIVE_FLAGS:
+            if flag not in build_sh:
+                violations += 1
+                print(f"RULECHECK VIOLATION native-required-flags native/build.sh: missing {flag}\n"
+                      "  rule: native kernels must keep exact IEEE FP flags to match GDScript bit for bit")
     for gd, c, names in TWINS:
         if options.paths and gd not in options.paths and c not in options.paths:
             continue
@@ -195,8 +269,8 @@ def main():
             elif left[name] != right[twin]:
                 violations += 1
                 print(f"RULECHECK VIOLATION kernel-twins {gd} {name} = {left[name]!r} but {c} {twin} = {right[twin]!r}\n"
-                      "  rule: both kernels must stay bit-identical; change them together")
-    print(f"RULECHECK DONE rules={len(RULES) + 1} violations={violations + len(failures)}")
+                      "  rule: both sides must stay identical; change them together")
+    print(f"RULECHECK DONE rules={len(RULES) + 3} violations={violations + len(failures)}")
     return 1 if violations or failures else 0
 
 

@@ -55,6 +55,37 @@ func _run() -> void:
 	var yaw := await _shaded_yaw(f, site)
 	f.fly_cam.state.yaw = yaw
 	for k in 30: await _frame()
+	if RDU.available():
+		check("GPU terrain shadow map is active and dispatched",
+			site._shadow_gpu != null and site._shadow_gpu.dispatched and float(site._mat.get_shader_parameter("uShadowMap")) > 0.5)
+		if site._shadow_gpu != null and site._shadow_gpu.dispatched:
+			var raw := site._shadow_gpu.read_back_near()
+			var res := SurfaceShadowGPU.RES
+			var sun_dir: Vector3 = site._mat.get_shader_parameter("uSunDir")
+			var sun_ang := float(site._mat.get_shader_parameter("uSunAng"))
+			var s_grids: Array = site.relief.grids
+			var near_half := float((s_grids[0] as Dictionary).half)
+			var s_top := float(site._mat.get_shader_parameter("uTop"))
+			var s_R: float = site.relief.radius_m
+			var max_err := 0.0
+			var mean_err := 0.0
+			var n_cmp := 0
+			var n_shadow := 0
+			if raw.size() == res * res:
+				for iy in range(16, res - 16, 22):
+					for ix in range(16, res - 16, 22):
+						var en := (Vector2(ix, iy) / float(res - 1) * 2.0 - Vector2.ONE) * near_half
+						var cpu_v := SurfaceShadow.visibility(s_grids, en.x, en.y, 0.0, sun_dir, sun_ang, s_R, s_top)
+						var gpu_v := float(raw[iy * res + ix]) / 255.0
+						var err := absf(gpu_v - cpu_v)
+						max_err = maxf(max_err, err)
+						mean_err += err
+						n_cmp += 1
+						if cpu_v < 0.2: n_shadow += 1
+			mean_err /= maxf(float(n_cmp), 1.0)
+			check("GPU terrain shadow map matches SurfaceShadow.visibility texel for texel (mean %s, max %s, %d shadowed of %d)" % [
+				U.fixed(mean_err, 4), U.fixed(max_err, 3), n_shadow, n_cmp],
+				raw.size() == res * res and n_cmp >= 200 and n_shadow >= 5 and mean_err < 0.02 and max_err < 0.15)
 	# Drawn now, not whenever the window manager next lets an unfocused window draw.
 	RenderingServer.force_draw(true, 1.0 / 60.0)
 	var img := get_viewport().get_texture().get_image()

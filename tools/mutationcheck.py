@@ -84,17 +84,17 @@ GALAXY = {
     "glow-gain": ("shaders/galaxy/galaxy_glow.gdshaderinc", "vec3 col = (disc + sph * uSphereCol) * uGain;",
                   "vec3 col = (disc + sph * uSphereCol) * uGain * 1.1;", GALAXYLOOK, "the glow's brightness by 10 %"),
     "glow-midpoint-attenuation": ("shaders/galaxy/galaxy_glow.gdshaderinc",
-                                  "vec3 a = mix(trans * (vec3(1.0) - 0.5 * kc), (trans - t_next) / max(kc, vec3(1e-6)), step(vec3(1e-4), kc)) * len;",
-                                  "vec3 a = trans * exp(-0.5 * kc) * len;", GALAXYLOOK,
+                                  "vec3 a = mix(trans * (vec3(1.0) - 0.5 * kc), (trans - t_next) * inv_kc, step(vec3(1e-4), kc));",
+                                  "vec3 a = trans * exp(-0.5 * kc);", GALAXYLOOK,
                                   "a step's light attenuated at its midpoint, not by its mean over the step"),
-    "sphere-ignores-dust": ("shaders/galaxy/galaxy_glow.gdshaderinc", "\treturn mix(tv[i], tv[i + 1], x - float(i));",
-                            "\treturn 0.0;", GALAXYLOOK, "the spheroid's light inside the disc box unabsorbed"),
+    "sphere-ignores-dust": ("shaders/galaxy/galaxy_glow.gdshaderinc", "float tau_s = mix(tv[idx], tv[idx + 1], x - float(idx));",
+                            "float tau_s = 0.0;", GALAXYLOOK, "the spheroid's light inside the disc box unabsorbed"),
     "lattice-off-centre": ("sim/galaxy/gal_visual.gd", "var half := (SPAN - 1) / 2", "var half := (SPAN - 1) / 2 - 2",
                            GALAXYLOOK, "the star lattice not centred on the camera"),
     "star-flux-4pi": ("shaders/galaxy/galaxy_stars.gdshader", "float flux = ms.w * Y / (12.566371 * max(d * d, 1e-12));",
                       "float flux = ms.w * Y / (6.2831853 * max(d * d, 1e-12));", GALAXYLOOK, "a star's flux over 2π, not 4π"),
-    "glow-no-handover": ("shaders/galaxy/galaxy_glow.gdshaderinc", "float near = (t < uRes ? faint : 1.0) * step(uInner, t);",
-                         "float near = step(uInner, t);", GALAXYLOOK, "the disc's glow not giving up the drawn stars' light"),
+    "glow-no-handover": ("shaders/galaxy/galaxy_glow.gdshaderinc", "float near = (t < uRes ? faint : 1.0) * in_mask;",
+                         "float near = in_mask;", GALAXYLOOK, "the disc's glow not giving up the drawn stars' light"),
     "join-no-giving-up": ("shaders/galaxy/galaxy_glow.gdshaderinc", "col = max(col - uCatGain * cat_map(uv), vec3(0.0));",
                           "col = max(col - 0.0 * uCatGain * cat_map(uv), vec3(0.0));", GALAXYLOOK,
                           "the glow keeping the real far stars' light, so it is counted twice"),
@@ -175,7 +175,7 @@ GALAXY = {
                             GALAXYCHECK, "the measured dust read mirrored in galactic longitude"),
     "local-dust-units": ("sim/galaxy/gal_local_dust.gd", "const TAU_PER_E := 2.67 / 1.0857 * 1000.0", "const TAU_PER_E := 2.8 / 1.0857 * 1000.0",
                          GALAXYCHECK, "the map's E taken to A_V at 2.8 rather than ZGR23's 2.67"),
-    "local-dust-shell-gpu": ("shaders/galaxy/gal_model.gdshaderinc", "texture(uLD, vec3(uv, float(k))).r", "texture(uLD, vec3(uv, float(k + 1))).r",
+    "local-dust-shell-gpu": ("shaders/galaxy/gal_model.gdshaderinc", "textureLod(uLD, vec3(uv, float(k)), 0.0).r", "textureLod(uLD, vec3(uv, float(k + 1)), 0.0).r",
                              GALAXYLOOK, "the shader reading each shell's density from the next shell out"),
     "local-dust-not-applied": ("sim/galaxy/gal_visual.gd", "			apply_local_dust(GalLocalDust.bake())", "			pass",
                                GALAXYCHECK, "the Milky Way built without the measured dust around the Sun"),
@@ -184,15 +184,16 @@ GALAXY = {
     "local-grid-mirrored": ("sim/galaxy/gal_local_dust.gd", "	var u := (s / (2.0 * half) + Vector3(0.5, 0.5, 0.5)) * Vector3(n) - Vector3(0.5, 0.5, 0.5)",
                             "	var u := (Vector3(s.x, s.y, -s.z) / (2.0 * half) + Vector3(0.5, 0.5, 0.5)) * Vector3(n) - Vector3(0.5, 0.5, 0.5)",
                             GALAXYCHECK, "the measured dust's grid read mirrored across the Galactic centre's line"),
-    "local-grid-point-read": ("shaders/galaxy/galaxy_glow.gdshaderinc", "gal_disc_sample(o + d * t, foot,",
-                              "gal_disc_sample(o + d * t, 0.0,", GALAXYLOOK, "the grid read at a point where a step stands for tens of pc"),
+    "local-grid-point-read": ([("shaders/galaxy/galaxy_glow.gdshaderinc", "float log2_foot = log2(max(foot, 1e-9));", "float log2_foot = -30.0;"),
+                               ("shaders/galaxy/galaxy_glow.gdshaderinc", "float g = gal_ld3(p, foot, wg);", "float g = gal_ld3(p, 0.0, wg);")],
+                              [GALAXYLOOK], "the grid read at a point where a step stands for tens of pc"),
     "local-grid-weight-sharp": ("sim/galaxy/gal_local_dust.gd", "	return 1.0 - smoothstep(BLEND.x - 0.5 * foot, BLEND.y + 0.5 * foot, r)",
                                 "	return 1.0 - smoothstep(BLEND.x, BLEND.y, r)", GALAXYLOOK,
                                 "the CPU's grid weight at a point, not as the glow's jittered steps give it on average"),
     "local-grid-log-read": ("sim/galaxy/gal_local_dust.gd", "		for c in rho.size(): rho[c] = lut[raw[at + c]]",
                             "		for c in rho.size(): rho[c] = lut[raw[at + c]] * 0.94", GALAXYCHECK, "the grid losing 6 % of its dust, as a read in ln ρ does"),
-    "dust-shares-overlap-gpu": ("shaders/galaxy/galaxy_glow.gdshaderinc", "		float kk = max(keep - wg, 0.0) * dk * gal_ism_dust(ism.x) + dg + rate;",
-                                "		float kk = keep * ((1.0 - wg) * dk * gal_ism_dust(ism.x) + dg) + rate;", GALAXYLOOK,
+    "dust-shares-overlap-gpu": ("shaders/galaxy/galaxy_glow.gdshaderinc", "		float kk = max(keep - wg, 0.0) * dk * ism_d + dg + rate;",
+                                "		float kk = keep * ((1.0 - wg) * dk * ism_d + dg) + rate;", GALAXYLOOK,
                                 "the shells' share taken from the grid's as well as the model's, as the fade lets the model back in"),
     "dust-shares-overlap": ("sim/galaxy/gal_local_dust.gd", "	return Vector3(maxf(1.0 - w_shell - w_grid, 0.0), w_shell, w_grid)",
                             "	return Vector3((1.0 - w_shell) * (1.0 - w_grid), w_shell, (1.0 - w_shell) * w_grid)", GALAXYCHECK,
@@ -217,6 +218,8 @@ GALAXY = {
                           ENCOUNTERCHECK, "a halo's speeds set without the disc's pull"),
     "live-open-wide": ("sim/galaxy/gal_live.gd", "	var ropen := 2.0 * half / _theta + sqrt(dx * dx + dy * dy + dz * dz)", "	var ropen := 2.0 * half / _theta",
                        ENCOUNTERCHECK, "the GDScript tree opening cells without the centre-of-mass offset"),
+    "live-native-open-wide": ("native/galaxy_live.c", "	double ropen = 2.0 * half / theta + LV_SQRT(dx * dx + dy * dy + dz * dz);", "	double ropen = 2.0 * half / theta;",
+                              ENCOUNTERCHECK, "the native tree opening cells without the centre-of-mass offset"),
     "live-kick-whole": ("sim/galaxy/gal_live.gd", "	var h := 0.5 * step_dt\n", "	var h := step_dt\n",
                         ENCOUNTERCHECK, "the GDScript live kernel kicking a whole step each half"),
     "disc-no-drift": ("sim/galaxy/gal_encounter.gd", "	var vphi2 := v2 - sp * sp + sr * sr + drift", "	var vphi2 := v2",
@@ -340,9 +343,13 @@ CORE = {
     "ground-sun-unshadowed": ([("shaders/surface/ground.gdshader", "float vis = dot(LIGHT, vSunView) > 0.9999 ? vSunVis : 1.0;",
                                 "float vis = 1.0;")], ["groundlookcheck"],
                               "the ground's own shadows marched and then not applied to the Sun", ["darker than the lit ground beside it"]),
-    "ground-shadow-east-west": ([("shaders/surface/ground.gdshader", "vec2 horiz = vec2(-sun.x, sun.z);", "vec2 horiz = vec2(sun.x, sun.z);")],
+    "ground-shadow-east-west": ([("shaders/surface/ground.gdshader", "vec2 horiz = vec2(-sun.x, sun.z);", "vec2 horiz = vec2(sun.x, sun.z);"),
+                                 ("shaders/surface/shadow_map.glsl", "vec2 horiz = vec2(-sun.x, sun.z);", "vec2 horiz = vec2(sun.x, sun.z);")],
                                 ["groundlookcheck"], "the ground's shadow march heading west where the Sun is east, its x running west",
-                                ["darker than the lit ground beside it"]),
+                                ["shadow map matches SurfaceShadow.visibility"]),
+    "binet-critical-barrier": ([("shaders/lens/lens_common.gdshaderinc", "#define LENS_CRIT_INVB2 (4.0 / 27.0)", "#define LENS_CRIT_INVB2 (5.0 / 27.0)")],
+                               ["lenscheck"], "Schwarzschild Binet photon-sphere barrier shifted off 4/27",
+                               ["outward escape cone"]),
     "rover-sinkage-exponent": ([("sim/surface/rover.gd", "2.0 / (2.0 * n + 1.0))", "1.0 / (2.0 * n + 1.0))")], ["rovercheck"],
                                "Bekker's rigid-wheel sinkage raised to 1/(2n+1), not 2/(2n+1)", ["they sink"]),
     "rover-traction-sign": ([("sim/surface/rover.gd", "return [signf(sl) * tau * shear_fraction(absf(sl) * L), sl]", "return [-signf(sl) * tau * shear_fraction(absf(sl) * L), sl]")],
@@ -552,11 +559,44 @@ def run_raw(godot, args):
     return r.returncode != 0 or not passed, [l.strip() for l in out.splitlines() if l.startswith("FAIL") or "ERROR" in l]
 
 
+def _glsl_dependents(paths):
+    """Every shaders/**/*.glsl in `paths` or transitively #including a path in `paths`."""
+    touched = set(paths)
+    if not any(p.endswith((".glsl", ".gdshaderinc")) for p in touched):
+        return []
+    inc_rx = re.compile(r'^\s*#include\s+"res://([^"]+)"', re.MULTILINE)
+    all_shaders = list((ROOT / "shaders").rglob("*.gdshaderinc")) + list((ROOT / "shaders").rglob("*.glsl"))
+    incs = {str(f.relative_to(ROOT)): set(inc_rx.findall(f.read_text(errors="replace"))) for f in all_shaders}
+    changed = set(touched)
+    grew = True
+    while grew:
+        grew = False
+        for rel, deps in incs.items():
+            if rel not in changed and deps & changed:
+                changed.add(rel)
+                grew = True
+    return sorted(p for p in changed if p.endswith(".glsl"))
+
+
+def _reimport_glsl(godot, glsl_paths):
+    if not glsl_paths:
+        return
+    imp = ROOT / ".godot/imported"
+    for p in glsl_paths:
+        name = Path(p).name
+        for cached in imp.glob(f"{name}-*"):
+            cached.unlink(missing_ok=True)
+    subprocess.run([godot, "--headless", "--path", str(ROOT), "--import", "--quit"],
+                   cwd=ROOT, capture_output=True, text=True, timeout=180)
+
+
 def trial(edits, checks, folder, godot, named, native=False):
-    """Apply `edits`, rebuild native/ if they touch it (or `native`), run `checks` and
-    restore. Returns [(check, rejected, failing lines)], or why nothing could run."""
+    """Apply `edits`, rebuild native/ if they touch it (or `native`), reimport affected
+    compute .glsl shaders, run `checks` and restore. Returns [(check, rejected, failing lines)],
+    or why nothing could run."""
     paths = list(dict.fromkeys(p for p, _, _ in edits))
     native = native or any(p.startswith("native/") for p in paths)
+    glsl = _glsl_dependents(paths)
     saved = snapshot(paths, native)
     texts = {p: saved[p][0].decode() for p in paths}
     for p, old, new in edits:
@@ -573,9 +613,13 @@ def trial(edits, checks, folder, godot, named, native=False):
             if build.returncode != 0:
                 said = (build.stdout + build.stderr).strip().splitlines() or [f"exit {build.returncode}"]
                 return "BUILD FAILED: " + next((l for l in said if "error" in l), said[-1])
+        if glsl:
+            _reimport_glsl(godot, glsl)
         return [(c, *(run_named(named[c], folder, i) if isinstance(c, str) else run_raw(godot, c))) for i, c in enumerate(checks)]
     finally:
         restore(saved, native)
+        if glsl:
+            _reimport_glsl(godot, glsl)
         JOURNAL.unlink()
 
 

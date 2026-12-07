@@ -645,6 +645,16 @@ func _rocks() -> void:
 			absf(got / want - 1.0) < 0.12)
 	check("a cell's rocks are its own", SiteRocks.cell_rocks(5, 3, 4, 0, tabs[0]) == SiteRocks.cell_rocks(5, 3, 4, 0, tabs[0])
 		and SiteRocks.cell_rocks(5, 3, 4, 0, tabs[0]) != SiteRocks.cell_rocks(6, 3, 4, 0, tabs[0]))
+	# Build the real MultiMesh scene nodes and verify both near and far LODs populate non-zero instances.
+	var moon: Body = main.flight.body_named("Moon")
+	var relief := SurfaceSite.plan_relief(moon, PlanetPin.at(moon, 0.0, 0.0), PlanetRelief.of_body(moon), 17, 1)
+	relief.build()
+	var rocks := SiteRocks.build(moon, relief, SurfaceSite.patch_level(relief.grids, false), Vector3(0.3, 0.3, 0.3), 0.0)
+	var near_cnt := rocks.node.multimesh.instance_count if rocks != null else 0
+	var far_cnt := rocks.far_node.multimesh.instance_count if rocks != null else 0
+	check("SiteRocks.build populates both near and far MultiMesh LODs (near=%d far=%d)" % [near_cnt, far_cnt],
+		rocks != null and near_cnt > 0 and far_cnt > 0)
+	if rocks != null: rocks.node.free()
 
 # Away from a survey: over its antipode the ground is the Moon's, not two radii up; before the vessel is over it the
 # planet's patch is under the vessel, not dropped with the site's tangent plane; flown off it, another can be made.

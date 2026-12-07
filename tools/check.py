@@ -171,10 +171,13 @@ CHANGED_RULES = (
       "tools/build_starcat.py", "tools/build_gaia.py", "tools/build_constellations.py", "tools/build_deltat.py",
       "tools/build_nutation.py", "tools/build_site_terrain.py"),
      ("observatorycheck", "observatorycheck-assets", "observatorystagecheck", "observatorylookcheck", "imagingcheck", "hud*", "_soak_check-observatory")),
-    # The Observatory's sky as drawn: the dome it shares with flight, and the markers.
-    (("shaders/flight/sky_dome.gdshader", "sim/marker.gd", "shaders/bodies/marker_point.gdshader", "sim/rocky_visual.gd",
+    # The Observatory's sky as drawn: the dome it shares with flight and surface, its LUT, and the markers.
+    (("shaders/flight/sky_dome.gdshader", "shaders/flight/sky_lut.glsl", "render/sky_lut_pass.gd",
+      "sim/marker.gd", "shaders/bodies/marker_point.gdshader", "sim/rocky_visual.gd",
       "sim/flight/localview.gd"),
      ("observatorylookcheck", "observatorystagecheck")),
+    (("shaders/flight/sky_dome.gdshader", "shaders/flight/sky_lut.glsl", "render/sky_lut_pass.gd"),
+     ("flightlightcheck", "surfacepixelcheck*")),
     # Picking and the selection reticle.
     (("core/orrery_camera.gd", "sim/marker.gd", "shaders/bodies/marker_point.gdshader"), ("cameracheck",)),
     (("ui/plate_view.gd", "sim/planetmaps.gd", "assets/planet-maps/*"), ("imagingcheck",)),
@@ -213,7 +216,7 @@ CHANGED_RULES = (
 )
 CHANGED_IGNORED = ("*.md", "docs/*", "web/*", "LICENSE*", ".github/*", "tools/evidence/*")
 # Selected beside CHANGED_RULES without covering the path: an unmapped file still selects `dev`.
-CHANGED_ALSO = ((("sim/*", "ui/*", "core/*", "render/*", "main.gd", "native/*"), ("rulecheck",)),)
+CHANGED_ALSO = ((("sim/*", "ui/*", "core/*", "render/*", "main.gd", "native/*", "shaders/*"), ("rulecheck",)),)
 CA_ERROR = re.compile(r'^ERROR: Condition "ret != noErr" is true\. Returning: ""\n'
                       r'\s+at: get_system_ca_certificates \(platform/macos/os_macos\.mm:\d+\)\n?', re.MULTILINE)
 # The CA diagnostic's first line, read before its `at:` line was written.
