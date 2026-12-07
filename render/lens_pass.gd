@@ -6,6 +6,7 @@ extends RefCounted
 # Derivation and limitations: docs/physics/lensing.md.
 
 const MAX_HOLES := 2
+const SCHWARZSCHILD_ISCO := 3.0
 
 ## Half resolution dispatches one quarter of the display pixels.
 const DEFAULT_LENS_SCALE := 0.5
@@ -53,7 +54,7 @@ func _init_rt() -> void:
 	if RDU.available():
 		_ubo = RDU.rd().uniform_buffer_create(UBO_FLOATS * 4, zero.to_byte_array())
 		_build_noise_rt()
-	_resize_rt()
+	_resize_rt(_vw, _vh, scale)
 
 func _build_noise_rt() -> void:
 	var dev := RDU.rd()
@@ -73,15 +74,21 @@ func _build_noise_rt() -> void:
 	s.repeat_w = RenderingDevice.SAMPLER_REPEAT_MODE_REPEAT
 	_noise_sampler = dev.sampler_create(s)
 	var gen := RDU.Kernel.new("res://shaders/lens/lens_noise.glsl")
-	if gen.valid() and _noise.is_valid():
+	var ok := false
+	if gen.valid() and _noise.is_valid() and _noise_sampler.is_valid():
 		var us := dev.uniform_set_create([RDU.u_image(0, _noise)], gen.shader, 0)
-		var cl := dev.compute_list_begin()
-		dev.compute_list_bind_compute_pipeline(cl, gen.pipeline)
-		dev.compute_list_bind_uniform_set(cl, us, 0)
-		dev.compute_list_dispatch(cl, 16, 16, 16)
-		dev.compute_list_end()
-		dev.free_rid(us)
+		if us.is_valid():
+			var cl := dev.compute_list_begin()
+			dev.compute_list_bind_compute_pipeline(cl, gen.pipeline)
+			dev.compute_list_bind_uniform_set(cl, us, 0)
+			dev.compute_list_dispatch(cl, 16, 16, 16)
+			dev.compute_list_end()
+			dev.free_rid(us)
+			ok = true
 	gen.release()
+	if not ok:
+		RDU.free_rid(_noise); RDU.free_rid(_noise_sampler)
+		_noise = RID(); _noise_sampler = RID()
 
 func _pipeline_rt(flags: int) -> RID:
 	if flags == 0: return RID()
@@ -100,11 +107,11 @@ func _pipeline_rt(flags: int) -> RID:
 ## Display-resolution size, in device pixels.
 func set_size(w: int, h: int) -> void:
 	_vw = maxi(w, 1); _vh = maxi(h, 1)
-	RenderingServer.call_on_render_thread(_resize_rt)
+	RenderingServer.call_on_render_thread(_resize_rt.bind(_vw, _vh, scale))
 
 func set_scale(s: float) -> void:
 	scale = clampf(s, 0.1, 1.0)
-	RenderingServer.call_on_render_thread(_resize_rt)
+	RenderingServer.call_on_render_thread(_resize_rt.bind(_vw, _vh, scale))
 
 func get_scale() -> float:
 	return scale
@@ -112,9 +119,9 @@ func get_scale() -> float:
 func march_size() -> Vector2i:
 	return Vector2i(_mw, _mh)
 
-func _resize_rt() -> void:
-	var w := maxi(1, int(round(_vw * scale)))
-	var h := maxi(1, int(round(_vh * scale)))
+func _resize_rt(vw: int, vh: int, sc: float) -> void:
+	var w := maxi(1, int(round(vw * sc)))
+	var h := maxi(1, int(round(vh * sc)))
 	if w == _mw and h == _mh and _march0.is_valid():
 		return
 	_marched_params = PackedByteArray()
@@ -194,18 +201,19 @@ func dispatch(p: Dictionary) -> void:
 	f[o + 4] = b.y.x; f[o + 5] = b.y.y; f[o + 6] = b.y.z; f[o + 7] = rs_max
 	f[o + 8] = b.z.x; f[o + 9] = b.z.y; f[o + 10] = b.z.z; f[o + 11] = maxf(cam_r * 1.4 + 40.0 * rs_max, 120.0 * rs_max)
 	# camPos is zero: the floating origin puts the camera at the origin.
-	f[o + 15] = p.fov
+	f[o + 15] = 0.0
 	f[o + 16] = p.aspect; f[DISC_TIME_INDEX] = p.time; f[o + 18] = p.disc_intensity; f[o + 19] = p.disc_temp
 	f[o + 20] = p.disc_tpeak_phys; f[o + 21] = disc_outer; f[o + 22] = float(mini(holes.size(), MAX_HOLES))
 	f[o + 23] = 320.0 if any_fast_spin else 240.0
 	var bytes := f.to_byte_array()
 	var flags := int(RayPipeline.SINGLE_HOLE) if holes.size() == 1 else 0
 	if non_rotating: flags |= RayPipeline.NON_ROTATING
-	var has_disc := float(p.disc_intensity) > 0.0 and disc_outer > 3.0
-	RenderingServer.call_on_render_thread(_dispatch_rt.bind(bytes, flags, has_disc))
+	var binet_has_disc := float(p.disc_intensity) > 0.0 and disc_outer > SCHWARZSCHILD_ISCO
+	RenderingServer.call_on_render_thread(_dispatch_rt.bind(bytes, flags, binet_has_disc))
 
-func _dispatch_rt(bytes: PackedByteArray, flags: int, has_disc: bool) -> void:
-	if _kernel == null or not _kernel.valid() or not _march0.is_valid() or not _march1.is_valid():
+func _dispatch_rt(bytes: PackedByteArray, flags: int, binet_has_disc: bool) -> void:
+	if _kernel == null or not _kernel.valid() or not _march0.is_valid() or not _march1.is_valid() \
+			or not _ubo.is_valid() or not _noise.is_valid() or not _noise_sampler.is_valid():
 		return
 	# Both textures depend only on this uniform block and their dimensions.
 	if bytes == _marched_params:
@@ -220,24 +228,27 @@ func _dispatch_rt(bytes: PackedByteArray, flags: int, has_disc: bool) -> void:
 	var use_binet := flags == (RayPipeline.SINGLE_HOLE | RayPipeline.NON_ROTATING) \
 		and _binet_ray != null and _binet_ray.valid() and _binet_disc != null and _binet_disc.valid()
 	if use_binet:
-		if not _cross0.is_valid():
-			_cross0 = RDU.make_tex(_mw, _mh)
-			_cross1 = RDU.make_tex(_mw, _mh)
-		var stationary := _was_binet and rays == _ray_params
-		if not stationary:
-			RDU.dispatch(_binet_ray, [RDU.u_image(0, _march0), RDU.u_image(1, _march1),
-				RDU.u_ubo(2, _ubo), RDU.u_image(3, _cross0), RDU.u_image(4, _cross1)], _mw, _mh, PackedByteArray(), RID(), 8, 8)
-		if has_disc:
-			RDU.dispatch(_binet_disc, [RDU.u_image(0, _march0), RDU.u_image(1, _march1),
-				RDU.u_ubo(2, _ubo), RDU.u_image(3, _cross0), RDU.u_image(4, _cross1),
-				RDU.u_sampled(5, _noise_sampler, _noise)], _mw, _mh, PackedByteArray(), RID(), 8, 4)
-		_marched_params = bytes
-		_ray_params = rays
-		_disc_mask_ready = stationary
-		_was_binet = true
-		return
+		if not _cross0.is_valid() or not _cross1.is_valid():
+			RDU.free_rid(_cross0); RDU.free_rid(_cross1)
+			_cross0 = RDU.make_tex(_mw, _mh, RenderingDevice.DATA_FORMAT_R32G32B32A32_SFLOAT)
+			_cross1 = RDU.make_tex(_mw, _mh, RenderingDevice.DATA_FORMAT_R32G32B32A32_SFLOAT)
+		if _cross0.is_valid() and _cross1.is_valid():
+			var stationary := _was_binet and rays == _ray_params
+			if not stationary:
+				RDU.dispatch(_binet_ray, [RDU.u_image(0, _march0), RDU.u_image(1, _march1),
+					RDU.u_ubo(2, _ubo), RDU.u_image(3, _cross0), RDU.u_image(4, _cross1)], _mw, _mh, PackedByteArray(), RID(), 8, 8)
+			if binet_has_disc:
+				RDU.dispatch(_binet_disc, [RDU.u_image(0, _march0), RDU.u_image(1, _march1),
+					RDU.u_ubo(2, _ubo), RDU.u_image(3, _cross0), RDU.u_image(4, _cross1),
+					RDU.u_sampled(5, _noise_sampler, _noise)], _mw, _mh, PackedByteArray(), RID(), 8, 4)
+			_marched_params = bytes
+			_ray_params = rays
+			_disc_mask_ready = stationary
+			_was_binet = true
+			return
 
 	if not _disc_mask.is_valid(): _disc_mask = RDU.make_tex(_mw, _mh, RenderingDevice.DATA_FORMAT_R8_UNORM)
+	if not _disc_mask.is_valid(): return
 	# Build the footprint on the first disc-only update after the view settles.
 	# Rays outside it depend on every packed input except time.
 	var stationary := (not _was_binet) and rays == _ray_params
@@ -257,8 +268,12 @@ func release() -> void:
 		RDU.free_rid(_march0); RDU.free_rid(_march1); RDU.free_rid(_ubo)
 		RDU.free_rid(_disc_mask); RDU.free_rid(_cross0); RDU.free_rid(_cross1)
 		RDU.free_rid(_noise); RDU.free_rid(_noise_sampler)
+		_march0 = RID(); _march1 = RID(); _ubo = RID()
+		_disc_mask = RID(); _cross0 = RID(); _cross1 = RID()
+		_noise = RID(); _noise_sampler = RID()
 		for pipeline in _pipelines.values(): RDU.free_rid(pipeline)
 		_pipelines.clear()
 		if _kernel: _kernel.release()
 		if _binet_ray: _binet_ray.release()
-		if _binet_disc: _binet_disc.release())
+		if _binet_disc: _binet_disc.release()
+		_kernel = null; _binet_ray = null; _binet_disc = null)
