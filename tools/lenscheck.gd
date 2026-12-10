@@ -298,24 +298,38 @@ func binet_edge_checks() -> void:
 	check("binet exact radial foreground-disc pixel finite and bright (center=%s neighbor=%s)" % [U.fixed(lc, 3), U.fixed(ln, 3)],
 		all_finite(eq_imgs, 2) and lc > 0.05 and absf(lc - ln) <= 0.35 * maxf(lc, ln))
 
-	# 4. Low-inclination (2.5°) Binet Schwarzschild disc matches full 3D Kerr integrator at a* = 1e-4.
+	# 3b. Distant low-inclination radial ray (R0 = 60 r_s, 2°): height at R0 exceeds disc thickness
+	# but height at r_in..discOuter intersects the foreground disc — center pixel must not black out.
+	var dist_tilt := Basis.from_euler(Vector3(deg_to_rad(-2.0), 0.0, 0.0))
+	var dist_rd_c := (dist_tilt * rd_c).normalized()
+	var dist_imgs := await march([{"pos": dist_rd_c * 60.0, "rs": 1.0}], dist_tilt, dfov, 1.0, 14.0)
+	var dlc: float = lum.call(dist_imgs[0].get_pixel(256, 256))
+	var dln: float = lum.call(dist_imgs[0].get_pixel(257, 256))
+	check("binet distant low-inclination radial ray hits foreground disc (center=%s neighbor=%s)" % [U.fixed(dlc, 3), U.fixed(dln, 3)],
+		all_finite(dist_imgs, 2) and dlc > 0.05 and absf(dlc - dln) <= 0.35 * maxf(dlc, dln))
+
+	# 4. Low-inclination (2.5°) Binet Schwarzschild disc matches full 3D Kerr integrator at a* = 1e-4 (total + left/right).
 	var low_tilt := Basis.from_euler(Vector3(deg_to_rad(-2.5), 0.0, 0.0))
 	var low_cam := low_tilt * Vector3(0.0, 0.0, 20.0)
 	var binet_low := await march([{"pos": -low_cam, "rs": 1.0, "spin": 0.0}], low_tilt, dfov, 1.0, 14.0)
 	var full_low := await march([{"pos": -low_cam, "rs": 1.0, "spin": 1e-4}], low_tilt, dfov, 1.0, 14.0)
 	var l_bin := luminance_sum(binet_low[0], 0, 512)
 	var l_full := luminance_sum(full_low[0], 0, 512)
-	check("binet low-inclination disc matches 3D march (binet=%s full=%s)" % [U.fixed(l_bin, 1), U.fixed(l_full, 1)],
-		all_finite(binet_low, 2) and l_bin > 0.0 and absf(l_bin / maxf(l_full, 1e-6) - 1.0) < 0.08)
+	var l_bin_l := luminance_sum(binet_low[0], 0, 256)
+	var l_full_l := luminance_sum(full_low[0], 0, 256)
+	check("binet low-inclination disc matches 3D march (binet=%s full=%s left_ratio=%s)" % [
+		U.fixed(l_bin, 1), U.fixed(l_full, 1), U.fixed(l_bin_l / maxf(l_full_l, 1e-6), 3)],
+		all_finite(binet_low, 2) and l_bin > 0.0 and absf(l_bin / maxf(l_full, 1e-6) - 1.0) < 0.08
+		and absf(l_bin_l / maxf(l_full_l, 1e-6) - 1.0) < 0.08)
 
-	# 5. Stationary Schwarzschild Binet cache reuses rays and matches a full 2-pass rebuild bit for bit.
+	# 5. Stationary Schwarzschild Binet cache skips pass 1 and matches a full 2-pass rebuild bit for bit.
 	var tilt := Basis.from_euler(Vector3(deg_to_rad(-12.0), 0.0, 0.0))
 	var cam := tilt * Vector3(0.0, 0.0, 20.0)
 	var hole := [{"pos": -cam, "rs": 1.0, "spin": 0.0}]
 	var b0 := await march(hole, tilt, dfov, 1.0, 14.0, 0.0)
 	var b1 := await march(hole, tilt, dfov, 1.0, 14.0, 1.5)
-	check("binet stationary frame reuses crossing cache and animates disc",
-		lens._was_binet and b1[0].get_data() != b0[0].get_data())
+	check("binet stationary frame skips pass 1 and animates disc",
+		lens._was_binet and lens._binet_ray_skipped and b1[0].get_data() != b0[0].get_data())
 	await march(hole, Basis(Vector3.UP, 0.2) * tilt, dfov, 1.0, 14.0, 1.5)
 	var b1_full := await march(hole, tilt, dfov, 1.0, 14.0, 1.5)
 	check("binet cached disc pass matches full two-pass render",

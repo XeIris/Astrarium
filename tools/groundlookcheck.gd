@@ -55,6 +55,7 @@ func _run() -> void:
 	var yaw := await _shaded_yaw(f, site)
 	f.fly_cam.state.yaw = yaw
 	for k in 30: await _frame()
+	check("a RenderingDevice is available for GPU terrain shadow checks", RDU.available())
 	if RDU.available():
 		check("GPU terrain shadow map is active and dispatched",
 			site._shadow_gpu != null and site._shadow_gpu.dispatched and float(site._mat.get_shader_parameter("uShadowMap")) > 0.5)
@@ -65,6 +66,7 @@ func _run() -> void:
 			var sun_ang := float(site._mat.get_shader_parameter("uSunAng"))
 			var s_grids: Array = site.relief.grids
 			var near_half := float((s_grids[0] as Dictionary).half)
+			var far_half := float((s_grids[1] as Dictionary).half)
 			var s_top := float(site._mat.get_shader_parameter("uTop"))
 			var s_R: float = site.relief.radius_m
 			var max_err := 0.0
@@ -86,6 +88,18 @@ func _run() -> void:
 			check("GPU terrain shadow map matches SurfaceShadow.visibility texel for texel (mean %s, max %s, %d shadowed of %d)" % [
 				U.fixed(mean_err, 4), U.fixed(max_err, 3), n_shadow, n_cmp],
 				raw.size() == res * res and n_cmp >= 200 and n_shadow >= 5 and mean_err < 0.02 and max_err < 0.15)
+			# Far-grid border texels (|en| == far_half) must evaluate true ground height, never a black -1e9 border.
+			var raw_far := site._shadow_gpu.read_back_far()
+			var border_lit := 0
+			var border_n := 0
+			if raw_far.size() == res * res:
+				for idx in range(8, res - 8, 16):
+					for pt in [Vector2i(0, idx), Vector2i(res - 1, idx), Vector2i(idx, 0), Vector2i(idx, res - 1)]:
+						var gv := float(raw_far[pt.y * res + pt.x]) / 255.0
+						border_n += 1
+						if gv > 0.5: border_lit += 1
+			check("far GPU shadow map borders remain lit rather than blacking out (%d/%d lit)" % [border_lit, border_n],
+				raw_far.size() == res * res and border_n >= 40 and border_lit > border_n / 2)
 	# Drawn now, not whenever the window manager next lets an unfocused window draw.
 	RenderingServer.force_draw(true, 1.0 / 60.0)
 	var img := get_viewport().get_texture().get_image()

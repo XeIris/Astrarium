@@ -346,14 +346,15 @@ func live_parity() -> void:
 	var body := func(L: GalLive) -> PackedFloat64Array: return L.buf.slice(GalLive.HDR, GalLive.HDR + GalLive.STRIDE * L.n)
 	ok(body.call(a) == body.call(b) and a.draw_bytes == b.draw_bytes, "the native live kernel matches GDScript bit for bit over 3 steps")
 	ok(body.call(a) == body.call(c) and int(a.buf[GalLive.H_THREADS]) > 1, "it gives the same bits on one thread as on %d" % int(a.buf[GalLive.H_THREADS]))
-	# Large odd-count system (n = 4101 >= 4096) exercises the parallel depth-4 tree build,
+	# Large odd-count system (n = 4101, nl = 4097 >= 4096) exercises the parallel depth-4 tree build,
 	# parallel drift/kick/pack_draw, and potential (want_phi = true) bit-for-bit against GDScript.
 	var n_big := 4101
+	var nl_big := 4097
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 42
-	var la := GalLive.new(n_big, 200, 0.5, 0.7)
-	var lb := GalLive.new(n_big, 200, 0.5, 0.7)
-	var lc := GalLive.new(n_big, 200, 0.5, 0.7)
+	var la := GalLive.new(n_big, nl_big, 0.5, 0.7)
+	var lb := GalLive.new(n_big, nl_big, 0.5, 0.7)
+	var lc := GalLive.new(n_big, nl_big, 0.5, 0.7)
 	lb.use_native = false
 	lc.threads = 1
 	for i in n_big:

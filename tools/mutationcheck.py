@@ -343,8 +343,7 @@ CORE = {
     "ground-sun-unshadowed": ([("shaders/surface/ground.gdshader", "float vis = dot(LIGHT, vSunView) > 0.9999 ? vSunVis : 1.0;",
                                 "float vis = 1.0;")], ["groundlookcheck"],
                               "the ground's own shadows marched and then not applied to the Sun", ["darker than the lit ground beside it"]),
-    "ground-shadow-east-west": ([("shaders/surface/ground.gdshader", "vec2 horiz = vec2(-sun.x, sun.z);", "vec2 horiz = vec2(sun.x, sun.z);"),
-                                 ("shaders/surface/shadow_map.glsl", "vec2 horiz = vec2(-sun.x, sun.z);", "vec2 horiz = vec2(sun.x, sun.z);")],
+    "ground-shadow-east-west": ([("shaders/surface/surface_shadow.gdshaderinc", "vec2 horiz = vec2(-sun.x, sun.z);", "vec2 horiz = vec2(sun.x, sun.z);")],
                                 ["groundlookcheck"], "the ground's shadow march heading west where the Sun is east, its x running west",
                                 ["shadow map matches SurfaceShadow.visibility"]),
     "binet-critical-barrier": ([("shaders/lens/lens_common.gdshaderinc", "#define LENS_CRIT_INVB2 (4.0 / 27.0)", "#define LENS_CRIT_INVB2 (5.0 / 27.0)")],
@@ -505,20 +504,31 @@ def restore(saved, native):
     assert all((ROOT / p).read_bytes() == data for p, (data, _) in saved.items())
 
 
-def write_journal(saved, native):
+def write_journal(saved, native, glsl=()):
     JOURNAL.parent.mkdir(parents=True, exist_ok=True)
-    body = {"native": native, "files": {p: [base64.b64encode(data).decode(), mode] for p, (data, mode) in saved.items()}}
+    body = {"native": native, "glsl": list(glsl),
+            "files": {p: [base64.b64encode(data).decode(), mode] for p, (data, mode) in saved.items()}}
     tmp = JOURNAL.with_suffix(".tmp")
     tmp.write_text(json.dumps(body))
     os.replace(tmp, JOURNAL)
 
 
-def recover():
-    """Put back what a run killed mid-mutation left behind."""
+def recover(godot=None):
+    """Put back what a run killed mid-mutation left behind, including reimporting compute shaders."""
     if not JOURNAL.exists():
         return
     body = json.loads(JOURNAL.read_text())
     restore({p: (base64.b64decode(data), mode) for p, (data, mode) in body["files"].items()}, body["native"])
+    glsl = body.get("glsl") or _glsl_dependents(body["files"].keys())
+    if glsl:
+        if godot is None:
+            try:
+                godot = runner.godot_path(None)
+            except ValueError:
+                sys.exit(f"MUTATIONCHECK FAIL: interrupted run modified {', '.join(glsl)}; pass --godot to reimport")
+        err = _reimport_glsl(godot, glsl)
+        if err:
+            sys.exit(f"MUTATIONCHECK FAIL: recovery reimport failed: {err}")
     JOURNAL.unlink()
     print(f"MUTATIONCHECK RESTORED {', '.join(body['files'])}, left mutated by an interrupted run", flush=True)
 
@@ -580,14 +590,19 @@ def _glsl_dependents(paths):
 
 def _reimport_glsl(godot, glsl_paths):
     if not glsl_paths:
-        return
+        return ""
     imp = ROOT / ".godot/imported"
     for p in glsl_paths:
         name = Path(p).name
         for cached in imp.glob(f"{name}-*"):
             cached.unlink(missing_ok=True)
-    subprocess.run([godot, "--headless", "--path", str(ROOT), "--import", "--quit"],
-                   cwd=ROOT, capture_output=True, text=True, timeout=180)
+    r = subprocess.run([godot, "--headless", "--path", str(ROOT), "--import", "--quit"],
+                       cwd=ROOT, capture_output=True, text=True, timeout=180)
+    out = r.stdout + r.stderr
+    bad = [l.strip() for l in out.splitlines() if "SHADER ERROR" in l or "ERROR:" in l]
+    if r.returncode != 0 or bad:
+        return bad[0] if bad else f"godot --import exited {r.returncode}"
+    return ""
 
 
 def trial(edits, checks, folder, godot, named, native=False):
@@ -604,7 +619,7 @@ def trial(edits, checks, folder, godot, named, native=False):
             return f"STALE: the text to break is not in {p} exactly once"
         texts[p] = texts[p].replace(old, new)
     folder.mkdir(parents=True, exist_ok=True)
-    write_journal(saved, native)
+    write_journal(saved, native, glsl)
     try:
         for p in paths:
             put(ROOT / p, texts[p].encode())
@@ -614,13 +629,27 @@ def trial(edits, checks, folder, godot, named, native=False):
                 said = (build.stdout + build.stderr).strip().splitlines() or [f"exit {build.returncode}"]
                 return "BUILD FAILED: " + next((l for l in said if "error" in l), said[-1])
         if glsl:
-            _reimport_glsl(godot, glsl)
+            err = _reimport_glsl(godot, glsl)
+            if err:
+                return "BUILD FAILED: " + err
         return [(c, *(run_named(named[c], folder, i) if isinstance(c, str) else run_raw(godot, c))) for i, c in enumerate(checks)]
     finally:
-        restore(saved, native)
-        if glsl:
-            _reimport_glsl(godot, glsl)
-        JOURNAL.unlink()
+        # Defer SIGTERM/SIGINT until restore and compute-shader reimport finish so .godot/imported stays clean.
+        pending = []
+        old_int = signal.signal(signal.SIGINT, lambda s, f: pending.append(s))
+        old_term = signal.signal(signal.SIGTERM, lambda s, f: pending.append(s))
+        try:
+            restore(saved, native)
+            if glsl:
+                err = _reimport_glsl(godot, glsl)
+                if err:
+                    raise RuntimeError(f"failed to reimport restored shaders ({', '.join(glsl)}): {err}")
+            JOURNAL.unlink()
+        finally:
+            signal.signal(signal.SIGINT, old_int)
+            signal.signal(signal.SIGTERM, old_term)
+        if pending:
+            raise KeyboardInterrupt
 
 
 def quoted(line):
@@ -641,18 +670,19 @@ def main():
     ap.add_argument("--list", action="store_true")
     a = ap.parse_args()
     signal.signal(signal.SIGTERM, interrupted)
-    recover()
     names = [n for part in (a.only.split(",") if a.only else list(GROUPS)) for n in GROUPS.get(part, [part])]
     unknown = [n for n in names if n not in TABLE]
     if unknown:
         sys.exit(f"MUTATIONCHECK FAIL: unknown mutation {', '.join(unknown)}")
     if a.list:
+        recover()
         for n in names: print(n, "-", normal(TABLE[n])[2], "(known miss)" if n in KNOWN_MISSES else "")
         return 0
     try:
         godot = runner.godot_path(a.godot)
     except ValueError:
         sys.exit("MUTATIONCHECK FAIL: no Godot; pass --godot")
+    recover(godot)
     OPTIONS.godot = godot
     output = a.log_dir.resolve() if a.log_dir else Path(tempfile.mkdtemp(prefix="astrarium-mutation-"))
     named = {}

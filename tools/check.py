@@ -172,12 +172,17 @@ CHANGED_RULES = (
       "tools/build_nutation.py", "tools/build_site_terrain.py"),
      ("observatorycheck", "observatorycheck-assets", "observatorystagecheck", "observatorylookcheck", "imagingcheck", "hud*", "_soak_check-observatory")),
     # The Observatory's sky as drawn: the dome it shares with flight and surface, its LUT, and the markers.
-    (("shaders/flight/sky_dome.gdshader", "shaders/flight/sky_lut.glsl", "render/sky_lut_pass.gd",
-      "sim/marker.gd", "shaders/bodies/marker_point.gdshader", "sim/rocky_visual.gd",
+    (("shaders/flight/sky_dome.gdshader", "shaders/flight/sky_lut.glsl*", "render/sky_lut_pass.gd",
+      "render/pipeline.gd", "sim/marker.gd", "shaders/bodies/marker_point.gdshader", "sim/rocky_visual.gd",
       "sim/flight/localview.gd"),
      ("observatorylookcheck", "observatorystagecheck")),
-    (("shaders/flight/sky_dome.gdshader", "shaders/flight/sky_lut.glsl", "render/sky_lut_pass.gd"),
+    (("shaders/flight/sky_dome.gdshader", "shaders/flight/sky_lut.glsl*", "render/sky_lut_pass.gd",
+      "shaders/flight/sun_disc.gdshader", "shaders/flight/lens_flare.gdshader", "render/pipeline.gd"),
      ("flightlightcheck", "surfacepixelcheck*")),
+    # Shared RenderingDevice compute helpers affect every RD compute pass.
+    (("render/rd_util.gd",),
+     ("lenscheck", "skycachecheck", "oceanlookcheck", "groundlookcheck", "flightlightcheck",
+      "galaxylookcheck", "observatorylookcheck", "surfacepixelcheck*")),
     # Picking and the selection reticle.
     (("core/orrery_camera.gd", "sim/marker.gd", "shaders/bodies/marker_point.gdshader"), ("cameracheck",)),
     (("ui/plate_view.gd", "sim/planetmaps.gd", "assets/planet-maps/*"), ("imagingcheck",)),
@@ -190,7 +195,8 @@ CHANGED_RULES = (
      ("lenscheck", "skycachecheck", "presetcheck", "hud*", "_soak_check-*", "_leak_check", "missioncheck-parity-*")),
     # How large a point source is drawn: the rule, its three users, and the bloom that spreads them.
     (("shaders/common/point_source.gdshaderinc", "shaders/sky/*", "shaders/bodies/marker_point.gdshader", "shaders/post/*",
-      "sim/marker.gd", "sim/brightstars.gd", "sim/sky.gd", "render/postfx.gd"), ("glowcheck",)),
+      "sim/marker.gd", "sim/brightstars.gd", "sim/sky.gd", "render/postfx.gd", "render/pipeline.gd", "render/sky_cache.gd"),
+     ("glowcheck",)),
     # The maps (ui/*, with the buttons it clicks), the Solar System it opens on, the flight it warps.
     (("sim/presets.gd", "sim/showcase.gd", "sim/flight/spaceflight.gd", "sim/flight/scenarios.gd", "tools/mapcheck.*"), ("mapcheck",)),
     (("ui/*",), ("hud*", "editorcheck", "compositioncheck", "structureinputcheck", "transitioncheck", "coursecheck", "_soak_check-*", "mapcheck")),
@@ -207,7 +213,8 @@ CHANGED_RULES = (
     (("assets/sky/bsc5.bin", "assets/sky/gaia_g8.bin", "sim/brightstars.gd", "sim/sky.gd",
       "tools/build_gaia.py", "tools/build_starcat.py"), ("galaxycheck",)),
     (("tools/galaxylookcheck.gd", "tools/galaxylookcheck.tscn"), ("galaxylookcheck",)),
-    (("render/pipeline.gd", "render/postfx.gd", "shaders/post/compose.glsl", "shaders/post/local_coverage.glsl"),
+    (("render/pipeline.gd", "render/postfx.gd", "shaders/post/compose.glsl", "shaders/post/composite.glsl",
+      "shaders/post/remap.glsl", "shaders/post/local_coverage.glsl"),
      ("galaxylookcheck", "flightlightcheck")),
     (("tools/runtime_checks.gd",), ("_soak_check-*", "_leak_check", "_shutdown_check", "presetcheck")),
     (("tools/check.py",), ("check-selfcheck",)),

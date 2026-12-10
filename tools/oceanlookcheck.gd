@@ -68,14 +68,20 @@ func _parity(case: Array) -> void:
 	for c in OceanField.PHYSICS:
 		var got := gpu.read_back(c)
 		var nn := f.n[c]
+		if got.size() != nn * nn * 4:
+			check("%s: refill() cascade %d read back (%d floats)" % [case[0], c, got.size()], false)
+			gpu.dispose()
+			return
 		for i in nn * nn:
 			worst_refill = maxf(worst_refill, absf(got[i * 4] - f.dx[c][i]))
 			worst_refill = maxf(worst_refill, absf(got[i * 4 + 1] - f.hy[c][i]))
 			worst_refill = maxf(worst_refill, absf(got[i * 4 + 2] - f.dz[c][i]))
 	check("%s: refill() preserves GPU/CPU parity (worst %s m)" % [case[0], U.expo(worst_refill, 2)],
 		worst_refill < 1e-4 * scale_refill + 1e-6)
+	# Double dispose must be a safe no-op and read_back after dispose must return empty.
 	gpu.dispose()
 	gpu.dispose()
+	check("%s: read_back after dispose is empty" % case[0], gpu.read_back(0).is_empty())
 	await get_tree().process_frame
 
 func _draw_once() -> void:

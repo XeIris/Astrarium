@@ -73,11 +73,13 @@ RULES = (
          ("sim/lessons.gd",), r"\b(?:get_tree|get_node|get_parent|Engine\.get_main_loop|add_child)\s*\(|(?<![\w\"'])\$[A-Za-z_\"]",
          ("get_tree().paused = true", "var hud = $HUD"), ('"do": {"focus": "earth"}', 'var cost := "$5"')),
     Rule("no-native-fma", "native kernels must match GDScript bit for bit; explicit FMA breaks IEEE rounding parity",
-         ("native/*",), r"\b(?:vfmaq?_\w+|vfmsq?_\w+|fmaf?)\s*\(",
-         ("acc = vfmaq_f64(acc, a, b);", "double x = fma(a, b, c);"), ("acc = vaddq_f64(acc, vmulq_f64(a, b));",)),
+         ("native/*",), r"\b(?:vfmaq?_\w+|vfmsq?_\w+|fma[fl]?|__builtin_fma\w*)\s*\(",
+         ("acc = vfmaq_f64(acc, a, b);", "double x = fma(a, b, c);", "double y = __builtin_fma(a, b, c);"),
+         ("acc = vaddq_f64(acc, vmulq_f64(a, b));",)),
     Rule("native-fp-flags", "native/build.sh must never enable fast-math or FP contraction",
-         ("native/build.sh",), r"-ffast-math|-ffp-contract=(?:on|fast)\b",
-         ("cc -O3 -ffast-math foo.c", "cc -O3 -ffp-contract=fast foo.c"), ("cc -O3 -ffp-contract=off -fno-fast-math foo.c",)),
+         ("native/build.sh",), r"-ffast-math|-Ofast\b|-ffp-contract=(?:on|fast)\b|-f(?:unsafe-math-optimizations|associative-math|reciprocal-math|finite-math-only)\b",
+         ("cc -O3 -ffast-math foo.c", "cc -O3 -ffp-contract=fast foo.c", "cc -Ofast foo.c", "cc -O3 -fassociative-math foo.c"),
+         ("cc -O3 -ffp-contract=off -fno-fast-math foo.c",)),
     Rule("no-shader-isnan", "Metal fast-math can fold isnan/isinf away; guard denominators and check bounds directly",
          ("shaders/*",), r"\b(?:isnan|isinf)\s*\(",
          ("if (isnan(x)) x = 0.0;", "if (isinf(v.x)) return;"), ("if (!(x >= 0.0)) x = 0.0;",)),
@@ -94,6 +96,11 @@ TWINS = (("sim/physics.gd", "native/nbody.c", {"G": "G", "C": "C_LIGHT", "PN_LIM
          ("sim/galaxy/gal_live.gd", "native/galaxy_live.c", {"STRIDE": "LV_STRIDE", "LEAF": "LV_LEAF",
                                                               "DEPTH": "LV_DEPTH", "GROUP": "LV_GROUP"}),
          ("sim/galaxy/gal_encounter.gd", "native/galaxy_encounter.c", {"G_STRIDE": "EN_STRIDE"}),
+         ("render/lens_pass.gd", "shaders/lens/lens_common.gdshaderinc",
+          {"MAX_HOLES": "MAX_HOLES", "SCHWARZSCHILD_ISCO": "R_FLARE"}),
+         ("sim/surface/surface_shadow.gd", "shaders/surface/surface_shadow.gdshaderinc",
+          {"STEPS": "SURF_SHADOW_STEPS", "FIRST": "SURF_SHADOW_FIRST", "GROWTH": "SURF_SHADOW_GROWTH",
+           "BIAS": "SURF_SHADOW_BIAS", "BIAS_K": "SURF_SHADOW_BIAS_K"}),
          ("shaders/sky/sky.gdshaderinc", "shaders/sky/sky_accel_build.glsl",
           {"SKY_THICK_STRENGTH": "SKY_THICK_STRENGTH", "SKY_GRID_BOUND2": "SKY_GRID_BOUND2",
            "SKY_MASK_R": "SKY_MASK_R", "SKY_MASK_R_COARSE": "SKY_MASK_R_COARSE"}))
@@ -173,28 +180,58 @@ def evaluate(pairs, env):
 
 
 PACKED_ALIAS_DECL = re.compile(r"^(\s*)var\s+(\w+)\s*(?::\s*Packed\w+Array\s*=?|:=)\s*([^\n]+)$")
+PACKED_VAR_DECL = re.compile(r"^\s*var\s+(\w+)\s*(?::\s*Packed\w+Array\b|:=\s*Packed\w+Array\s*\()")
+PACKED_PARAM_RX = re.compile(r"\b(\w+)\s*:\s*Packed\w+Array\b")
 PACKED_ALIAS_HINT = re.compile(r"\bPacked\w+Array\b")
+FUNC_HDR_RX = re.compile(r"^\s*(?:static\s+)?func\b")
+PACKED_MUT_METHODS = (
+    "append|append_array|push_back|resize|fill|set|insert|remove_at|clear|reverse|sort"
+    "|encode_u8|encode_s8|encode_u16|encode_s16|encode_u32|encode_s32|encode_u64|encode_s64"
+    "|encode_half|encode_float|encode_double"
+)
+
+
+def _indent_len(line):
+    return len(line) - len(line.lstrip(" \t"))
 
 
 def check_packed_alias_mutations(code):
-    """Find GDScript variables aliased to an existing Packed*Array (e.g. ternary or var copy)
-    that are subsequently mutated in place — copy-on-write detaches the local copy and drops writes."""
+    """Find GDScript variables conditionally aliased to an existing Packed*Array (`a if c else b`)
+    that are subsequently mutated in place — under Packed*Array's copy-on-write contract, writes
+    to a conditional alias risk detaching from the source arrays."""
     hits = []
     lines = code.splitlines()
+    known_packed = set()
     for i, line in enumerate(lines):
+        if FUNC_HDR_RX.match(line):
+            known_packed = set(PACKED_PARAM_RX.findall(line))
+            continue
+        pm = PACKED_VAR_DECL.match(line)
+        if pm:
+            known_packed.add(pm.group(1))
         m = PACKED_ALIAS_DECL.match(line)
         if not m:
             continue
         indent, name, rhs = m.group(1), m.group(2), m.group(3).strip()
-        if not PACKED_ALIAS_HINT.search(line):
+        if re.match(r"^Packed\w+Array\s*\(", rhs):
             continue
-        # Only flag aliases referencing existing variables (skip fresh constructors like PackedFloat32Array()).
-        if re.match(r"^Packed\w+Array\s*\(", rhs) or not re.search(r"\bif\b", rhs):
+        if not (re.search(r"\bif\b", rhs) and re.search(r"\belse\b", rhs)):
             continue
-        mut_rx = re.compile(rf"\b{re.escape(name)}\s*(?:\.(?:append|append_array|push_back|resize|fill|set|insert|remove_at|clear)\s*\(|\[[^\]]+\]\s*(?:[-+*/]?=)(?!=))")
+        rhs_ids = set(re.findall(r"(?<!\.)\b([A-Za-z_]\w*)\b", rhs))
+        if not (PACKED_ALIAS_HINT.search(line) or (rhs_ids & known_packed)):
+            continue
+        known_packed.add(name)
+        decl_indent = len(indent)
+        redecl_rx = re.compile(rf"^\s*(?:var\s+)?{re.escape(name)}\s*(?::?=)\s*")
+        mut_rx = re.compile(
+            rf"(?<!\.)\b{re.escape(name)}\s*(?:\.(?:{PACKED_MUT_METHODS})\s*\("
+            r"|\[[^;\n\]]*(?:\[[^;\n\]]*\][^;\n\]]*)*\]\s*(?:[-+*/]?=)(?!=))"
+        )
         for j in range(i + 1, len(lines)):
             nxt = lines[j]
-            if re.match(r"^(?:static\s+)?func\b", nxt):
+            if not nxt.strip():
+                continue
+            if FUNC_HDR_RX.match(nxt) or _indent_len(nxt) < decl_indent or redecl_rx.match(nxt):
                 break
             if mut_rx.search(nxt):
                 hits.append((i + 1, j + 1, line.strip()[:120], nxt.strip()[:120]))
@@ -208,12 +245,27 @@ def selftest():
         regex = re.compile(rule.pattern)
         problems += [f"{rule.name}: bad sample not matched: {s!r}" for s in rule.bad if not regex.search(s)]
         problems += [f"{rule.name}: good sample matched: {s!r}" for s in rule.good if regex.search(s)]
-    bad_cow = "func f():\n\tvar dst: PackedFloat32Array = a if c else b\n\tdst.append(1.0)\n"
-    good_cow = "func f():\n\tvar ch: PackedFloat32Array = a if c else b\n\treturn ch[0]\n"
-    if not check_packed_alias_mutations(bad_cow):
-        problems.append("packed-array-alias-mutation: bad sample not matched")
-    if check_packed_alias_mutations(good_cow):
-        problems.append("packed-array-alias-mutation: good sample matched")
+    bad_cows = (
+        "func f():\n\tvar dst: PackedFloat32Array = a if c else b\n\tdst.append(1.0)\n",
+        "func f():\n\tvar a := PackedFloat32Array()\n\tvar b := PackedFloat32Array()\n\tvar dst := a if c else b\n\tdst.append(1.0)\n",
+        "func f(a: PackedByteArray, b: PackedByteArray):\n\tvar dst := a if c else b\n\tdst.encode_float(0, 1.0)\n",
+        "func f(a: PackedFloat32Array, b: PackedFloat32Array):\n\tvar dst := a if c else b\n\tdst[idx[0]] = 2.0\n",
+    )
+    good_cows = (
+        "func f():\n\tvar ch: PackedFloat32Array = a if c else b\n\treturn ch[0]\n",
+        "func f(a: PackedFloat32Array, b: PackedFloat32Array):\n\tvar dst := a if c else b\n\trev[i] = dst[i]; rev[i + 1] = dst[i + 1]\n",
+        "func f(a: PackedFloat32Array, b: PackedFloat32Array):\n\tif c:\n\t\tvar dst := a if d else b\n\t\treturn dst[0]\n\tvar dst := PackedFloat32Array()\n\tdst.append(1.0)\n",
+        "func f(a: PackedFloat32Array, b: PackedFloat32Array):\n\tvar dst := a if c else b\n\tother.dst.append(1.0)\n",
+        "func f(a: PackedByteArray, b: PackedByteArray):\n\tvar dst := a if c else b\n\tdst = dst.duplicate()\n\tdst.resize(16)\n",
+    )
+    for sample in bad_cows:
+        if not check_packed_alias_mutations(sample):
+            problems.append(f"packed-array-alias-mutation: bad sample not matched: {sample!r}")
+    for sample in good_cows:
+        if check_packed_alias_mutations(sample):
+            problems.append(f"packed-array-alias-mutation: good sample matched: {sample!r}")
+    if not all(flag in "cc -O3 -ffp-contract=off -fno-fast-math -fno-builtin-sin -fno-builtin-cos" for flag in REQUIRED_NATIVE_FLAGS):
+        problems.append("native-required-flags: selftest baseline flags mismatch")
     return problems
 
 
