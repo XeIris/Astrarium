@@ -83,8 +83,13 @@ vec3 even_step_kd(float kd, vec3 invExt, inout vec3 trans) {
 	return a;
 }
 
+// Optical depth where exp(-tau * min(uExt)) < 1e-6 (breaks march_sphere early).
+const float TAU_OPAQUE = 19.0;
+// Cap mediump tv[] storage well below FP16 max (65504) so mix() never sees +inf * 0 = NaN.
+const float TAU_STORE_MAX = 64.0;
+
 vec3 march_disc(vec3 o, vec3 d, float t0, float t1, float tc, float sc, float jit, float faint,
-		vec2 ism, out mediump float tv[N_TAU], out vec4 leg, out vec4 arc, out vec3 sh) {
+		vec2 ism, out mediump float tv[N_TAU], out vec4 leg, out vec4 arc, out vec2 sh) {
 #ifdef LOCAL_DUST
 	bool ld = uLDK > 0 && uLDFade > 0.0;
 #else
@@ -121,7 +126,7 @@ vec3 march_disc(vec3 o, vec3 d, float t0, float t1, float tc, float sc, float ji
 	float du = (u1 - u0) / float(N_DISC - N_NEAR - n_sh);
 	leg = vec4(t0, dn, tm, t1);
 	arc = vec4(tc, sc, u0, du);
-	sh = vec3(tx, float(n_sh), float(ks));
+	sh = vec2(tx, float(n_sh));
 #ifndef NO_ISM
 	float ism_d = gal_ism_dust(ism.x);
 #else
@@ -146,7 +151,7 @@ vec3 march_disc(vec3 o, vec3 d, float t0, float t1, float tc, float sc, float ji
 	vec2 log2_ld3_cell = log2(max(uLD3Cell, vec2(1e-6)));
 #endif
 	for (int i = 0; i < N_DISC; i++) {
-		tv[i] = tau;
+		tv[i] = min(tau, TAU_STORE_MAX);
 		bool near_leg = i < N_NEAR;
 #ifdef LOCAL_DUST
 		bool in_shell = i >= N_NEAR && i < N_NEAR + n_sh;
@@ -318,12 +323,12 @@ vec3 march_disc(vec3 o, vec3 d, float t0, float t1, float tc, float sc, float ji
 		acc += (jd * near * uDiscCol + jy * ism.y * in_mask * uYoungCol) * ds * att;
 		tau += kd;
 	}
-	tv[N_DISC] = tau;
+	tv[N_DISC] = min(tau, TAU_STORE_MAX);
 	return acc;
 }
 
 vec3 march_sphere(vec3 o, vec3 d, float t0, float t1, float tc, float sc, float jit, float faint,
-		bool has_disc, mediump float tv[N_TAU], vec4 leg, vec4 arc, vec3 sh) {
+		bool has_disc, mediump float tv[N_TAU], vec4 leg, vec4 arc, vec2 sh) {
 	float u0 = asinh((t0 - tc) / sc);
 	float u1 = asinh((t1 - tc) / sc);
 	float du = (u1 - u0) / float(N_SPHERE);
@@ -369,7 +374,7 @@ vec3 march_sphere(vec3 o, vec3 d, float t0, float t1, float tc, float sc, float 
 		vec3 att = vec3(1.0);
 		if (tau_end > 0.0 && t > leg.x) {
 			if (t >= leg.w) {
-				if (tau_end > 19.0) break;
+				if (tau_end > TAU_OPAQUE) break;
 				att = att_end;
 			} else {
 				float x;
@@ -383,7 +388,7 @@ vec3 march_sphere(vec3 o, vec3 d, float t0, float t1, float tc, float sc, float 
 				x = clamp(x, 0.0, float(N_DISC) - 1e-3);
 				int idx = int(x);
 				float tau_s = mix(tv[idx], tv[idx + 1], x - float(idx));
-				if (tau_s > 19.0) break;
+				if (tau_s > TAU_OPAQUE) break;
 				att = tau_s > 1e-5 ? exp(-tau_s * uExt) : vec3(1.0);
 			}
 		}
@@ -422,7 +427,7 @@ void fragment() {
 	mediump float tv[N_TAU];
 	vec4 leg = vec4(1e30);
 	vec4 arc = vec4(0.0, 1.0, 0.0, 1.0);
-	vec3 sh = vec3(0.0);
+	vec2 sh = vec2(0.0);
 	vec2 tbx = box_hit(o, d, uBox);
 	tbx.x = max(tbx.x, 0.0);
 	// A spheroid alone (NGC 5195, M87) has nothing in the disc's layer to march.

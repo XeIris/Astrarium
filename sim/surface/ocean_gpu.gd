@@ -12,6 +12,7 @@ var field: OceanField
 var disp: Array[Texture2DRD] = []
 var deriv: Array[Texture2DRD] = []
 var ready := false
+var _disposed := false
 var _kernel: RDU.Kernel = null
 var _h0: Array[RID] = []
 var _wk: Array[RID] = []
@@ -21,6 +22,7 @@ var _disp: Array[RID] = []
 var _deriv: Array[RID] = []
 var _sets: Array[RID] = []
 var _read := {}
+var _ready_rt := false
 var _disposed_rt := false
 
 func _init(f: OceanField) -> void:
@@ -33,22 +35,24 @@ func _init(f: OceanField) -> void:
 
 ## Re-upload the amplitudes after OceanField.set_wind.
 func refill() -> void:
-	if not RDU.available(): return
+	if _disposed or not RDU.available(): return
 	RenderingServer.call_on_render_thread(_upload_rt.bind(_spectra()))
 
-## Run the cascades at site time `t`, `dt` since the last frame (for the foam's fading).
+## Run the cascades at site time `t`.
 func run(t: float, dt: float) -> void:
-	if not RDU.available(): return
+	if _disposed or not RDU.available(): return
 	RenderingServer.call_on_render_thread(_run_rt.bind(fmod(t, OceanField.PERIOD), dt))
 
 ## Read one cascade's (Dx, h, Dz, ∂Dx/∂z) back, for the checks: a PackedFloat32Array of N² × 4, or empty.
 func read_back(c: int) -> PackedFloat32Array:
-	if not RDU.available(): return PackedFloat32Array()
+	if _disposed or not RDU.available(): return PackedFloat32Array()
 	RenderingServer.call_on_render_thread(_read_rt.bind(c))
 	RenderingServer.force_sync()
 	return _read.get(c, PackedFloat32Array())
 
 func dispose() -> void:
+	if _disposed: return
+	_disposed = true
 	ready = false
 	if not RDU.available(): return
 	RenderingServer.call_on_render_thread(_free_rt)
@@ -107,19 +111,21 @@ func _init_rt(spectra: Array) -> void:
 			_free_rt()
 			return
 		RDU.rd().texture_clear(r_disp, Color(0, 0, 0, 0), 0, 1, 0, 1)
+		RDU.rd().texture_clear(r_deriv, Color(0, 0, 0, 0), 0, 1, 0, 1)
 		disp[c].texture_rd_rid = r_disp
 		deriv[c].texture_rd_rid = r_deriv
 	_upload_rt(spectra)
+	_ready_rt = true
 	ready = true
 
 func _upload_rt(spectra: Array) -> void:
-	if _h0.is_empty(): return
+	if _disposed_rt or _h0.is_empty(): return
 	for c in OceanField.CASCADES:
 		RDU.rd().texture_update(_h0[c], 0, spectra[c][0])
 		RDU.rd().texture_update(_wk[c], 0, spectra[c][1])
 
 func _run_rt(t: float, dt: float) -> void:
-	if not ready: return
+	if not _ready_rt or _disposed_rt: return
 	var dev := RDU.rd()
 	# Batch all 4 cascades into one compute list: 4 parallel pass-0 dispatches, 1 barrier, 4 parallel pass-1 dispatches.
 	var cl := dev.compute_list_begin()
@@ -140,12 +146,14 @@ func _run_rt(t: float, dt: float) -> void:
 	dev.compute_list_end()
 
 func _read_rt(c: int) -> void:
-	if not ready: return
+	if not _ready_rt or _disposed_rt or c < 0 or c >= _disp.size(): return
 	_read[c] = RDU.rd().texture_get_data(_disp[c], 0).to_float32_array()
 
 func _free_rt() -> void:
 	_disposed_rt = true
+	_ready_rt = false
 	ready = false
+	_read.clear()
 	for c in disp.size():
 		disp[c].texture_rd_rid = RID()
 		deriv[c].texture_rd_rid = RID()

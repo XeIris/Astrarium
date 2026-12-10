@@ -12,6 +12,8 @@ void main() {
 	ivec2 sz = imageSize(outLum);
 	if (p.x >= sz.x || p.y >= sz.y) return;
 	vec3 rgb = texelFetch(tScene, p, 0).rgb;
-	float lum = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
+	// Clamp below FP16 max (65504) so bright lensed discs never store +inf; background_temp
+	// falls back to live skyRadiance at >= 64000.
+	float lum = min(dot(rgb, vec3(0.2126, 0.7152, 0.0722)), 65000.0);
 	imageStore(outLum, p, vec4(lum, 0.0, 0.0, 0.0));
 }

@@ -37,7 +37,8 @@ void sky() {
 				float sceneLum = texture(t_sky_lum, SCREEN_UV).r;
 				float approxLum = max(sceneLum - tWeight, 0.0) * u_inv_beaming;
 				float margin = 0.08 * max(tWeight, approxLum) + 0.0015;
-				if (abs(tWeight - approxLum) <= margin) {
+				// Negated > also catches NaN without isnan(); >= 64000 catches FP16-clamped bright pixels.
+				if (sceneLum >= 64000.0 || !(abs(tWeight - approxLum) > margin)) {
 					vec3 skyCol = tr * skyRadiance(d, ddx, ddy);
 					float skyLum = dot(skyCol, vec3(0.2126, 0.7152, 0.0722));
 					discWins = tWeight > skyLum;

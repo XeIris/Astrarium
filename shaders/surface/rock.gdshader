@@ -92,14 +92,7 @@ float ridged3(vec3 p) {
 	return n1 * 0.68 + n2 * 0.32;
 }
 
-float bilinear_grid_y(sampler2D tex, float half_m, float n_m1, float inv_n, float inv_step, float inv_2R, vec2 en) {
-	vec2 f = clamp((en + half_m) * inv_step, vec2(0.0), vec2(n_m1 - 1e-4));
-	ivec2 c = min(ivec2(floor(f)), ivec2(int(n_m1) - 1));
-	vec2 t = f - vec2(c);
-	vec4 q = textureGather(tex, vec2(c + ivec2(1, 1)) * inv_n, 0);
-	float y = mix(mix(q.w, q.z, t.x), mix(q.x, q.y, t.x), t.y);
-	return y - dot(en, en) * inv_2R;
-}
+#include "res://shaders/surface/surface_shadow.gdshaderinc"
 
 // Fast per-vertex macro terrain shadow test for rocks (site frame: x west, y up, z north).
 float rock_terrain_vis(vec3 site_p, vec3 sun) {
@@ -135,22 +128,8 @@ float rock_terrain_vis(vec3 site_p, vec3 sun) {
 	return smoothstep(0.0, 1.0, vis);
 }
 
-float sample_vis_grid(sampler2D tex, float half_m, vec2 en) {
-	float inv_n = 1.0 / float(textureSize(tex, 0).x);
-	vec2 uv = clamp(en / (2.0 * half_m) + 0.5, vec2(0.0), vec2(1.0));
-	return textureLod(tex, uv * (1.0 - inv_n) + 0.5 * inv_n, 0.0).r;
-}
-
 float sample_shadow_map(vec2 en, vec3 sun) {
-	if (sun.y <= -uSunAng) return 0.0;
-	float edge = max(abs(en.x), abs(en.y));
-	if (edge >= uFarHalf) return 1.0;
-	if (edge < uNearHalf * 0.9) return sample_vis_grid(uNearVis, uNearHalf, en);
-	if (edge < uNearHalf) {
-		float u = smoothstep(0.9, 1.0, edge / uNearHalf);
-		return mix(sample_vis_grid(uNearVis, uNearHalf, en), sample_vis_grid(uFarVis, uFarHalf, en), u);
-	}
-	return sample_vis_grid(uFarVis, uFarHalf, en);
+	return surf_sample_shadow_map(uNearVis, uFarVis, uNearHalf, uFarHalf, uSunAng, en, sun);
 }
 
 void vertex() {

@@ -53,8 +53,8 @@ var disc_col := Color(1, 1, 1)
 var sphere_col := Color(1, 1, 1)
 var young_col0 := Color(1, 1, 1)
 var patterns: Array = []
-## The arms (uArmA, uArmB as gal_model.gdshaderinc reads them), the young stars'
-## luminosity-density scale and layer height, the bulge's light axes, and the dust.
+## Arm parameters baked into uArmMap, the young stars' luminosity-density scale and layer height,
+## the bulge's light axes, and the dust.
 var arm_a := PackedVector4Array()
 var arm_b := PackedVector4Array()
 var young_k := 0.0
@@ -351,6 +351,9 @@ var _sphere_tex: ImageTexture = null
 ## The core scale the glow samples a measured spheroid about (kpc).
 const SPHERE_CORE := 0.5
 
+func _is_map_galaxy() -> bool:
+	return not disc_map.is_empty() and rings.is_empty() and dust.is_empty() and sphere_tab.is_empty() and spiral.is_empty()
+
 func _build_glow(model: Dictionary) -> void:
 	var ext: float = model.get("extent", 30.0)
 	sphere_r = GalModels.sphere_reach(model)
@@ -359,8 +362,7 @@ func _build_glow(model: Dictionary) -> void:
 	box.size = Vector3(ext, h, ext) * 2.0
 	glow_mat = ShaderMaterial.new()
 	var local := String(model.key) == "milky_way" and GalNeighbourhood.available() and GalLocalDust.available()
-	var is_map := not disc_map.is_empty() and rings.is_empty() and dust.is_empty() and sphere_tab.is_empty()
-	glow_mat.shader = GLOW_LOCAL_SHADER if local else (GLOW_MAP_SHADER if is_map else GLOW_SHADER)
+	glow_mat.shader = GLOW_LOCAL_SHADER if local else (GLOW_MAP_SHADER if _is_map_galaxy() else GLOW_SHADER)
 	_light_uniforms(model, glow_mat)
 	_glow_box = Vector3(ext, h, ext)
 	glow_mat.set_shader_parameter("uBox", _glow_box)
@@ -936,7 +938,7 @@ func _sync_glow_shader(cam_local: Vector3) -> void:
 	var outside := absf(cam_local.y) > GalISM.OUTSIDE or absf(cam_local.x) > _glow_box.x \
 		or absf(cam_local.y) > _glow_box.y or absf(cam_local.z) > _glow_box.z
 	var analytic := disc_map.is_empty() and dust_map.is_empty() and rings.is_empty() and sphere_tab.is_empty()
-	var is_map := not disc_map.is_empty() and rings.is_empty() and dust.is_empty() and sphere_tab.is_empty()
+	var is_map := _is_map_galaxy()
 	# Drop unused dust/ISM/catalogue/disc-model code per regime: dead branches still cost registers.
 	var want: Shader
 	if analytic and f >= 1.0 and not outside:

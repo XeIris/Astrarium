@@ -142,5 +142,6 @@ func release_rt() -> void:
 	_lut0 = RID(); _lut1 = RID(); _tv = RID(); _ubo = RID(); _ms_sampler = RID()
 	_last_values.clear()
 	_last_ms_rid = RID()
+	_ms_tex = null
 	_dirty = true
 	dispatched = false

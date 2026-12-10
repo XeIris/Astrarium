@@ -63,6 +63,7 @@ var metalfx := "off"
 var fast_clouds := false
 var _cloud_pass: FlightCloudPass
 var _sky_lut_pass: SkyLutPass
+var _sky_lut_bound_mat: ShaderMaterial
 var sky_lut_enabled := true
 var _local_sky_mat: ShaderMaterial
 var _local_sky_visible := false
@@ -280,7 +281,6 @@ func prepare_clouds(mat: ShaderMaterial, visible_now: bool) -> void:
 	_cloud_pass.enabled = true
 
 func prepare_sky_lut(mat: ShaderMaterial, visible_now: bool, ground_visible := false) -> void:
-	var mat_changed := _local_sky_mat != mat
 	_local_sky_mat = mat
 	_local_sky_visible = visible_now
 	_local_ground_visible = ground_visible
@@ -298,11 +298,12 @@ func prepare_sky_lut(mat: ShaderMaterial, visible_now: bool, ground_visible := f
 		var effects := local_cam.compositor.compositor_effects
 		effects.append(_sky_lut_pass)
 		local_cam.compositor.compositor_effects = effects
-		mat_changed = true
-	if mat_changed:
+		_sky_lut_bound_mat = null
+	if _sky_lut_bound_mat != mat:
 		mat.set_shader_parameter("uSkyLut0", _sky_lut_pass.lut0)
 		mat.set_shader_parameter("uSkyLut1", _sky_lut_pass.lut1)
 		mat.set_shader_parameter("uSkyLutTv", _sky_lut_pass.tv)
+		_sky_lut_bound_mat = mat
 	if _sky_lut_pass.prepare(mat):
 		_sky_lut_pass.enabled = true
 		# Keep the live march on frame 0 until the first LUT dispatch completes (avoids a black frame on failure).
@@ -347,6 +348,8 @@ func _apply_size() -> void:
 
 func set_band(i: int) -> Dictionary:
 	var b := postfx.set_band(i)
+	if postfx.band != Spectrum.VISIBLE_BAND:
+		_local_opaque = false
 	_sync_3d_scale()
 	_sync_update_modes()
 	return b
@@ -434,6 +437,7 @@ func _is_local_opaque() -> bool:
 	var hm_v: Variant = _local_sky_mat.get_shader_parameter("uHM")
 	var hr := float(hr_v) if hr_v != null else 8000.0
 	var hm := float(hm_v) if hm_v != null else 1200.0
+	if hr <= 0.0 or hm <= 0.0: return false
 	var br_v: Variant = _local_sky_mat.get_shader_parameter("uBetaR")
 	var bme_v: Variant = _local_sky_mat.get_shader_parameter("uBetaMExt")
 	var bo_v: Variant = _local_sky_mat.get_shader_parameter("uBetaO")
@@ -446,7 +450,7 @@ func _is_local_opaque() -> bool:
 	var gain_v: Variant = _local_sky_mat.get_shader_parameter("uGain")
 	var flux := float(flux_v) if flux_v != null else 1.0
 	var sky_exp := float(exp_v) if exp_v != null else 1.0
-	var gain := float(gain_v) if gain_v != null else 10.0223
+	var gain := float(gain_v) if gain_v != null else SkyMS.GAIN
 	# Closed-form zenith single-scatter Rayleigh alpha lower bound (ignoring Mie and multiple
 	# scattering, which add >= 1.5x at sun_y >= 0.32): >= 0.55 guarantees sky_dome ALPHA == 1.0
 	# across the entire dome with zero false positives on twilight, high altitude, or Mars.
@@ -501,8 +505,12 @@ func prepare_frame(lens_params, t: float) -> void:
 	var want_comp := _scene_comp if need_sky_lum else null
 	if scene_cam.compositor != want_comp:
 		scene_cam.compositor = want_comp
+	# scene_vp precedes sibling temp_vp in tree order, so _sky_lum updates t_sky_lum before
+	# background_temp reads it in the same frame.
 	if need_sky_lum:
 		_sky_lum.prepare(render_size)
+	else:
+		_sky_lum.dispatched = false
 	sky_temp_mat.set_shader_parameter("u_use_sky_lum", need_sky_lum and _sky_lum.dispatched)
 	sky_temp_mat.set_shader_parameter("u_inv_beaming", 1.0 / (g2 * g2))
 	if use_lens and not map_open:

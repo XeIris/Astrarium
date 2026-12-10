@@ -117,10 +117,10 @@ static func dispatch(k: Kernel, uniforms: Array[RDUniform], w: int, h: int,
 	if not k.valid():
 		return
 	var dev := rd()
-	if profiling: dev.capture_timestamp("astrarium:start:" + k.path)
 	var us := UniformSetCacheRD.get_cache(k.shader, 0, uniforms) if cache_uniforms else dev.uniform_set_create(uniforms, k.shader, 0)
 	if not us.is_valid():
 		return
+	if profiling: dev.capture_timestamp("astrarium:start:" + k.path)
 	var cl := dev.compute_list_begin()
 	dev.compute_list_bind_compute_pipeline(cl, specialized if specialized.is_valid() else k.pipeline)
 	dev.compute_list_bind_uniform_set(cl, us, 0)

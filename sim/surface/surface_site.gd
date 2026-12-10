@@ -196,7 +196,9 @@ func dispose() -> void:
 	if _shadow_gpu != null:
 		_shadow_gpu.dispose()
 		_shadow_gpu = null
-	if ocean_gpu != null: ocean_gpu.dispose()
+	if ocean_gpu != null:
+		ocean_gpu.dispose()
+		ocean_gpu = null
 	if _rain != null: local.unplace(_rain)
 	if is_instance_valid(group): group.queue_free()
 	SurfaceStats.count("site_dispose")
@@ -357,7 +359,8 @@ func _set_ground_uniforms() -> void:
 	_mat.set_shader_parameter("uFarHalf", float(grids[1].half))
 	_mat.set_shader_parameter("uRadius", relief.radius_m)
 	var top := -INF
-	for v in (grids[1].h as PackedFloat32Array): top = maxf(top, v)
+	for g in grids:
+		for v in (g.h as PackedFloat32Array): top = maxf(top, v)
 	_mat.set_shader_parameter("uTop", top + 50.0)
 	if RDU.available():
 		_shadow_gpu = SurfaceShadowGPU.new(_near_h_tex, _far_h_tex, float(grids[0].half), float(grids[1].half), relief.radius_m, top + 50.0)
@@ -588,7 +591,12 @@ func follow_eye(e: float, n: float, y: float) -> void:
 # Without the cached map both materials march the grids themselves.
 func _drop_shadow_map() -> void:
 	_mat.set_shader_parameter("uShadowMap", 0.0)
-	if rocks != null and rocks.material != null: rocks.material.set_shader_parameter("uShadowMap", 0.0)
+	_mat.set_shader_parameter("uNearVis", null)
+	_mat.set_shader_parameter("uFarVis", null)
+	if rocks != null and rocks.material != null:
+		rocks.material.set_shader_parameter("uShadowMap", 0.0)
+		rocks.material.set_shader_parameter("uNearVis", null)
+		rocks.material.set_shader_parameter("uFarVis", null)
 	_shadow_gpu.dispose()
 	_shadow_gpu = null
 

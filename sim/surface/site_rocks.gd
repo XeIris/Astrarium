@@ -24,8 +24,9 @@ const OUTER_D := 0.6
 const D_MAX := 4.0
 const MAX := 14000
 const SHOWN_M := 700.0
-# Past this range, rocks are tiny in distant shadow cascades and use the 80-face LOD mesh.
-const NEAR_LOD_M := 65.0
+# Past this range (> REFRESH_M + 50 m so moving cannot bring a far-LOD cell close before rebuild),
+# rocks use the 80-face LOD mesh without shadow casting.
+const NEAR_LOD_M := 95.0
 
 ## The model's cumulative count per square metre from `d_min` up, on a log grid of diameters to D_MAX:
 ## [diameters, counts], each count the rocks between d_min and that diameter, −dF/dD over a rock's area πD²/4.
@@ -232,10 +233,10 @@ func _lay(key: Vector3i) -> Array:
 		idx += 1
 	return [rows, rolls]
 
-# A fractured angular planetary boulder (162 vertices / 320 faces): twice-subdivided icosahedron carved by
-# natural cleavage planes and multi-frequency crags so it reads as broken basalt/sedimentary rock rather than
-# a smooth rounded pebble. UV.x stores geometric ridge convexity (for edge wear), UV.y stores normalized
-# height above the buried base (for sand-burial collar & contact AO).
+# Fractured angular planetary boulder carved by natural cleavage planes and multi-frequency crags:
+# subdiv=2 (162 verts / 320 faces) near the camera, subdiv=1 (42 verts / 80 faces) for distant LOD.
+# UV.x stores geometric ridge convexity (for edge wear), UV.y stores normalized height above the
+# buried base (for sand-burial collar & contact AO).
 static var _cached_meshes := {}
 static func _rock_mesh(subdiv := 2) -> ArrayMesh:
 	if _cached_meshes.has(subdiv): return _cached_meshes[subdiv]

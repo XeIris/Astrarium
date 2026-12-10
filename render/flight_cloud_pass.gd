@@ -195,5 +195,6 @@ func release_rt() -> void:
 	_ubo = RID()
 	_depth_sampler = RID()
 	_noise_sampler = RID()
+	_noise.clear()
 	_input = Vector2i.ZERO
 	_target = Vector2i.ZERO

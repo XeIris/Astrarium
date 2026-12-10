@@ -128,7 +128,7 @@ func _free_rt() -> void:
 	for r in _down + _up:
 		RDU.free_rid(r)
 	_hdr = RID(); _hdr2 = RID(); _banded = RID(); _final = RID(); _sampler = RID()
-	_down.clear(); _up.clear()
+	_down.clear(); _up.clear(); _dsz.clear()
 	for k in [k_compose, k_remap, k_bright, k_down, k_up, k_composite]:
 		if k: k.release()
 	k_compose = null; k_remap = null; k_bright = null; k_down = null; k_up = null; k_composite = null

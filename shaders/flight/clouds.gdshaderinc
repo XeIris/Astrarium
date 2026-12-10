@@ -84,13 +84,6 @@ float cloud_coverage_q(vec3 pp, vec3 q, float radius) {
 	return cloud_coverage_b(pp, q, cloud_b_at(pp, radius));
 }
 
-// COVERAGE at a planet-fixed point (climatology, weather and synoptic systems,
-// thinned over the pad). Split out because it varies over tens of km, so a march
-// from above can reuse it (uCovReuse).
-float cloud_coverage(vec3 pp, float radius, float fp) {
-	return cloud_coverage_q(pp, pp + uCloudWind, radius);
-}
-
 // Density (extinction, 1/m) given coverage, precomputed q = pp + uCloudWind,
 // and pre-rotated s = CLOUD_TURN * q / 6200.
 float cloud_density_cov_s(vec3 q, vec3 s, float hf, float detail, float fp, float cov) {

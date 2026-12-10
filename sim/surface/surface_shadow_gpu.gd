@@ -40,6 +40,7 @@ var _valid_rt := false
 var _last_sun_rt := Vector3.ZERO
 var _last_ang_rt := -1.0
 var _read_near := PackedByteArray()
+var _read_far := PackedByteArray()
 
 func _init(near_h: ImageTexture, far_h: ImageTexture, near_half: float, far_half: float, radius: float, top: float) -> void:
 	_near_h_tex = near_h
@@ -65,8 +66,18 @@ func read_back_near() -> PackedByteArray:
 	RenderingServer.force_sync()
 	return _read_near
 
+## Read back the far R8 shadow map (RES × RES bytes), for checks; empty when unavailable.
+func read_back_far() -> PackedByteArray:
+	if _disposed or failed or not RDU.available(): return PackedByteArray()
+	RenderingServer.call_on_render_thread(_read_far_rt)
+	RenderingServer.force_sync()
+	return _read_far
+
 func _read_near_rt() -> void:
 	_read_near = RDU.rd().texture_get_data(_near_vis, 0) if _ready_rt and _near_vis.is_valid() else PackedByteArray()
+
+func _read_far_rt() -> void:
+	_read_far = RDU.rd().texture_get_data(_far_vis, 0) if _ready_rt and _far_vis.is_valid() else PackedByteArray()
 
 func dispose() -> void:
 	if _disposed: return
@@ -125,6 +136,7 @@ func _run_rt(sun: Vector3, sun_ang: float) -> void:
 	var s_near := UniformSetCacheRD.get_cache(_kernel.shader, 0, u_near)
 	var s_far := UniformSetCacheRD.get_cache(_kernel.shader, 0, u_far)
 	if not s_near.is_valid() or not s_far.is_valid():
+		failed = true
 		return
 	var g := (RES + 7) / 8
 	var cl := dev.compute_list_begin()
@@ -160,6 +172,11 @@ func _free_rt() -> void:
 	_valid_rt = false
 	dispatched = false
 	_release_rids_rt()
+	_read_near = PackedByteArray()
+	_read_far = PackedByteArray()
+	# Release ImageTexture resources on the main thread after RD textures are detached.
+	call_deferred("_clear_height_refs")
+
+func _clear_height_refs() -> void:
 	_near_h_tex = null
 	_far_h_tex = null
-	_read_near = PackedByteArray()

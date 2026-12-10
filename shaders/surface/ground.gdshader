@@ -53,7 +53,6 @@ uniform vec4 uCraters[12];
 uniform int uCraterN = 0;
 
 varying vec3 vPlace;     // east, height, north in the site's frame
-varying vec3 vNormalL;
 varying float vChannel;
 varying float vSunVis;
 varying vec3 vSunView;
@@ -76,8 +75,7 @@ vec2 hash2v(ivec2 c, uint s) {
 	return vec2(h) * (1.0 / 4294967295.0);
 }
 
-// 32 equally spaced unit-circle gradients (11.25° spacing, 4× denser than classic Perlin):
-// avoids 8 SFU cos/sin calls per gnoise octave while keeping identical C2 isotropy and RMS.
+// 32 equally spaced unit-circle gradients (11.25° spacing) for C2-isotropic gradient noise.
 const vec2 GRAD32[32] = vec2[32](
 	vec2( 1.0000000,  0.0000000), vec2( 0.9807853,  0.1950903), vec2( 0.9238795,  0.3826834), vec2( 0.8314696,  0.5555702),
 	vec2( 0.7071068,  0.7071068), vec2( 0.5555702,  0.8314696), vec2( 0.3826834,  0.9238795), vec2( 0.1950903,  0.9807853),
@@ -227,16 +225,8 @@ vec4 micro_craters(vec2 p, float scale, uint s) {
 }
 
 // Catmull-Rom cubic interpolation weights and derivatives (C1-smooth, interpolating at grid vertices).
-vec4 cr_w(float t) {
-	float t2 = t * t;
-	float t3 = t2 * t;
-	return 0.5 * vec4(
-		-t + 2.0 * t2 - t3,
-		2.0 - 5.0 * t2 + 3.0 * t3,
-		t + 4.0 * t2 - 3.0 * t3,
-		-t2 + t3
-	);
-}
+#include "res://shaders/surface/surface_shadow.gdshaderinc"
+
 vec4 cr_dw(float t) {
 	float t2 = t * t;
 	return 0.5 * vec4(
@@ -248,7 +238,6 @@ vec4 cr_dw(float t) {
 }
 
 // Smooth Catmull-Rom height (with curvature drop) and analytic gradient (dh/de, dh/dn) on one grid.
-// Uses 4 hardware textureGather quads instead of 16 texelFetch calls (exact same 16 R32F texels).
 vec3 bicubic_grid(sampler2D tex, float half_m, vec2 en) {
 	int n = textureSize(tex, 0).x;
 	float inv_n = 1.0 / float(n);
@@ -275,44 +264,6 @@ vec3 bicubic_grid(sampler2D tex, float half_m, vec2 en) {
 	return vec3(y - dot(en, en) / (2.0 * uRadius), dx / step_m, dz / step_m);
 }
 
-// Height-only Catmull-Rom lookup with 1-cell patch cache: consecutive geometric shadow
-// march steps (0.6 m .. ~40 m) stay in the same cell, reusing its 4x4 texels with zero fetches.
-float bicubic_grid_y_cached(sampler2D tex, int grid_id, float half_m, float n_m1, float inv_n, float inv_step, float inv_2R,
-		vec2 en, inout int cache_grid, inout ivec2 cache_c, inout mat4 cache_m) {
-	vec2 f = clamp((en + half_m) * inv_step, vec2(0.0), vec2(n_m1 - 1e-4));
-	ivec2 c = ivec2(floor(f));
-	vec2 t = f - vec2(c);
-	if (cache_grid != grid_id || cache_c != c) {
-		vec4 q00 = textureGather(tex, vec2(c) * inv_n, 0);
-		vec4 q10 = textureGather(tex, vec2(c + ivec2(2, 0)) * inv_n, 0);
-		vec4 q01 = textureGather(tex, vec2(c + ivec2(0, 2)) * inv_n, 0);
-		vec4 q11 = textureGather(tex, vec2(c + ivec2(2, 2)) * inv_n, 0);
-		// Columns of cache_m store the 4 rows so transpose(cache_m)*wx or vec4(dot...) works directly.
-		cache_m = mat4(
-			vec4(q00.w, q00.z, q10.w, q10.z),
-			vec4(q00.x, q00.y, q10.x, q10.y),
-			vec4(q01.w, q01.z, q11.w, q11.z),
-			vec4(q01.x, q01.y, q11.x, q11.y)
-		);
-		cache_grid = grid_id;
-		cache_c = c;
-	}
-	vec4 wx = cr_w(t.x);
-	vec4 wy = cr_w(t.y);
-	vec4 rx = vec4(dot(cache_m[0], wx), dot(cache_m[1], wx), dot(cache_m[2], wx), dot(cache_m[3], wx));
-	return dot(rx, wy) - dot(en, en) * inv_2R;
-}
-
-// Smooth bilinear lookup (no diagonal triangle split) in one textureGather instruction.
-float bilinear_grid_y(sampler2D tex, float half_m, float n_m1, float inv_n, float inv_step, float inv_2R, vec2 en) {
-	vec2 f = clamp((en + half_m) * inv_step, vec2(0.0), vec2(n_m1 - 1e-4));
-	ivec2 c = min(ivec2(floor(f)), ivec2(int(n_m1) - 1));
-	vec2 t = f - vec2(c);
-	vec4 q = textureGather(tex, vec2(c + ivec2(1, 1)) * inv_n, 0);
-	float y = mix(mix(q.w, q.z, t.x), mix(q.x, q.y, t.x), t.y);
-	return y - dot(en, en) * inv_2R;
-}
-
 // Blended smooth height + gradient across the near/far seam.
 vec3 smooth_terrain(vec2 en) {
 	float edge = max(abs(en.x), abs(en.y));
@@ -331,71 +282,22 @@ vec3 smooth_terrain(vec2 en) {
 	return bicubic_grid(uFarH, uFarHalf, en);
 }
 
-// Smooth Catmull-Rom height across the near/far seam (consistent at every raymarch step so
-// curved valleys never jump between interpolators).
-float smooth_height(vec2 en, float near_m1, float inv_near_n, float inv_near_step,
-		float far_m1, float inv_far_n, float inv_far_step, float inv_2R,
-		inout int cache_grid, inout ivec2 cache_c, inout mat4 cache_m) {
-	float edge = max(abs(en.x), abs(en.y));
-	if (edge >= uFarHalf) return -1e9;
-	if (edge < uNearHalf * 0.9) return bicubic_grid_y_cached(uNearH, 0, uNearHalf, near_m1, inv_near_n, inv_near_step, inv_2R, en, cache_grid, cache_c, cache_m);
-	if (edge < uNearHalf) {
-		float u = smoothstep(0.9, 1.0, edge / uNearHalf);
-		float hn = bicubic_grid_y_cached(uNearH, 0, uNearHalf, near_m1, inv_near_n, inv_near_step, inv_2R, en, cache_grid, cache_c, cache_m);
-		int fg = -1; ivec2 fc = ivec2(-999); mat4 fm = mat4(0.0);
-		float hf = bicubic_grid_y_cached(uFarH, 1, uFarHalf, far_m1, inv_far_n, inv_far_step, inv_2R, en, fg, fc, fm);
-		return mix(hn, hf, u);
-	}
-	return bicubic_grid_y_cached(uFarH, 1, uFarHalf, far_m1, inv_far_n, inv_far_step, inv_2R, en, cache_grid, cache_c, cache_m);
-}
-
-// SurfaceShadow.visibility, step for step: consistent C1-smooth Catmull-Rom march at every step
-// (40 steps, 0.6 m to ~40 km) so hills and craters cast smooth, stipple-free shadows with zero triangle snapping.
 float sun_visibility(vec3 p, vec3 sun, float near_m1, float inv_near_n, float inv_near_step,
 		float far_m1, float inv_far_n, float inv_far_step, float inv_2R) {
-	if (sun.y <= -uSunAng) return 0.0;
-	vec2 horiz = vec2(-sun.x, sun.z);
-	float inv_2sun = 1.0 / (2.0 * uSunAng);
-	float vis = 1.0;
-	float t = 0.6;
 	int cache_grid = -1;
 	ivec2 cache_c = ivec2(-999);
 	mat4 cache_m = mat4(0.0);
-	for (int k = 0; k < 40; k++) {
-		vec2 q = p.xz + horiz * t;
-		float ray = p.y + sun.y * t;
-		if (ray > uTop) break;
-		if (max(abs(q.x), abs(q.y)) >= uFarHalf) break;
-		float ground = smooth_height(q, near_m1, inv_near_n, inv_near_step, far_m1, inv_far_n, inv_far_step, inv_2R, cache_grid, cache_c, cache_m);
-		float rise = (ground + 0.05 + 0.002 * t - ray) / t;
-		vis = min(vis, clamp(0.5 - rise * inv_2sun, 0.0, 1.0));
-		if (vis <= 0.0) return 0.0;
-		t *= 1.32;
-	}
-	return smoothstep(0.0, 1.0, vis);
-}
-
-float sample_vis_grid(sampler2D tex, float half_m, vec2 en) {
-	float inv_n = 1.0 / float(textureSize(tex, 0).x);
-	vec2 uv = clamp(en / (2.0 * half_m) + 0.5, vec2(0.0), vec2(1.0));
-	return textureLod(tex, uv * (1.0 - inv_n) + 0.5 * inv_n, 0.0).r;
+	return surf_sun_visibility(uNearH, uFarH, p.xz, p.y, sun, uSunAng, uNearHalf, uFarHalf, uTop,
+		near_m1, inv_near_n, inv_near_step, far_m1, inv_far_n, inv_far_step, inv_2R,
+		cache_grid, cache_c, cache_m);
 }
 
 float sample_shadow_map(vec2 en, vec3 sun) {
-	if (sun.y <= -uSunAng) return 0.0;
-	float edge = max(abs(en.x), abs(en.y));
-	if (edge >= uFarHalf) return 1.0;
-	if (edge < uNearHalf * 0.9) return sample_vis_grid(uNearVis, uNearHalf, en);
-	if (edge < uNearHalf) {
-		float u = smoothstep(0.9, 1.0, edge / uNearHalf);
-		return mix(sample_vis_grid(uNearVis, uNearHalf, en), sample_vis_grid(uFarVis, uFarHalf, en), u);
-	}
-	return sample_vis_grid(uFarVis, uFarHalf, en);
+	return surf_sample_shadow_map(uNearVis, uFarVis, uNearHalf, uFarHalf, uSunAng, en, sun);
 }
 
 void vertex() {
 	vPlace = vec3(UV.x, UV2.x, UV.y);
-	vNormalL = NORMAL;
 	vChannel = UV2.y;
 }
 
@@ -443,7 +345,7 @@ void fragment() {
 	float a = kappa * uRoughCell * pow(lam / uCellM, uHurst);
 	float h_step = exp2(-uHurst);
 	float p65 = 1.0;
-	// Incremental 0.71 rad rotation per octave avoids 24 cos/sin calls per fragment.
+	// Incremental 0.71 rad rotation per octave decorrelates grid axes across frequencies.
 	vec2 cs = vec2(1.0, 0.0);
 	const vec2 DROT = vec2(0.7583618759952078, 0.6518337710215366);
 	for (int k = 0; k < 12; k++) {

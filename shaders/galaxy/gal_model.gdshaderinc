@@ -219,9 +219,10 @@ float gal_ld3(vec3 p, float foot, out float w) {
 		vec3 e = uLD3IP.xyz - abs(s);
 		t = clamp(min(min(e.x, e.y), e.z) / uLD3IP.w, 0.0, 1.0);
 	}
-	float rho_in = t > 0.0 ? textureLod(uLD3In, s / (2.0 * uLD3IP.xyz) + 0.5, max(log2(foot / uLD3Cell.y), 0.0)).r : 0.0;
+	float foot_safe = max(foot, 1e-9);
+	float rho_in = t > 0.0 ? textureLod(uLD3In, s / (2.0 * uLD3IP.xyz) + 0.5, max(log2(foot_safe / uLD3Cell.y), 0.0)).r : 0.0;
 	if (t >= 1.0) return rho_in;
-	return mix(textureLod(uLD3, uvw, max(log2(foot / uLD3Cell.x), 0.0)).r, rho_in, t);
+	return mix(textureLod(uLD3, uvw, max(log2(foot_safe / uLD3Cell.x), 0.0)).r, rho_in, t);
 }
 #else
 float gal_ld3(vec3 p, float foot, out float w) {
@@ -360,7 +361,7 @@ vec2 gal_ism(vec3 p, float foot) {
 		ld += -b * n.x * n.x + 0.5 * log(1.0 + 2.0 * b);
 		ly += a * n.y - 0.5 * a * a;
 	}
-	float xn = clamp(log2(foot * 80.0), 0.0, 4.0 - 1e-6);
+	float xn = clamp(log2(max(foot * 80.0, 1e-9)), 0.0, 4.0 - 1e-6);
 	int in_ = int(xn);
 	return vec2(exp(ld) * gal_feather(q.xz, foot), exp(ly)) / mix(uISMNorm[in_], uISMNorm[in_ + 1], xn - float(in_));
 }
