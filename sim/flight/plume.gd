@@ -136,6 +136,25 @@ static func smoke_noise() -> NoiseTexture3D:
 		_smoke_noise = LocalView._noise3d(64, 1187, FastNoiseLite.TYPE_PERLIN, 1.0 / 16.0, 3, false)
 	return _smoke_noise
 
+## 64³ repeating R8 lattice noise for plume.gdshader's Hermite trilinear value noise.
+static var _plume_noise: ImageTexture3D = null
+static func plume_noise() -> ImageTexture3D:
+	if _plume_noise == null:
+		const N := 64
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 314159
+		var imgs: Array[Image] = []
+		imgs.resize(N)
+		var slice := PackedByteArray()
+		slice.resize(N * N)
+		for z in N:
+			for i in N * N:
+				slice[i] = rng.randi() & 0xff
+			imgs[z] = Image.create_from_data(N, N, false, Image.FORMAT_R8, slice)
+		_plume_noise = ImageTexture3D.new()
+		_plume_noise.create(Image.FORMAT_R8, N, N, N, false, imgs)
+	return _plume_noise
+
 static func apply_smoke_light(m: ShaderMaterial) -> void:
 	m.set_shader_parameter("uSmokeNoise", smoke_noise())
 	m.set_shader_parameter("uSunDir", sun_local)
@@ -427,6 +446,7 @@ static func create_plume(propellant, exit_d: float, length_scale: float = 18.0,
 	fx.isp = float(engine.get("ispVac", 300.0)) if engine is Dictionary else 300.0
 	var m := ShaderMaterial.new()
 	m.shader = shader("plume")
+	m.set_shader_parameter("uNoise3D", plume_noise())
 	m.set_shader_parameter("uRe", exit_d * 0.5)
 	m.set_shader_parameter("uMach", float(look.get("mach", 3.6)))
 	m.set_shader_parameter("uSeed", seed * 13.7)

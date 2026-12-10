@@ -28,6 +28,7 @@ shader_type spatial;
 render_mode unshaded, blend_premul_alpha, depth_draw_never, depth_test_disabled, cull_front, fog_disabled;
 
 uniform sampler2D uDepth : hint_depth_texture, filter_nearest, repeat_disable;
+uniform sampler3D uNoise3D : filter_linear, repeat_enable;
 
 uniform vec3 uBox = vec3(1.0);        // bounding cylinder: (radius, length, radius), m
 uniform float uRe = 0.5;              // exit radius, m
@@ -69,19 +70,13 @@ void vertex() {
 	vCam = (inverse(MODEL_MATRIX) * vec4(CAMERA_POSITION_WORLD, 1.0)).xyz;
 }
 
-// ---- noise: value noise, trilinear, and a 3-octave sum
-float hash13(vec3 p) {
-	p = fract(p * 0.1031);
-	p += dot(p, p.zyx + 31.32);
-	return fract((p.x + p.y) * p.z);
-}
+// ---- noise: Hermite value noise via 64³ repeating R8 lattice LUT, and a 3-octave sum.
+// Sampling at (i + smoothstep(f) + 0.5)/64 reproduces exact cubic-interpolated lattice
+// noise in one hardware trilinear tap instead of 8 hash13 calls.
 float vnoise(vec3 p) {
 	vec3 i = floor(p), f = fract(p);
 	f = f * f * (3.0 - 2.0 * f);
-	return mix(mix(mix(hash13(i), hash13(i + vec3(1, 0, 0)), f.x),
-	               mix(hash13(i + vec3(0, 1, 0)), hash13(i + vec3(1, 1, 0)), f.x), f.y),
-	           mix(mix(hash13(i + vec3(0, 0, 1)), hash13(i + vec3(1, 0, 1)), f.x),
-	               mix(hash13(i + vec3(0, 1, 1)), hash13(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+	return textureLod(uNoise3D, (i + f + 0.5) * (1.0 / 64.0), 0.0).r;
 }
 float fbm3(vec3 p) {
 	return vnoise(p) * 0.55 + vnoise(p * 2.13 + 7.1) * 0.30 + vnoise(p * 4.37 + 3.3) * 0.15;
@@ -168,42 +163,45 @@ void fragment() {
 		if (uHi > 0.0) {
 			// ---- the ballooned far field. Large lobes carried downstream, so the
 			// boundary billows like a fire rather than a cone.
-			float xr = -p.y / Req;
-			vec3 qb = vec3(p.x / Req, xr - uTime * 0.9, p.z / Req);
-			// Stretched along the flow: the recirculated film coolant burns in sheets
-			// streaming back from the base, not round lobes (docs/physics/plumes.md).
-			float lobe = fbm3(qb * vec3(1.7, 0.3, 1.7) + uSeed);
-			float Rb0 = balloon_radius(xr);
-			float Rb = Rb0 * (1.0 + 0.55 * (lobe - 0.5));
-			float rb = r / Rb;
-			// It burns out where the jet's flame does, so the two end together, and the
-			// trail's column carries the smoke on from there.
 			float tail = 1.0 - smoothstep(0.55 * uFlame * L, uFlame * L, -p.y);
-			if (rb < 1.35 && tail > 0.0) {
-				// Tongues long along the flow, cut hard so they read as separate sheets.
-				// Across the flow they are placed by the fraction of the boundary's radius,
-				// which is constant along a streamline, so they fan out from the base.
-				vec2 sl = p.xz / (uRe * Rb0);
-				float fine = fbm3(vec3(sl.x * 6.0, xr * 0.8 - uTime * 2.4, sl.y * 6.0) - uSeed);
-				float tongue = smoothstep(0.42, 0.66, fine);
-				float sb = (rb - 0.86) / 0.18;
-				float shell = exp(-sb * sb);
-				float fill = exp(-rb * rb * 1.8) * 0.35;
-				// Incandescent soot carries the light; a clean hydrogen plume barely shows.
-				// A clean methane plume still glows where it afterburns in the shock.
-				float inc = clamp(uSoot * 1.15 + uAfterburn * 0.35, 0.0, 1.0);
-				float coolB = smoothstep(0.0, 4.5, xr);
-				// Hottest in the tongues the shock heats, cooling to dull red downstream.
-				vec3 c = mix(uMix, uTail, coolB);
-				float dens = (shell * (0.12 + 2.8 * tongue) + fill * (0.1 + 1.5 * tongue) * (0.5 + lobe)) * tail;
-				// Per metre ∝ 1/R_eq, so a path across the swollen plume carries the light
-				// and the narrow neck at the exit stays dim: the heating develops
-				// where the freestream meets the boundary.
-				em_hi = c * dens * inc * (0.2 + 0.8 * uShellK) * uHi * 1.1 * (1.3 - 0.5 * coolB) / Req;
-				// Soot that has stopped glowing lies between the tongues: the dark streaks.
-				float gap = (1.0 - tongue) * (1.0 - tongue);
-				sig_hi = uSoot * (shell + fill * 1.5) * tail * gap * 2.6 * uHi / Req;
-				in_hi = true;
+			if (tail > 0.0) {
+				float xr = -p.y / Req;
+				float Rb0 = balloon_radius(xr);
+				// lobe in [0,1] bounds Rb <= 1.275 * Rb0, so r >= 1.72125 * Rb0 guarantees rb >= 1.35.
+				if (r < Rb0 * 1.72125) {
+					vec3 qb = vec3(p.x / Req, xr - uTime * 0.9, p.z / Req);
+					// Stretched along the flow: the recirculated film coolant burns in sheets
+					// streaming back from the base, not round lobes (docs/physics/plumes.md).
+					float lobe = fbm3(qb * vec3(1.7, 0.3, 1.7) + uSeed);
+					float Rb = Rb0 * (1.0 + 0.55 * (lobe - 0.5));
+					float rb = r / Rb;
+					if (rb < 1.35) {
+						// Tongues long along the flow, cut hard so they read as separate sheets.
+						// Across the flow they are placed by the fraction of the boundary's radius,
+						// which is constant along a streamline, so they fan out from the base.
+						vec2 sl = p.xz / (uRe * Rb0);
+						float fine = fbm3(vec3(sl.x * 6.0, xr * 0.8 - uTime * 2.4, sl.y * 6.0) - uSeed);
+						float tongue = smoothstep(0.42, 0.66, fine);
+						float sb = (rb - 0.86) / 0.18;
+						float shell = exp(-sb * sb);
+						float fill = exp(-rb * rb * 1.8) * 0.35;
+						// Incandescent soot carries the light; a clean hydrogen plume barely shows.
+						// A clean methane plume still glows where it afterburns in the shock.
+						float inc = clamp(uSoot * 1.15 + uAfterburn * 0.35, 0.0, 1.0);
+						float coolB = smoothstep(0.0, 4.5, xr);
+						// Hottest in the tongues the shock heats, cooling to dull red downstream.
+						vec3 c = mix(uMix, uTail, coolB);
+						float dens = (shell * (0.12 + 2.8 * tongue) + fill * (0.1 + 1.5 * tongue) * (0.5 + lobe)) * tail;
+						// Per metre ∝ 1/R_eq, so a path across the swollen plume carries the light
+						// and the narrow neck at the exit stays dim: the heating develops
+						// where the freestream meets the boundary.
+						em_hi = c * dens * inc * (0.2 + 0.8 * uShellK) * uHi * 1.1 * (1.3 - 0.5 * coolB) / Req;
+						// Soot that has stopped glowing lies between the tongues: the dark streaks.
+						float gap = (1.0 - tongue) * (1.0 - tongue);
+						sig_hi = uSoot * (shell + fill * 1.5) * tail * gap * 2.6 * uHi / Req;
+						in_hi = true;
+					}
+				}
 			}
 		}
 		if (x < 0.0) continue;
@@ -218,78 +216,81 @@ void fragment() {
 		float along = fade_end * nearK * farK;
 		if (along <= 0.0 && !in_hi) continue;
 
-		// ---- turbulence, advected and regenerated at two scales, stretched along the flow.
-		vec3 q = vec3(p.x / De, x - flow, p.z / De);
-		float turb = fbm3(q * vec3(2.4, 0.85, 2.4) + uSeed);
-		float turb2 = fbm3(q * vec3(7.0, 2.2, 7.0) - uSeed * 1.7 + vec3(0.0, flow * 0.6, 0.0));
-		turb = mix(turb, 0.55, uBeam);
+		vec3 e = vec3(0.0);
+		float sigma = 0.0;
+		if (along > 0.0) {
+			// ---- turbulence, advected and regenerated at two scales, stretched along the flow.
+			vec3 q = vec3(p.x / De, x - flow, p.z / De);
+			float turb = uBeam < 1.0 ? mix(fbm3(q * vec3(2.4, 0.85, 2.4) + uSeed), 0.55, uBeam) : 0.55;
+			float turb2 = fbm3(q * vec3(7.0, 2.2, 7.0) - uSeed * 1.7 + vec3(0.0, flow * 0.6, 0.0));
 
-		// ---- 1. the supersonic core: hot, bright, smooth
-		float inCore = 1.0 - smoothstep(coreLen * 0.55, coreLen * 1.25, x);
-		// An under-expanded core cools as it expands, and its light spreads over the
-		// wider jet as the mixing layer's does: ∝ 1/Rj² per metre.
-		float core = exp(-rho * rho * 3.5) * inCore * (1.0 - 0.75 * under) / mix(1.0, Rj * Rj, under);
+			// ---- 1. the supersonic core: hot, bright, smooth
+			float inCore = 1.0 - smoothstep(coreLen * 0.55, coreLen * 1.25, x);
+			// An under-expanded core cools as it expands, and its light spreads over the
+			// wider jet as the mixing layer's does: ∝ 1/Rj² per metre.
+			float core = exp(-rho * rho * 3.5) * inCore * (1.0 - 0.75 * under) / mix(1.0, Rj * Rj, under);
 
-		// ---- 2. shock structure: X-shaped oblique shocks and bright cells
-		float ph = x / cell;
-		float tri = abs(1.0 - 2.0 * fract(ph));             // the shock's radius, rises and falls
-		// (squares by multiplication: pow() of a negative base is undefined)
-		float sd = (min(rho, 1.2) - tri) / 0.13;
-		float shock = exp(-sd * sd) * 0.5
-		            + exp(-rho * rho * 7.0) * pow(0.5 + 0.5 * cos(6.2831853 * ph), 5.0);
-		shock *= dia * exp(-ph * 0.28) * inCore;
-		// the Mach disk: a normal shock ~0.6–0.9 cell downstream, when PR is low
-		float xm = cell * (0.55 + 0.35 * pr);
-		float dm = (x - xm) / 0.09;
-		float disk = exp(-dm * dm) * exp(-rho * rho * 5.0)
-		           * uMachDisk * smoothstep(0.25, 0.8, over);
+			// ---- 2. shock structure: X-shaped oblique shocks and bright cells
+			float ph = x / cell;
+			float tri = abs(1.0 - 2.0 * fract(ph));             // the shock's radius, rises and falls
+			// (squares by multiplication: pow() of a negative base is undefined)
+			float sd = (min(rho, 1.2) - tri) / 0.13;
+			float shock = exp(-sd * sd) * 0.5
+			            + exp(-rho * rho * 7.0) * pow(0.5 + 0.5 * cos(6.2831853 * ph), 5.0);
+			shock *= dia * exp(-ph * 0.28) * inCore;
+			// the Mach disk: a normal shock ~0.6–0.9 cell downstream, when PR is low
+			float xm = cell * (0.55 + 0.35 * pr);
+			float dm = (x - xm) / 0.09;
+			float disk = exp(-dm * dm) * exp(-rho * rho * 5.0)
+			           * uMachDisk * smoothstep(0.25, 0.8, over);
 
-		// ---- 3. the mixing layer: an annulus at the jet's edge, burning
-		float w = 0.22 + 0.05 * x;
-		float sh = (rho - 0.92) / w;
-		float shell = exp(-sh * sh);
-		float fill = smoothstep(1.25, 0.2, rho) * smoothstep(coreLen * 0.4, coreLen * 1.6, x);
-		// hard contrast, so the turbulence EATS the flame into tongues rather
-		// than shading a smooth one
-		float lick = clamp(turb * 1.7 - 0.35, 0.0, 1.0);
-		float burn = uAfterburn * (shell * 0.8 + fill * 0.9) * (0.15 + 2.2 * lick * lick) * (0.6 + 0.8 * turb2)
-		           * smoothstep(0.2, 1.4, x) * (0.1 + 0.9 * (1.0 - under));
-		// Mass is conserved: a jet ballooned to Rj exit radii glows ∝ 1/Rj² per metre.
-		burn *= mix(1.0, 1.0 / (Rj * Rj), under);
-		// In vacuum: a smooth, faint bell you can see stars through.
-		float bell = under * exp(-rho * rho * 1.6) * 0.14 / (Rj * Rj) * (0.8 + 0.4 * turb);
+			// ---- 3. the mixing layer: an annulus at the jet's edge, burning
+			float w = 0.22 + 0.05 * x;
+			float sh = (rho - 0.92) / w;
+			float shell = exp(-sh * sh);
+			float fill = smoothstep(1.25, 0.2, rho) * smoothstep(coreLen * 0.4, coreLen * 1.6, x);
+			// hard contrast, so the turbulence EATS the flame into tongues rather
+			// than shading a smooth one
+			float lick = clamp(turb * 1.7 - 0.35, 0.0, 1.0);
+			float burn = uAfterburn * (shell * 0.8 + fill * 0.9) * (0.15 + 2.2 * lick * lick) * (0.6 + 0.8 * turb2)
+			           * smoothstep(0.2, 1.4, x) * (0.1 + 0.9 * (1.0 - under));
+			// Mass is conserved: a jet ballooned to Rj exit radii glows ∝ 1/Rj² per metre.
+			burn *= mix(1.0, 1.0 / (Rj * Rj), under);
+			// In vacuum: a smooth, faint bell you can see stars through.
+			float bell = under * exp(-rho * rho * 1.6) * 0.14 / (Rj * Rj) * (0.8 + 0.4 * turb);
 
-		// ---- the flame burns out; the rest is smoke
-		float fx = x / Lx;
-		float lum = 1.0 - smoothstep(uFlame * 0.55, uFlame, fx);
-		burn *= lum;
-		bell *= mix(1.0, lum, 1.0 - under);
+			// ---- the flame burns out; the rest is smoke
+			float fx = x / Lx;
+			float lum = 1.0 - smoothstep(uFlame * 0.55, uFlame, fx);
+			burn *= lum;
+			bell *= mix(1.0, lum, 1.0 - under);
 
-		// ---- colour: core → mixing → tail as the gas cools downstream
-		float cool = smoothstep(coreLen * 0.6, Lx * uFlame * 0.85, x);
-		vec3 e = uCore * core * 2.2 + uShock * (shock * 3.0 + disk * 5.0)
-		       + mix(uMix, uTail, cool) * burn + mix(uCore, uMix, 0.5) * bell;
-		// a beam is its core and nothing else
-		e = mix(e, uCore * exp(-rho * rho * 2.0) * (0.8 + 0.2 * turb2), uBeam);
-		// High up a cluster's single near fields have expanded and cooled: dimmer,
-		// and the colour of the mixing layer rather than the white core.
-		e = mix(e, dot(e, vec3(0.3333)) * uMix * 1.3, under * uNear * 0.7) * (1.0 - 0.55 * under * uNear);
+			// ---- colour: core → mixing → tail as the gas cools downstream
+			float cool = smoothstep(coreLen * 0.6, Lx * uFlame * 0.85, x);
+			e = uCore * core * 2.2 + uShock * (shock * 3.0 + disk * 5.0)
+			  + mix(uMix, uTail, cool) * burn + mix(uCore, uMix, 0.5) * bell;
+			// a beam is its core and nothing else
+			e = mix(e, uCore * exp(-rho * rho * 2.0) * (0.8 + 0.2 * turb2), uBeam);
+			// High up a cluster's single near fields have expanded and cooled: dimmer,
+			// and the colour of the mixing layer rather than the white core.
+			e = mix(e, dot(e, vec3(0.3333)) * uMix * 1.3, under * uNear * 0.7) * (1.0 - 0.55 * under * uNear);
 
-		// ---- 4. the F-1's film sleeve: cool, fuel-rich, dark, igniting
-		// raggedly over the first couple of diameters
-		float film = uFilm * smoothstep(0.55, 0.95, rho) * (1.0 - smoothstep(1.2, 2.6 + turb * 1.2, x))
-		           * (1.0 - under);
-		e *= 1.0 - film * 0.92;
+			// ---- 4. the F-1's film sleeve: cool, fuel-rich, dark, igniting
+			// raggedly over the first couple of diameters
+			float film = uFilm * smoothstep(0.55, 0.95, rho) * (1.0 - smoothstep(1.2, 2.6 + turb * 1.2, x))
+			           * (1.0 - under);
+			e *= 1.0 - film * 0.92;
 
-		// ---- 5. soot: absorbs and scatters a little (brown carbon, white alumina),
-		// thickest in the tail and edge, in streaks carried by the eddies.
-		float streak = clamp(turb2 * 1.8 - 0.55, 0.0, 1.0);
-		// Past the flame the soot is the trail's column; it fades as that one grows in
-		// (the same ramp as Plume.PlumeFx._column).
-		float column = uTrailK > 0.0 ? smoothstep(uFlame * 0.35, uFlame * 0.95, fx) : 0.0;
-		float soot = uSoot * (0.2 + 1.3 * streak * turb) * (smoothstep(0.25, 0.9, x / Lx) * 1.1 + film * 3.0)
-		           * smoothstep(1.8, 0.5, rho) * (1.0 - under) * along * (1.0 - column);
-		float sigma = soot * 0.8 / De;   // per metre
+			// ---- 5. soot: absorbs and scatters a little (brown carbon, white alumina),
+			// thickest in the tail and edge, in streaks carried by the eddies.
+			float streak = clamp(turb2 * 1.8 - 0.55, 0.0, 1.0);
+			// Past the flame the soot is the trail's column; it fades as that one grows in
+			// (the same ramp as Plume.PlumeFx._column).
+			float column = uTrailK > 0.0 ? smoothstep(uFlame * 0.35, uFlame * 0.95, fx) : 0.0;
+			float soot = uSoot * (0.2 + 1.3 * streak * turb) * (smoothstep(0.25, 0.9, x / Lx) * 1.1 + film * 3.0)
+			           * smoothstep(1.8, 0.5, rho) * (1.0 - under) * along * (1.0 - column);
+			sigma = soot * 0.8 / De;   // per metre
+		}
 
 		vec3 em = e * uBright * thr * along / De + em_hi * uBright * thr;    // emission per metre
 		sigma += sig_hi;
