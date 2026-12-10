@@ -36,9 +36,9 @@ func shadow_edge(img: Image, dx: int, dy: int) -> float:
 	return INF
 
 # outer = 0 leaves no disc: with spin, the ISCO falls inside 3 r_s.
-func march(holes: Array, basis: Basis, fov: float, intensity := 0.0, outer := 0.0, time := 0.0) -> Array:
+func march(holes: Array, basis: Basis, fov: float, intensity := 0.0, outer := 0.0, time := 0.0, disc_temp := 0.5, disc_tpeak_phys := 1e7) -> Array:
 	lens.dispatch({"holes": holes, "basis": basis, "fov": fov, "aspect": 1.0, "time": time,
-		"disc_intensity": intensity, "disc_temp": 0.5, "disc_tpeak_phys": 1e7, "disc_outer": outer})
+		"disc_intensity": intensity, "disc_temp": disc_temp, "disc_tpeak_phys": disc_tpeak_phys, "disc_outer": outer})
 	await RenderingServer.frame_post_draw
 	RenderingServer.call_on_render_thread(read_pixels)
 	return await pixels_ready
@@ -334,6 +334,9 @@ func binet_edge_checks() -> void:
 	var b1_full := await march(hole, tilt, dfov, 1.0, 14.0, 1.5)
 	check("binet cached disc pass matches full two-pass render",
 		b1_full[0].get_data() == b1[0].get_data() and b1_full[1].get_data() == b1[1].get_data())
+	var b2 := await march(hole, tilt, dfov, 1.0, 14.0, 1.5, 0.85, 3e7)
+	check("binet disc temperature edit skips pass 1 and updates disc",
+		lens._was_binet and lens._binet_ray_skipped and b2[0].get_data() != b1_full[0].get_data())
 
 func kerr_asymptotic_and_scale_checks() -> void:
 	# 1. Kerr asymptotic outgoing tail beyond escR = 40 r_s (a* = 0.998, R0 = 100 r_s, b ~ 45 r_s).

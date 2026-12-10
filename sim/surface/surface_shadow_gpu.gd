@@ -28,6 +28,8 @@ var _far_half := 60000.0
 var _radius := 6.371e6
 var _top := 1.0e4
 var _disposed := false
+var _last_sun_main := Vector3.ZERO
+var _last_ang_main := -1.0
 
 # Render-thread-only state.
 var _kernel: RDU.Kernel = null
@@ -57,6 +59,10 @@ func _init(near_h: ImageTexture, far_h: ImageTexture, near_half: float, far_half
 func update(sun_dir: Vector3, sun_ang: float) -> void:
 	if _disposed or failed or not RDU.available(): return
 	var sun := sun_dir.normalized()
+	if dispatched and sun.dot(_last_sun_main) >= DIR_COS_THRESH and absf(sun_ang - _last_ang_main) <= 1e-6:
+		return
+	_last_sun_main = sun
+	_last_ang_main = sun_ang
 	RenderingServer.call_on_render_thread(_run_rt.bind(sun, sun_ang))
 
 ## Read back the near R8 shadow map (RES × RES bytes), for checks; empty when unavailable.

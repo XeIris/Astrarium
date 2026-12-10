@@ -42,6 +42,8 @@ var tex1 := Texture2DRD.new()
 
 const UBO_FLOATS := 4 * (MAX_HOLES * 4 + 6)
 const DISC_TIME_INDEX := MAX_HOLES * 16 + 17
+const DISC_TEMP_INDEX := MAX_HOLES * 16 + 19
+const DISC_TPEAK_INDEX := MAX_HOLES * 16 + 20
 static var _pt_cache := {}
 
 func _init() -> void:
@@ -223,6 +225,8 @@ func _dispatch_rt(bytes: PackedByteArray, flags: int, binet_has_disc: bool) -> v
 	dev.buffer_update(_ubo, 0, bytes.size(), bytes)
 	var rays := bytes.duplicate()
 	rays.encode_u32(DISC_TIME_INDEX * 4, 0)
+	rays.encode_u32(DISC_TEMP_INDEX * 4, 0)
+	rays.encode_u32(DISC_TPEAK_INDEX * 4, 0)
 
 	# Single non-rotating Schwarzschild holes use the exact 2D Binet split: pass 1 solves
 	# geodesics and caches disc crossing intervals; stationary frames re-run only pass 2.

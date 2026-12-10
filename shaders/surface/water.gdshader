@@ -77,8 +77,10 @@ void vertex() {
 	if (uFrozen < 0.5) {
 		shift += fetch(uDisp0, at, uTile.x, uCells.x).xyz;
 		shift += fetch(uDisp1, at, uTile.y, uCells.y).xyz;
-		shift += fetch(uDisp2, at, uTile.z, uCells.z).xyz * carried(uTile.z, uCells.z, spacing);
-		shift += fetch(uDisp3, at, uTile.w, uCells.w).xyz * carried(uTile.w, uCells.w, spacing);
+		float c2 = carried(uTile.z, uCells.z, spacing);
+		if (c2 > 0.0) shift += fetch(uDisp2, at, uTile.z, uCells.z).xyz * c2;
+		float c3 = carried(uTile.w, uCells.w, spacing);
+		if (c3 > 0.0) shift += fetch(uDisp3, at, uTile.w, uCells.w).xyz * c3;
 	}
 	VERTEX += shift;
 	// The ball's curve, as SiteScene.terrain_mesh drops the ground.
@@ -109,11 +111,10 @@ void fragment() {
 	vec2 at = vPlace.xz;
 	vec2 uv = vec2(-at.x, at.y) / (2.0 * uHeightsHalf) + 0.5;
 	bool inside = abs(uv.x - 0.5) < 0.5 && abs(uv.y - 0.5) < 0.5;
-	// Defer both outside and dry discards until after uHeights and uScreen implicit-LOD samples
-	// so 2x2 quad derivatives stay defined along coasts and the height grid's rim.
-	bool outside = !inside && uOpen < 0.5;
-	float bed = texture(uHeights, clamp(uv, vec2(0.0), vec2(1.0))).r;
-	bool dry = bed > uTide + 0.5 && inside;
+	if (!inside && uOpen < 0.5) discard;
+	// uHeights has no mip chain and uScreen uses explicit LOD 0, so early discard has no derivative hazards.
+	float bed = textureLod(uHeights, clamp(uv, vec2(0.0), vec2(1.0)), 0.0).r;
+	if (bed > uTide + 0.5 && inside) discard;
 
 	// In the site's own axes: in flight the site is turned to the local frame.
 	mat3 to_site = transpose(mat3(MODEL_MATRIX));
@@ -171,7 +172,7 @@ void fragment() {
 	vec3 k_ext = uAbsorb + uBackscatter;
 	vec3 tr = exp(-k_ext * path);
 	vec2 bend = N.xz * clamp(path, 0.0, 3.0) * 0.02 / max(dist * 0.02, 1.0);
-	vec3 seen = texture(uScreen, SCREEN_UV + bend).rgb * exp(-k_ext * lit_depth);
+	vec3 seen = textureLod(uScreen, SCREEN_UV + bend, 0.0).rgb * exp(-k_ext * lit_depth);
 	vec3 under = seen * tr + deep * (vec3(1.0) - tr);
 	vec3 col = under * (1.0 - fres) + sky * fres + sun_e * glint;
 	// Foam on the crests: where the three longer cascades together squeeze the surface towards folding,
@@ -192,7 +193,6 @@ void fragment() {
 	float mean_rho = uScaleH * (1.0 - exp(-max(uCamLocal.y, 1.0) / uScaleH)) / max(uCamLocal.y, 1.0);
 	float fog = 1.0 - exp(-uDensity * dist * mean_rho);
 	col = mix(col, uHaze * uLight * clamp(uSunDir.y * 1.1 + 0.25, 0.02, 1.0), fog);
-	if (dry || outside) discard;
 	ALBEDO = col;
 	ALPHA = 1.0;
 }

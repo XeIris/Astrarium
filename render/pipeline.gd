@@ -324,9 +324,10 @@ func _sync_3d_scale() -> void:
 	_set_3d_scale(scene_vp, 1.0 if _galaxy_view else visible_scale)
 	_set_3d_scale(local_vp, visible_scale)
 	_set_3d_scale(model_vp, scale)
-	if _local_coverage.enabled and visible_scale == 1.0:
+	var want_cov := visible_scale < 1.0 and not _local_opaque
+	if _local_coverage.enabled and not want_cov:
 		RenderingServer.call_on_render_thread(_local_coverage.clear_rt)
-	_local_coverage.enabled = visible_scale < 1.0
+	_local_coverage.enabled = want_cov
 
 ## The size a viewport's 3D pass renders at under its 3D scale, with
 ## RendererViewport's float multiplication and truncation.
@@ -493,6 +494,7 @@ func prepare_frame(lens_params, t: float) -> void:
 	if next_opaque != _local_opaque:
 		_local_opaque = next_opaque
 		_sync_update_modes()
+		_sync_3d_scale()
 	sky_mat.set_shader_parameter("u_lens", use_lens)
 	sky_temp_mat.set_shader_parameter("u_lens", use_lens)
 	sky_cache.sync()

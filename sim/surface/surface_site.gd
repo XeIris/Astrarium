@@ -381,12 +381,14 @@ func _set_ground_uniforms() -> void:
 # A grid's heights for the ground's shader, those within `near_half` tucked as terrain_mesh draws them.
 static func _height_texture(g: Dictionary, near_half := 0.0) -> ImageTexture:
 	var n: int = g.n
-	var h: PackedFloat32Array = (g.h as PackedFloat32Array).duplicate()
-	var half := float(g.half)
-	var step := 2.0 * half / (n - 1)
-	for j in n:
-		for i in n:
-			if absf(-half + i * step) < near_half and absf(-half + j * step) < near_half: h[j * n + i] -= SiteScene.TUCK
+	var h: PackedFloat32Array = g.h as PackedFloat32Array
+	if near_half > 0.0:
+		h = h.duplicate()
+		var half := float(g.half)
+		var step := 2.0 * half / (n - 1)
+		for j in n:
+			for i in n:
+				if absf(-half + i * step) < near_half and absf(-half + j * step) < near_half: h[j * n + i] -= SiteScene.TUCK
 	var img := Image.create_from_data(n, n, false, Image.FORMAT_RF, h.to_byte_array())
 	return ImageTexture.create_from_image(img)
 
@@ -482,13 +484,7 @@ func use_ocean(f: OceanField) -> void:
 # Heights for the shader's shoreline and shallows, from the far grid.
 func _set_depth_tex() -> void:
 	var far: Dictionary = relief.grids[1]
-	var n: int = far.n
-	var img := Image.create(n, n, false, Image.FORMAT_RF)
-	var h: PackedFloat32Array = far.h
-	for j in n:
-		for i in n:
-			img.set_pixel(i, j, Color(h[j * n + i], 0.0, 0.0))
-	_depth_tex = ImageTexture.create_from_image(img)
+	_depth_tex = _far_h_tex if _far_h_tex != null else _height_texture(far, 0.0)
 	_ocean_mat.set_shader_parameter("uHeights", _depth_tex)
 	_ocean_mat.set_shader_parameter("uHeightsHalf", float(far.half))
 

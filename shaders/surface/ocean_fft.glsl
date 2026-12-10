@@ -66,24 +66,20 @@ void spectrum_eval(ivec2 at, out vec4 a, out vec4 b) {
 }
 
 // Cooley–Tukey inverse DFT in shared memory over sa[0..nn-1], sb[0..nn-1].
+// Each active invocation owns a unique (ia, ib) pair per stage, so a single post-write barrier suffices.
 void fft_shared(uint x, uint nn) {
+	bool live = x < (nn >> 1u);
 	for (uint size = 2u; size <= nn; size <<= 1u) {
-		uint half_ = size >> 1u;
-		vec4 ua = vec4(0.0), va = vec4(0.0), ub = vec4(0.0), vb = vec4(0.0);
-		uint ia = 0u, ib = 0u;
-		bool live = x < (nn >> 1u);
 		if (live) {
+			uint half_ = size >> 1u;
 			uint grp = x / half_;
 			uint kk = x - grp * half_;
-			ia = grp * size + kk;
-			ib = ia + half_;
+			uint ia = grp * size + kk;
+			uint ib = ia + half_;
 			float ang = 6.283185307179586 * float(kk) / float(size);
 			vec2 w = vec2(cos(ang), sin(ang));
-			ua = sa[ia]; va = cmul2(sa[ib], w);
-			ub = sb[ia]; vb = cmul2(sb[ib], w);
-		}
-		barrier();
-		if (live) {
+			vec4 ua = sa[ia], va = cmul2(sa[ib], w);
+			vec4 ub = sb[ia], vb = cmul2(sb[ib], w);
 			sa[ia] = ua + va; sa[ib] = ua - va;
 			sb[ia] = ub + vb; sb[ib] = ub - vb;
 		}
