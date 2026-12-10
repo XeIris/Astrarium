@@ -2152,34 +2152,81 @@ func set_search(text: String) -> void:
 var _body_list_rows: Array = []
 var _body_list_focus: Variant = null
 var _body_list_valid := false
+var _body_nodes: Dictionary = {} # bid -> {"node": BoxButton, "name": String}
+var _body_empty: Control = null
 
 func render_body_list(bodies: Array, focus_id) -> void:
-	if _body_list_valid and _body_list_rows == bodies and _body_list_focus == focus_id: return
+	if _body_list_valid and _body_list_rows == bodies:
+		if _body_list_focus == focus_id: return
+		if _body_list_focus != null:
+			var prev = _body_nodes.get(int(_body_list_focus))
+			if prev != null: (prev.node as BoxButton).set_active(false)
+		if focus_id != null:
+			var curr = _body_nodes.get(int(focus_id))
+			if curr != null: (curr.node as BoxButton).set_active(true)
+		_body_list_focus = focus_id
+		return
 	_body_list_valid = true
 	_body_list_rows = bodies.duplicate(true)
 	_body_list_focus = focus_id
 	var list: VBoxContainer = ids.bodyList
-	_clear(list)
 	if bodies.is_empty():
-		var e := L(null, "— empty —", {"fs": 10.0, "c": T.TEXT_DIM, "fi": true})
-		e.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		list.add_child(frame(e, {"bw": 0, "pad": [10, 10, 10, 10]}))
+		for entry in _body_nodes.values():
+			var n: Node = entry.node
+			list.remove_child(n)
+			n.queue_free()
+		_body_nodes.clear()
+		if _body_empty == null:
+			var e := L(null, "— empty —", {"fs": 10.0, "c": T.TEXT_DIM, "fi": true})
+			e.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			_body_empty = frame(e, {"bw": 0, "pad": [10, 10, 10, 10]})
+			list.add_child(_body_empty)
 		return
+	if _body_empty != null:
+		list.remove_child(_body_empty)
+		_body_empty.queue_free()
+		_body_empty = null
+	var keep: Dictionary = {}
+	for bd in bodies:
+		keep[int(bd.id)] = str(bd.name)
+	for bid in _body_nodes.keys():
+		var entry: Dictionary = _body_nodes[bid]
+		if not keep.has(bid) or entry.name != keep[bid]:
+			var old_node: Node = entry.node
+			list.remove_child(old_node)
+			old_node.queue_free()
+			_body_nodes.erase(bid)
+	var last_idx := bodies.size() - 1
+	var has_focus := focus_id != null
+	var focus_int := int(focus_id) if has_focus else 0
 	for i in bodies.size():
 		var bd: Dictionary = bodies[i]
 		var bid: int = bd.id
-		var row := hbox(null, 6.0)
-		var it := BoxButton.new("BodyItemLast" if i == bodies.size() - 1 else "BodyItem", row)
-		it.set_active(focus_id != null and int(focus_id) == bid)
-		it.pressed.connect(func(): body_focus.emit(bid))
-		var nl := L(row, "#%d %s" % [bid, bd.name], {"fs": 10.0, "c": T.TEXT_DIM, "ls": 1.0})
-		nl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		nl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		nl.clip_text = true
-		var rm := B(row, "Remove", "✕")
-		rm.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		rm.pressed.connect(func(): body_remove.emit(bid))
-		list.add_child(it)
+		var bname: String = str(bd.name)
+		var want_kind := "BodyItemLast" if i == last_idx else "BodyItem"
+		var want_active := has_focus and focus_int == bid
+		var it: BoxButton
+		if _body_nodes.has(bid):
+			it = _body_nodes[bid].node
+			if it.kind != want_kind:
+				it.set_kind(want_kind)
+			it.set_active(want_active)
+		else:
+			var row := hbox(null, 6.0)
+			it = BoxButton.new(want_kind, row)
+			it.set_active(want_active)
+			it.pressed.connect(func(): body_focus.emit(bid))
+			var nl := L(row, "#%d %s" % [bid, bname], {"fs": 10.0, "c": T.TEXT_DIM, "ls": 1.0})
+			nl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			nl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			nl.clip_text = true
+			var rm := B(row, "Remove", "✕")
+			rm.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			rm.pressed.connect(func(): body_remove.emit(bid))
+			list.add_child(it)
+			_body_nodes[bid] = {"node": it, "name": bname}
+		if it.get_index() != i:
+			list.move_child(it, i)
 
 # suns
 ## A sun's colour dot with its glow (box-shadow 0 0 8px), level with the name line.
