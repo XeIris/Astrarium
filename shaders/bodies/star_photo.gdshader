@@ -116,10 +116,10 @@ vec3 spot_shade(vec2 q, float r, vec2 wil, float seed, float rag, float fq) {
 	// streaming outward along them.
 	// Each set fades to its mean where its cycles fall below a pixel.
 	float cyc = fq / (6.2831853 * max(length(q), 1e-3));
-	float f1 = mix(0.5, 0.5 + 0.5 * sin(ang * 47.0 + 2.6 * sn_noise(vec3(ca * 4.0, seed + dp * 1.5))),
-		1.0 - smoothstep(0.3, 0.7, 47.0 * cyc));
-	float f2 = mix(0.5, 0.5 + 0.5 * sin(ang * 113.0 + 4.0 * sn_noise(vec3(ca * 9.0, seed + 5.0))),
-		1.0 - smoothstep(0.3, 0.7, 113.0 * cyc));
+	float w1 = 1.0 - smoothstep(0.3, 0.7, 47.0 * cyc);
+	float f1 = w1 > 0.0 ? mix(0.5, 0.5 + 0.5 * sin(ang * 47.0 + 2.6 * sn_noise(vec3(ca * 4.0, seed + dp * 1.5))), w1) : 0.5;
+	float w2 = 1.0 - smoothstep(0.3, 0.7, 113.0 * cyc);
+	float f2 = w2 > 0.0 ? mix(0.5, 0.5 + 0.5 * sin(ang * 113.0 + 4.0 * sn_noise(vec3(ca * 9.0, seed + 5.0))), w2) : 0.5;
 	float fil = f1 * 0.6 + f2 * 0.4;
 	fil *= 0.72 + 0.28 * sin(dp * 34.0 - uTime * 1.3 + f2 * 5.0);
 	return vec3(umb, pen, fil);
@@ -202,15 +202,18 @@ void fragment() {
 		vec3 L = spot_shade(q - vec2(1.05, 0.08), 1.0, wil, seed, 0.12, pfw / rP);
 		vec3 F = spot_shade(q + vec2(1.30, -0.10), 0.45 + 0.30 * S, wil, seed + 3.1, 0.38, pfw / rP);
 		float pA = max(L.y, F.y);
-		umb = max(umb, max(L.x, F.x) * S);
+		float uMax = max(L.x, F.x);
+		umb = max(umb, uMax * S);
 		pen = max(pen, pA * min(S * 2.0, 1.0));
 		fil = max(fil, (L.y > F.y ? L.z : F.z) * pA);
-		udot = max(udot, smoothstep(0.80, 0.92, sn_noise(vec3(q * 15.0, seed + uTime * 0.05))) * max(L.x, F.x));
+		if (uMax > 0.0) udot = max(udot, smoothstep(0.80, 0.92, sn_noise(vec3(q * 15.0, seed + uTime * 0.05))) * uMax);
 
 		// Pores and fragments scattered between and behind the two spots.
 		float gd = length(q * vec2(0.42, 0.95));
-		float pr = sn_noise(vec3(q * 10.0, seed + 9.0));
-		pore = max(pore, smoothstep(0.84, 0.88, pr) * (1.0 - smoothstep(1.1, 1.7, gd)) * (1.0 - pA) * S);
+		if (gd < 1.7 && pA < 1.0) {
+			float pr = sn_noise(vec3(q * 10.0, seed + 9.0));
+			pore = max(pore, smoothstep(0.84, 0.88, pr) * (1.0 - smoothstep(1.1, 1.7, gd)) * (1.0 - pA) * S);
+		}
 
 		// Faculae hug the spots; plage spreads several spot radii, ragged at its edge.
 		float fp = sn_fbm(vec3(q * 0.8, seed + 11.0), 3);
@@ -219,11 +222,15 @@ void fragment() {
 		plage = max(plage, (1.0 - smoothstep(1.4, 3.0 + 3.0 * fp, gp)) * S);
 
 		// Superpenumbral fibrils: chromospheric threads running radially out of each spot.
-		vec2 qa = q - vec2(1.05, 0.08);
-		float ra = length(qa);
-		float fa = atan(qa.y, qa.x);
-		float fstreak = sn_noise(vec3(cos(fa) * 9.0, sin(fa) * 9.0, ra * 1.2 - uTime * 0.04 + seed));
-		fibr = max(fibr, pow(fstreak, 2.0) * smoothstep(0.9, 1.3, ra) * (1.0 - smoothstep(1.6, 3.4, ra)) * S);
+		if (uChromo > 0.0 && !is_temp_pass(CAMERA_VISIBLE_LAYERS)) {
+			vec2 qa = q - vec2(1.05, 0.08);
+			float ra = length(qa);
+			if (ra > 0.9 && ra < 3.4) {
+				float fa = atan(qa.y, qa.x);
+				float fstreak = sn_noise(vec3(cos(fa) * 9.0, sin(fa) * 9.0, ra * 1.2 - uTime * 0.04 + seed));
+				fibr = max(fibr, pow(fstreak, 2.0) * smoothstep(0.9, 1.3, ra) * (1.0 - smoothstep(1.6, 3.4, ra)) * S);
+			}
+		}
 	}
 	umb *= conv; pen *= conv; pore *= conv; fac *= conv; plage *= conv; fibr *= conv;
 
@@ -284,7 +291,7 @@ void fragment() {
 	// --- THE CHROMOSPHERE: line emission from 10⁴ K gas over the network (supergranule
 	// boundaries, where convection sweeps the field), brightest in plage. Optically thin,
 	// so it brightens toward the limb as the path through the layer lengthens.
-	if (uChromo > 0.0) {
+	if (!is_temp_pass(CAMERA_VISIBLE_LAYERS) && uChromo > 0.0) {
 		vec3 nq = s * max(uGranScale * 0.45, 2.5);
 		float nAA = 1.0 - smoothstep(0.25, 0.7, length(fwidth(nq * 3.3)));
 		float fAA = 1.0 - smoothstep(0.25, 0.7, length(fwidth(nq * 9.0)));
@@ -296,11 +303,14 @@ void fragment() {
 		float edge = exp(-e * e / 0.05);
 		// Bright clumps (rosettes, mottles) strung along the network, and the fibrils that
 		// fan out of them across the cells.
-		float m = mix(0.5, sn_fbm(nq * 3.3 + w1 * 3.0 + vec3(uTime * 0.006), 4), nAA);
+		float m = nAA > 0.0 ? mix(0.5, sn_fbm(nq * 3.3 + w1 * 3.0 + vec3(uTime * 0.006), 4), nAA) : 0.5;
 		float clump = smoothstep(0.32, 0.78, m);
-		float fb = 1.0 - abs(2.0 * sn_noise(nq * 6.5 + w1 * 6.0 + vec3(0.0, uTime * 0.01, 0.0)) - 1.0);
-		fb = mix(0.3, fb * fb * fb, nAA);
-		float fine = mix(0.5, sn_noise(nq * 13.0 + w1 * 8.0), fAA);
+		float fb = 0.3;
+		if (nAA > 0.0) {
+			float f0 = 1.0 - abs(2.0 * sn_noise(nq * 6.5 + w1 * 6.0 + vec3(0.0, uTime * 0.01, 0.0)) - 1.0);
+			fb = mix(0.3, f0 * f0 * f0, nAA);
+		}
+		float fine = fAA > 0.0 ? mix(0.5, sn_noise(nq * 13.0 + w1 * 8.0), fAA) : 0.5;
 		float ch = 0.24 + 0.30 * m + edge * (0.15 + 2.5 * clump * clump) + 0.65 * fb * (0.25 + edge) * (0.4 + m);
 		ch *= 0.75 + 0.5 * fine;
 		// Quiet regions, enhanced network and the dim coronal-hole floor vary over tens of

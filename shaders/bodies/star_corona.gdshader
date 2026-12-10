@@ -95,8 +95,10 @@ float over_surface(vec3 w, vec3 axis, float Rp) {
 }
 
 void fragment() {
+	float px = length(fwidth(vP)) / uCore;        // stellar radii per pixel (uniform control flow)
 	float r = length(vP);
-	if (r > vGrow) discard;
+	bool temp = is_temp_pass(CAMERA_VISIBLE_LAYERS);
+	if (r > vGrow || (temp && (uChromoW <= 0.0 || r > 1.0))) discard;
 	vec2 d2 = vP / max(r, 1e-6);
 
 	// The view ray's closest approach to the star's centre, in stellar radii past the
@@ -130,44 +132,60 @@ void fragment() {
 	}
 	if (tca < 0.0) x = 1e3;
 	float h = max(x, 0.0);
-	// Latitude of the limb point behind this pixel (exact when the axis is in the sky).
-	float lat = asin(clamp(ca, -1.0, 1.0));
-	float alat = abs(lat);
-	// Fine structure fades as it falls below a pixel.
-	float px = length(fwidth(vP)) / uCore;        // stellar radii per pixel
 	float aaS = 1.0 - smoothstep(0.004, 0.012, px);
-	float aaR = 1.0 - smoothstep(0.02, 0.06, px);
+	if (temp) {
+		// Spicule height is bounded by 0.008 + 0.014 + 0.010 = 0.032 R; past 0.035 spic == 0.
+		if (x <= 0.0 || h > 0.035) discard;
+		float lean = 0.6 * (sn_noise(vec3(d2 * 40.0, 3.0)) - 0.5);
+		vec2 dl = d2 + vec2(-d2.y, d2.x) * (h * lean * 4.0);
+		float jets = sn_noise(vec3(dl * 190.0, uTime * 0.18)) * 0.6 + sn_noise(vec3(dl * 430.0, uTime * 0.3)) * 0.4;
+		jets = mix(0.5, jets, aaS);
+		float hgt = 0.008 + 0.014 * sn_noise(vec3(d2 * 60.0, uTime * 0.05)) + 0.010 * jets;
+		float spic = (1.0 - smoothstep(hgt * 0.35, hgt, h)) * (0.35 + 1.1 * jets) * smoothstep(-0.004, 0.002, x);
+		if (spic < 0.3) discard;
+		ALBEDO = vec3(temp_code(1.0e4), 0.0, 0.0);
+		ALPHA = 1.0;
+	} else {
 
-	// --- THE CORONA: the K-corona falls off steeply; helmet streamers rise over the active
-	// belts and narrow into rays, polar plumes stand over the dark coronal holes.
-	float kc = pow(1.0 + h, -4.0) * 0.55 + exp(-h * 9.0) * 0.45;
-	float bl = lat / 0.62;
-	float belt = exp(-bl * bl);
-	float ray = sn_fbm(vec3(d2 * 3.2 * (1.0 + 1.6 * h), 0.25 * h + uTime * 0.004), 3);
-	float helmet = smoothstep(0.42, 0.78, ray) * belt;
-	float plume = smoothstep(0.5, 0.9, sn_noise(vec3(d2 * 48.0, h * 1.5))) * smoothstep(0.9, 1.35, alat) * exp(-h * 2.5);
-	float corona = kc * (0.45 * (1.0 - 0.45 * smoothstep(0.85, 1.3, alat)) + 1.5 * helmet + 0.12 * plume * aaR);
-	corona *= uFlux * (1.0 - smoothstep(0.72, 1.0, r));
-
-	// --- THE TRANSITION REGION's glow, clumped over the network: the soft halo just off
-	// the limb in He II images.
-	float clump = sn_fbm(vec3(d2 * 18.0, h * 6.0 - uTime * 0.02), 3);
-	float tr = (exp(-h / 0.022) * 1.6 + exp(-h / 0.09) * 0.35) * (0.55 + 0.9 * clump);
-
-	// --- SPICULES: the chromosphere's top is a forest of jets ~10 Mm (0.015 R) high and
-	// leaning, so the limb is a ragged fringe rather than an edge.
-	float lean = 0.6 * (sn_noise(vec3(d2 * 40.0, 3.0)) - 0.5);
-	vec2 dl = d2 + vec2(-d2.y, d2.x) * (h * lean * 4.0);
-	float jets = sn_noise(vec3(dl * 190.0, uTime * 0.18)) * 0.6 + sn_noise(vec3(dl * 430.0, uTime * 0.3)) * 0.4;
-	jets = mix(0.5, jets, aaS);
-	float hgt = 0.008 + 0.014 * sn_noise(vec3(d2 * 60.0, uTime * 0.05)) + 0.010 * jets;
-	float spic = (1.0 - smoothstep(hgt * 0.35, hgt, h)) * (0.35 + 1.1 * jets);
-	// Fade in across the limb itself; the photosphere draws the layer inside it.
-	float onLimb = smoothstep(-0.004, 0.002, x);
-	spic *= onLimb;
-	tr *= onLimb;
-	corona *= smoothstep(-0.01, 0.0, x);
-	if (r > 1.0) { corona = 0.0; spic = 0.0; tr = 0.0; }
+	float corona = 0.0;
+	float tr = 0.0;
+	float spic = 0.0;
+	if (r <= 1.0) {
+		// Latitude of the limb point behind this pixel (exact when the axis is in the sky).
+		float lat = asin(clamp(ca, -1.0, 1.0));
+		float alat = abs(lat);
+		float aaR = 1.0 - smoothstep(0.02, 0.06, px);
+		if (x > -0.01 && uFlux > 0.0) {
+			// --- THE CORONA: the K-corona falls off steeply; helmet streamers rise over the active
+			// belts and narrow into rays, polar plumes stand over the dark coronal holes.
+			float kc = pow(1.0 + h, -4.0) * 0.55 + exp(-h * 9.0) * 0.45;
+			float bl = lat / 0.62;
+			float belt = exp(-bl * bl);
+			float ray = sn_fbm(vec3(d2 * 3.2 * (1.0 + 1.6 * h), 0.25 * h + uTime * 0.004), 3);
+			float helmet = smoothstep(0.42, 0.78, ray) * belt;
+			float plume = (alat > 0.9 && aaR > 0.0)
+				? smoothstep(0.5, 0.9, sn_noise(vec3(d2 * 48.0, h * 1.5))) * smoothstep(0.9, 1.35, alat) * exp(-h * 2.5)
+				: 0.0;
+			corona = kc * (0.45 * (1.0 - 0.45 * smoothstep(0.85, 1.3, alat)) + 1.5 * helmet + 0.12 * plume * aaR);
+			corona *= uFlux * (1.0 - smoothstep(0.72, 1.0, r)) * smoothstep(-0.01, 0.0, x);
+		}
+		if (uChromoW > 0.0 && x > -0.004) {
+			float onLimb = smoothstep(-0.004, 0.002, x);
+			// --- THE TRANSITION REGION's glow, clumped over the network: the soft halo just off
+			// the limb in He II images.
+			float clump = sn_fbm(vec3(d2 * 18.0, h * 6.0 - uTime * 0.02), 3);
+			tr = (exp(-h / 0.022) * 1.6 + exp(-h / 0.09) * 0.35) * (0.55 + 0.9 * clump) * onLimb;
+			// --- SPICULES: bounded by 0.032 R; skip the 4 noise lookups outside the fringe.
+			if (h < 0.035) {
+				float lean = 0.6 * (sn_noise(vec3(d2 * 40.0, 3.0)) - 0.5);
+				vec2 dl = d2 + vec2(-d2.y, d2.x) * (h * lean * 4.0);
+				float jets = sn_noise(vec3(dl * 190.0, uTime * 0.18)) * 0.6 + sn_noise(vec3(dl * 430.0, uTime * 0.3)) * 0.4;
+				jets = mix(0.5, jets, aaS);
+				float hgt = 0.008 + 0.014 * sn_noise(vec3(d2 * 60.0, uTime * 0.05)) + 0.010 * jets;
+				spic = (1.0 - smoothstep(hgt * 0.35, hgt, h)) * (0.35 + 1.1 * jets) * onLimb;
+			}
+		}
+	}
 
 	// --- GLARE: the disc is held under the tone curve's shoulder to keep its colour, so the
 	// part of a hot star's brightness it cannot carry is spread round it as the display's
@@ -191,18 +209,8 @@ void fragment() {
 		if (glare > 0.0 && length(vv.xyz / vv.w) < tStar) glare = 0.0;
 	}
 
-	if (is_temp_pass(CAMERA_VISIBLE_LAYERS)) {
-		// The spicules are 10⁴ K chromosphere, dark outside the visible. The corona's own
-		// glow is too faint in visible light for the band remap's coverage, so it leaves
-		// the value underneath: off the disc that is the sky's ("already imaged"), which
-		// carries the glow into every band, rather than a colour-guessed 5000 K that
-		// would black it out.
-		if (uChromoW <= 0.0 || spic < 0.3 || x <= 0.0) discard;
-		ALBEDO = vec3(temp_code(1.0e4), 0.0, 0.0);
-		ALPHA = 1.0;
-	} else {
-		ALBEDO = uColor * corona * 0.45 + uChromo * (uChromoW * (spic * 7.0 + tr * 2.2))
-			+ uGlareCol * glare;
-		ALPHA = 0.0;
+	ALBEDO = uColor * corona * 0.45 + uChromo * (uChromoW * (spic * 7.0 + tr * 2.2))
+		+ uGlareCol * glare;
+	ALPHA = 0.0;
 	}
 }

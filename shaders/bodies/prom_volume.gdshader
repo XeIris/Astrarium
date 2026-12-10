@@ -269,6 +269,8 @@ void fragment() {
 	// Whether the disc is behind this ray, from its closest approach to the centre.
 	float b = sqrt(max(dot(oc, oc) - bq * bq, 0.0));
 	float onDisc = bq < 0.0 ? 1.0 - smoothstep(uR * 0.985, uR * 1.01, b) : 0.0;
+	// Cool material in front of the disc always discards in the temperature pass.
+	if (temp && uPlasmaT < 1.0e5 && onDisc > 0.5) discard;
 
 	// One pixel at the volume, in stellar radii, and the noise feature it is set against.
 	float pxA = 2.0 / (abs(PROJECTION_MATRIX[1][1]) * VIEWPORT_SIZE.y);
@@ -276,7 +278,7 @@ void fragment() {
 	// The rope's strands are drawn at 0.55 of the strand frequency.
 	float feature = 0.25 / (K * (uKind > 0.5 && uKind < 1.5 ? 0.55 : 1.0));
 	// Even steps a fraction of a strand apart (no finer than a pixel), as many as the chord
-	// needs up to a cap; the envelope test is cheap, so density is only read inside it.
+	// needs up to a cap; each structure's envelope rejects outside samples before any texture read.
 	// The temperature pass needs only the coverage, so it takes long steps.
 	float dtf = max(feature * 0.4 * uR, pxA * 0.5 * (t0 + t1));
 	int N = temp ? 24 : clamp(int(ceil((t1 - t0) / dtf)), 24, 112);
@@ -289,12 +291,10 @@ void fragment() {
 	vec3 col = vec3(0.0);
 	float T = 1.0;
 	float em = 0.0;
-	float sd; float fpd; float ld;
 	for (int i = 0; i < 112; i++) {
 		if (i >= N) break;
 		float tt = t0 + (float(i) + jit) * dt;
 		vec3 f = flat_of(ro + rd * tt);
-		if (density(f, false, 0.0, sd, fpd, ld) <= 0.0) continue;
 		float pix = pxA * tt / uR;
 		float soft = smoothstep(0.35, 1.4, pix / feature);
 		float s; float fp; float lit;
