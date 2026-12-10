@@ -26,13 +26,10 @@ void main() {
 	if (px.x >= sz.x || px.y >= sz.y) return;
 
 	vec3 rd = lens_ray_dir(px, sz);
-	vec3 rel0 = camPos - P.holePosRs[0].xyz;
 	float rs = P.holePosRs[0].w;
-	float R0 = length(rel0);
-	vec3 er = rel0 / max(R0, 1e-20);
-	float cosA = dot(rd, er);
-	vec3 perp = rd - er * cosA;
-	float sinA = length(perp);
+	vec3 er, et;
+	float R0, cosA, sinA;
+	bool nearRadial = lens_binet_plane(rd, er, et, R0, cosA, sinA);
 
 	float u0 = rs / max(R0, 1e-20);
 	float rin = P.holeSpin[0].y;
@@ -41,9 +38,10 @@ void main() {
 	float uInner = 1.0 / max(rin * 0.94, 1.0);
 	bool hasDisc = discIntensity > 0.0 && discOuter > rin;
 
-	vec3 et;
-	if (sinA < 1e-6) {
-		bool radialMayHitDisc = hasDisc && abs(er.y) * R0 <= 3.0 * P.holeCoef[0].w + rs
+	if (nearRadial) {
+		// Inward radial rays cross the disc at smaller radii than R0; test height at min(R0, r_in).
+		float rCheck = cosA < 0.0 ? min(R0, rin * rs) : R0;
+		bool radialMayHitDisc = hasDisc && abs(er.y) * rCheck <= 3.0 * P.holeCoef[0].w + rs
 			&& ((cosA < 0.0 && u0 <= uInner) || (cosA > 0.0 && u0 >= uOuter));
 		if (!radialMayHitDisc) {
 			imageStore(gMarch0, px, vec4(0.0, 0.0, 0.0, cosA < 0.0 ? 0.0 : 1.0));
@@ -51,12 +49,6 @@ void main() {
 			imageStore(gCross0, px, vec4(0.0));
 			return;
 		}
-		// Keep near-radial rays that pass through a foreground disc on a valid orbital plane.
-		vec3 refAxis = abs(er.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
-		et = normalize(cross(er, refAxis));
-		sinA = 1e-6;
-	} else {
-		et = perp / sinA;
 	}
 
 	bool captured = (u0 >= 1.0);
@@ -71,19 +63,20 @@ void main() {
 		: (du0 > 0.0 && invB2 >= LENS_CRIT_INVB2);
 	bool subCrit = invB2 < LENS_CRIT_INVB2;
 	float ut = (!analyticCapture && subCrit) ? schw_solve_ut(invB2) : 1.0;
+	// 6-point GL stays < 9e-5 rad away from the photon-sphere barrier (invB2 >= 1.8 * 4/27 when u0 >= 0.55).
+	bool canClosedForm = !analyticCapture && (subCrit ? (ut < 0.60) : (u0 < 0.55 || invB2 >= LENS_CRIT_INVB2 * 1.8));
 
 	// Analytic zero-loop path for escaping rays that never enter the disc volume.
 	float uPeak = (du0 <= 0.0) ? u0 : ut;
 	if (!captured && !analyticCapture && (!hasDisc || uPeak < uOuter)) {
 		vec3 delta;
-		bool nearBarrier = subCrit ? (ut >= 0.60) : (u0 >= 0.55 && invB2 < LENS_CRIT_INVB2 * 1.15);
 		if (subCrit && ut < 1e-3) {
 			// Cancellation-free weak-field bend (relative error < 1e-6 at R0 = 1e8 r_s).
 			float omc = cosA <= 0.0 ? (1.0 - cosA) : (sinA * sinA / max(1.0 + cosA, 1e-20));
 			float dAng = ut * omc;
 			vec3 ePerp = -sinA * er + cosA * et;
 			delta = (-0.5 * dAng * dAng) * rd + dAng * ePerp;
-		} else if (!nearBarrier) {
+		} else if (canClosedForm) {
 			float phiInf = (du0 <= 0.0)
 				? out_dphi(u0, invB2, subCrit, ut)
 				: (2.0 * schw_out_dphi_sub(ut, ut) - schw_out_dphi_sub(u0, ut));
@@ -133,7 +126,7 @@ void main() {
 	bool escaped = false;
 	float prevPhi = 0.0, prevU = u, prevDu = du;
 
-	for (int i = 0; i < 128; i++) {
+	for (int i = 0; i < 224; i++) {
 		float dEq = edgeOn ? 0.0 : abs(mod(phi - phiEq + 0.5 * LENS_PI, LENS_PI) - 0.5 * LENS_PI);
 		float sinEq = edgeOn ? 0.0 : sin(dEq);
 		if (hasDisc && crCount < 2 && u >= uOuter * 0.85 && u <= uInner * 1.08
@@ -162,7 +155,7 @@ void main() {
 			escaped = true;
 			break;
 		}
-		if (crCount >= 2 && !analyticCapture && (!subCrit || ut < 0.60)) { escaped = true; break; }
+		if (crCount >= 2 && canClosedForm) { escaped = true; break; }
 
 		float dphi = clamp(0.18 * (1.0 - 0.85 * u), 0.03, 0.18);
 		if (hasDisc && u >= uOuter * 0.85) {
@@ -195,8 +188,7 @@ void main() {
 	}
 	if (inSlab) { if (crCount == 0) cr0.w = max(phi, 1e-12); else cr1.w = max(phi, 1e-12); crCount++; }
 	if (analyticCapture || !escaped) captured = true;
-	bool closedForm = !captured && (subCrit ? (ut < 0.60) : (u0 < 0.55 || invB2 >= LENS_CRIT_INVB2 * 1.15));
-	if (closedForm) {
+	if (!captured && canClosedForm) {
 		phi = (du0 <= 0.0)
 			? out_dphi(u0, invB2, subCrit, ut)
 			: (2.0 * schw_out_dphi_sub(ut, ut) - schw_out_dphi_sub(u0, ut));

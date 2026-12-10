@@ -1,6 +1,5 @@
 #[compute]
 #version 450
-#extension GL_EXT_shader_explicit_arithmetic_types_float16 : enable
 // BLACK HOLE, pass 1: Kerr null geodesics and the volumetric disc, at the lens scale
 // (physics: docs/physics/lensing.md). The sky is evaluated on the resulting
 // direction field at full resolution by shaders/sky/background.

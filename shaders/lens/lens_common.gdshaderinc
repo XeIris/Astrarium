@@ -97,21 +97,40 @@ float schw_out_dphi_sup(float u0, float invB2) {
 	return u0 * acc;
 }
 
+// Orthonormal orbital-plane basis (er = camera radial unit vector, et = tangent in ray plane)
+// for a single Schwarzschild hole at P.holePosRs[0]. Returns true when sinA < 1e-6 (near-radial).
+bool lens_binet_plane(vec3 rd, out vec3 er, out vec3 et, out float R0, out float cosA, out float sinA) {
+	vec3 rel0 = camPos - P.holePosRs[0].xyz;
+	R0 = length(rel0);
+	er = rel0 / max(R0, 1e-20);
+	cosA = dot(rd, er);
+	vec3 perp = rd - er * cosA;
+	sinA = length(perp);
+	if (sinA < 1e-6) {
+		vec3 refAxis = abs(er.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+		et = normalize(cross(er, refAxis));
+		sinA = 1e-6;
+		return true;
+	}
+	et = perp / sinA;
+	return false;
+}
+
 #ifdef LENS_DISC_SHADING
 // Smoothstep trilinear value noise via the 64^3 3D lattice LUT (one hardware TMU fetch).
-float16_t vnoise(vec3 p) {
+float vnoise(vec3 p) {
 	vec3 i = floor(p);
-	f16vec3 f = f16vec3(fract(p));
-	f = f * f * (float16_t(3.0) - float16_t(2.0) * f);
-	return float16_t(textureLod(tNoise, (i + vec3(f) + 0.5) * (1.0 / 64.0), 0.0).r);
+	vec3 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	return textureLod(tNoise, (i + f + 0.5) * (1.0 / 64.0), 0.0).r;
 }
 float fbm(vec3 p) {
-	float16_t v = float16_t(0.0), a = float16_t(0.5);
-	for (int i = 0; i < 4; i++) { v += a * vnoise(p); p = p * 2.13 + 17.3; a *= float16_t(0.5); }
-	return float(v);
+	float v = 0.0, a = 0.5;
+	for (int i = 0; i < 4; i++) { v += a * vnoise(p); p = p * 2.13 + 17.3; a *= 0.5; }
+	return v;
 }
 float fbm2(vec3 p) {
-	return float(vnoise(p) * float16_t(0.65) + vnoise(p * 2.17 + 5.1) * float16_t(0.35));
+	return vnoise(p) * 0.65 + vnoise(p * 2.17 + 5.1) * 0.35;
 }
 
 // Stellar.BB_LUT: Planck × CIE 1931 → linear sRGB, peak 1, log T 800–42 000 K.

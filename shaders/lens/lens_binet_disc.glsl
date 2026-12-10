@@ -1,6 +1,5 @@
 #[compute]
 #version 450
-#extension GL_EXT_shader_explicit_arithmetic_types_float16 : enable
 // BLACK HOLE, Schwarzschild pass 2: volumetric Page–Thorne accretion disc shading
 // along the slab-crossing intervals cached by lens_binet_ray.glsl. Stationary camera
 // frames re-run only this pass while time advances the Keplerian shear.
@@ -27,21 +26,10 @@ void main() {
 	cr0.w = abs(cr0.w);
 
 	vec3 rd = lens_ray_dir(px, sz);
-	vec3 rel0 = camPos - P.holePosRs[0].xyz;
 	float rs = P.holePosRs[0].w;
-	float R0 = length(rel0);
-	vec3 er = rel0 / max(R0, 1e-20);
-	float cosA = dot(rd, er);
-	vec3 perp = rd - er * cosA;
-	float sinA = length(perp);
-	vec3 et;
-	if (sinA < 1e-6) {
-		vec3 refAxis = abs(er.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
-		et = normalize(cross(er, refAxis));
-		sinA = 1e-6;
-	} else {
-		et = perp / sinA;
-	}
+	vec3 er, et;
+	float R0, cosA, sinA;
+	lens_binet_plane(rd, er, et, R0, cosA, sinA);
 
 	float u0 = rs / max(R0, 1e-20);
 	// Conserved static-observer energy −p_t = √(1 − r_s/R0) and azimuthal angular momentum L/M.
@@ -74,9 +62,10 @@ void main() {
 			float um = u + 0.5 * dphi * du;
 			float dum = du + 0.5 * dphi * v1;
 			float un = u + dphi * dum;
+			if (un <= 1e-5) break;
 			float dun = du + dphi * (um * (1.5 * um - 1.0));
 			float nphi = phi + dphi;
-			vec3 nposRs = (er * cos(nphi) + et * sin(nphi)) / max(un, 1e-6);
+			vec3 nposRs = (er * cos(nphi) + et * sin(nphi)) / un;
 			vec3 mid = 0.5 * (posRs + nposRs);
 			float dl = length(nposRs - posRs);
 

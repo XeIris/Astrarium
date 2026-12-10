@@ -34,6 +34,7 @@ var _marched_params := PackedByteArray()
 var _ray_params := PackedByteArray()
 var _disc_mask_ready := false
 var _was_binet := false
+var _binet_ray_skipped := false
 ## Texture2DRDs the background sky shaders sample. Their RIDs are swapped in
 ## place on resize, so a material holding them never needs re-pointing.
 var tex0 := Texture2DRD.new()
@@ -243,8 +244,9 @@ func _dispatch_rt(bytes: PackedByteArray, flags: int, binet_has_disc: bool) -> v
 					RDU.u_sampled(5, _noise_sampler, _noise)], _mw, _mh, PackedByteArray(), RID(), 8, 4)
 			_marched_params = bytes
 			_ray_params = rays
-			_disc_mask_ready = stationary
+			_disc_mask_ready = false
 			_was_binet = true
+			_binet_ray_skipped = stationary
 			return
 
 	if not _disc_mask.is_valid(): _disc_mask = RDU.make_tex(_mw, _mh, RenderingDevice.DATA_FORMAT_R8_UNORM)
@@ -260,6 +262,7 @@ func _dispatch_rt(bytes: PackedByteArray, flags: int, binet_has_disc: bool) -> v
 	_ray_params = rays
 	_disc_mask_ready = stationary
 	_was_binet = false
+	_binet_ray_skipped = false
 
 func release() -> void:
 	RenderingServer.call_on_render_thread(func():
