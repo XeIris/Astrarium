@@ -42,7 +42,7 @@ static const double C_LIGHT = 299792458.0 * 31558196.01824108 / 1.495978707e11;
 /* `a || b` over numbers: 0 and NaN are falsy. */
 static inline double jor(double a, double b) { return (a != 0.0 && !isnan(a)) ? a : b; }
 
-typedef struct { double ax, ay, az, px, py, pz, old_pos[3], old_vel[3], w[3]; } Scratch;
+typedef struct { double ax, ay, az, px, py, pz, old_pos[3], old_vel[3], w[3], pn_phi; unsigned char pn_ok; } Scratch;
 
 /* Contiguous alive-body SoA view refreshed per substep to avoid 192-byte AoS strides. */
 typedef struct {
@@ -97,76 +97,57 @@ static void restore_step(double *B, int n, const Scratch *S) {
 }
 
 /* Physics._pn_set and Physics._eih, operation for operation: the EIH 1PN terms on top
- * of the Newtonian accelerations in S. Buffers grow and are kept between calls. */
+ * of the Newtonian accelerations saved in S[k].px/py/pz.
+ * `reuse`: S[k].pn_ok and S[k].pn_phi already hold this position's set (the substep's second pass). */
 static const double PN_LIMIT = 0.1;
-static unsigned char *pn_ok = NULL;
-static double *pn_phi = NULL, *pn_aN = NULL;
-static int pn_cap = 0;
 
-void astrarium_nbody_shutdown(void) {
-	free(pn_ok); free(pn_phi); free(pn_aN);
-	pn_ok = NULL; pn_phi = NULL; pn_aN = NULL;
-	pn_cap = 0;
-}
-
-/* `reuse`: pn_ok and pn_phi already hold this position's set (the substep's second pass). */
 static int eih(const double *B, int n, Scratch *S, int reuse) {
 	if (!reuse) {
-	if (n > pn_cap) {
-		free(pn_ok); free(pn_phi); free(pn_aN);
-		pn_ok = (unsigned char *)malloc((size_t)n);
-		pn_phi = (double *)malloc((size_t)n * sizeof(double));
-		pn_aN = (double *)malloc((size_t)n * 3 * sizeof(double));
-		if (!pn_ok || !pn_phi || !pn_aN) { pn_cap = 0; return 0; }
-		pn_cap = n;
-	}
-	for (int k = 0; k < n; k++) {
-		const double *b = B + k * STRIDE;
-		pn_ok[k] = (b[ALIVE] != 0.0 && b[PN] != 0.0 && (b[ISBH] != 0.0 || b[SOFT] == 0.0)) ? 1 : 0;
-	}
-	double limit = PN_LIMIT * C_LIGHT * C_LIGHT;
-	for (int i = 0; i < n; i++) {
-		for (int j = i + 1; j < n; j++) {
-			if (pn_ok[i] == 0 || pn_ok[j] == 0) continue;
-			const double *a = B + i * STRIDE, *b = B + j * STRIDE;
-			double r = distance_xyz(b[PX] - a[PX], b[PY] - a[PY], b[PZ] - a[PZ]);
-			if (!(G * (a[MASS] + b[MASS]) / r < limit)) { pn_ok[i] = 0; pn_ok[j] = 0; }
+		for (int k = 0; k < n; k++) {
+			const double *b = B + k * STRIDE;
+			S[k].pn_ok = (b[ALIVE] != 0.0 && b[PN] != 0.0 && (b[ISBH] != 0.0 || b[SOFT] == 0.0)) ? 1 : 0;
+		}
+		double limit = PN_LIMIT * C_LIGHT * C_LIGHT;
+		for (int i = 0; i < n; i++) {
+			for (int j = i + 1; j < n; j++) {
+				if (S[i].pn_ok == 0 || S[j].pn_ok == 0) continue;
+				const double *a = B + i * STRIDE, *b = B + j * STRIDE;
+				double r = distance_xyz(b[PX] - a[PX], b[PY] - a[PY], b[PZ] - a[PZ]);
+				if (!(G * (a[MASS] + b[MASS]) / r < limit)) { S[i].pn_ok = 0; S[j].pn_ok = 0; }
+			}
+		}
+		for (int i = 0; i < n; i++) {
+			S[i].pn_phi = 0.0;
+			if (S[i].pn_ok == 0) continue;
+			const double *a = B + i * STRIDE;
+			double sum = 0.0;
+			for (int l = 0; l < n; l++) {
+				if (l == i || S[l].pn_ok == 0) continue;
+				const double *b = B + l * STRIDE;
+				sum += G * b[MASS] / distance_xyz(b[PX] - a[PX], b[PY] - a[PY], b[PZ] - a[PZ]);
+			}
+			S[i].pn_phi = sum;
 		}
 	}
-	for (int i = 0; i < n; i++) {
-		pn_phi[i] = 0.0;
-		if (pn_ok[i] == 0) continue;
-		const double *a = B + i * STRIDE;
-		double sum = 0.0;
-		for (int l = 0; l < n; l++) {
-			if (l == i || pn_ok[l] == 0) continue;
-			const double *b = B + l * STRIDE;
-			sum += G * b[MASS] / distance_xyz(b[PX] - a[PX], b[PY] - a[PY], b[PZ] - a[PZ]);
-		}
-		pn_phi[i] = sum;
-	}
-	}
-	if (pn_cap < n) return 0;
-	for (int k = 0; k < n; k++) { pn_aN[k * 3] = S[k].ax; pn_aN[k * 3 + 1] = S[k].ay; pn_aN[k * 3 + 2] = S[k].az; }
 	double c2 = C_LIGHT * C_LIGHT;
 	for (int i = 0; i < n; i++) {
-		if (pn_ok[i] == 0) continue;
+		if (S[i].pn_ok == 0) continue;
 		const double *a = B + i * STRIDE;
 		double vi2 = a[VX] * a[VX] + a[VY] * a[VY] + a[VZ] * a[VZ];
 		double cx = 0.0, cy = 0.0, cz = 0.0;
 		for (int j = 0; j < n; j++) {
-			if (j == i || pn_ok[j] == 0) continue;
+			if (j == i || S[j].pn_ok == 0) continue;
 			const double *b = B + j * STRIDE;
 			double dx = b[PX] - a[PX], dy = b[PY] - a[PY], dz = b[PZ] - a[PZ];
 			double r = distance_xyz(dx, dy, dz);
 			double mu = G * b[MASS];
 			double inv_r3 = 1.0 / (r * r * r);
-			double ajx = pn_aN[j * 3], ajy = pn_aN[j * 3 + 1], ajz = pn_aN[j * 3 + 2];
+			double ajx = S[j].px, ajy = S[j].py, ajz = S[j].pz;
 			double vj2 = b[VX] * b[VX] + b[VY] * b[VY] + b[VZ] * b[VZ];
 			double vivj = a[VX] * b[VX] + a[VY] * b[VY] + a[VZ] * b[VZ];
 			double nvj = -(dx * b[VX] + dy * b[VY] + dz * b[VZ]) / r;
 			double xa = dx * ajx + dy * ajy + dz * ajz;
-			double coef = -4.0 * pn_phi[i] - pn_phi[j] + vi2 + 2.0 * vj2 - 4.0 * vivj - 1.5 * nvj * nvj + 0.5 * xa;
+			double coef = -4.0 * S[i].pn_phi - S[j].pn_phi + vi2 + 2.0 * vj2 - 4.0 * vivj - 1.5 * nvj * nvj + 0.5 * xa;
 			double t1 = mu * inv_r3 * coef;
 			double s = -(dx * (4.0 * a[VX] - 3.0 * b[VX]) + dy * (4.0 * a[VY] - 3.0 * b[VY]) + dz * (4.0 * a[VZ] - 3.0 * b[VZ]));
 			double t2 = mu * inv_r3 * s;
@@ -474,8 +455,7 @@ static int integrate(double *B, int n, double dt, Scratch *S, NbSoA *A) {
 
 /* Illustrative quadrupole-power drag; window, boost and kick cap alter rates. */
 static void apply_gw(double *B, int n, double dt, double boost) {
-	static double G3 = 0.0, C5 = 0.0;
-	if (G3 == 0.0) { G3 = pow(G, 3.0); C5 = pow(C_LIGHT, 5.0); }
+	const double G3 = pow(G, 3.0), C5 = pow(C_LIGHT, 5.0);
 	for (int i = 0; i < n; i++) {
 		double *a = B + i * STRIDE;
 		if (a[ALIVE] == 0.0 || a[EMITSGW] == 0.0) continue;

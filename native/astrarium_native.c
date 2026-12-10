@@ -107,6 +107,8 @@ static SName sn_class, sn_parent, sn_method, sn_tracers, sn_libm, sn_encounter, 
 static void initialize(void *ud, GDExtensionInitializationLevel level) {
 	(void)ud;
 	if (level != GDEXTENSION_INITIALIZATION_SCENE) return;
+	worker_pool_init();
+	astrarium_galaxy_live_init();
 	GDExtensionInterfaceStringNameNewWithLatin1Chars sn_new = (GDExtensionInterfaceStringNameNewWithLatin1Chars)gp("string_name_new_with_latin1_chars");
 	GDExtensionInterfaceVariantGetPtrConstructor get_ctor = (GDExtensionInterfaceVariantGetPtrConstructor)gp("variant_get_ptr_constructor");
 	GDExtensionInterfaceVariantGetPtrDestructor get_dtor = (GDExtensionInterfaceVariantGetPtrDestructor)gp("variant_get_ptr_destructor");
@@ -185,7 +187,6 @@ static void deinitialize(void *ud, GDExtensionInitializationLevel level) {
 	if (level == GDEXTENSION_INITIALIZATION_SCENE) {
 		worker_pool_shutdown();
 		astrarium_galaxy_live_shutdown();
-		astrarium_nbody_shutdown();
 	}
 }
 

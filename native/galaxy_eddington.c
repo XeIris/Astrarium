@@ -46,8 +46,8 @@ static void edd_int_worker(void *arg, size_t wid) {
 		for (; j + 2 <= n - 1; j += 2) {
 			float64x2_t p0 = vld1q_f64(psi + j);
 			float64x2_t p1 = vld1q_f64(psi + j + 1);
-			float64x2_t s1 = vsqrtq_f64(vmaxq_f64(vsubq_f64(ve, p1), vzero));
-			float64x2_t s0 = vsqrtq_f64(vmaxq_f64(vsubq_f64(ve, p0), vzero));
+			float64x2_t s1 = vsqrtq_f64(vmaxnmq_f64(vsubq_f64(ve, p1), vzero));
+			float64x2_t s0 = vsqrtq_f64(vmaxnmq_f64(vsubq_f64(ve, p0), vzero));
 			float64x2_t term = vmulq_f64(vld1q_f64(g2 + j), vsubq_f64(s1, s0));
 			sum += vgetq_lane_f64(term, 0);
 			sum += vgetq_lane_f64(term, 1);

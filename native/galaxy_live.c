@@ -67,14 +67,32 @@ typedef struct {
 
 static LvWorkspace g_lv_ws = {0};
 
+void astrarium_galaxy_live_init(void) {
+	int expected = 2;
+	atomic_compare_exchange_strong(&g_lv_ws.busy, &expected, 0);
+}
+
 void astrarium_galaxy_live_shutdown(void) {
+	/* Latch busy = 2 so an in-flight worker finishes before buffers are freed and late callers take the local path. */
+	for (;;) {
+		int expected = 0;
+		if (atomic_compare_exchange_weak(&g_lv_ws.busy, &expected, 2)) break;
+		if (expected == 2) return;
+	}
 	free(g_lv_ws.idx); free(g_lv_ws.tmp); free(g_lv_ws.groups);
 	free(g_lv_ws.oct);
 	free(g_lv_ws.sx); free(g_lv_ws.sy); free(g_lv_ws.sz);
 	free(g_lv_ws.sgm); free(g_lv_ws.se);
 	free(g_lv_ws.nodes); free(g_lv_ws.sgs); free(g_lv_ws.top_scratch);
 	for (int i = 0; i < LV_MAX_TOP_TASKS; i++) free(g_lv_ws.sub[i].nodes);
-	memset(&g_lv_ws, 0, sizeof g_lv_ws);
+	g_lv_ws.idx = NULL; g_lv_ws.tmp = NULL; g_lv_ws.groups = NULL;
+	g_lv_ws.oct = NULL;
+	g_lv_ws.sx = NULL; g_lv_ws.sy = NULL; g_lv_ws.sz = NULL;
+	g_lv_ws.sgm = NULL; g_lv_ws.se = NULL;
+	g_lv_ws.nodes = NULL; g_lv_ws.sgs = NULL; g_lv_ws.top_scratch = NULL;
+	memset(g_lv_ws.sub, 0, sizeof g_lv_ws.sub);
+	g_lv_ws.cap_n = 0;
+	g_lv_ws.cap_nodes = 0;
 }
 
 static int lv_arena_node(LvSubArena *A) {
@@ -646,7 +664,7 @@ static void lv_build_parallel(LvTree *T, const double *P, int n, double theta, d
 
 	int total_nn = top_nn;
 	for (int i = 0; i < ntasks; i++) {
-		if (tasks[i].arena.failed) { T->failed = 1; break; }
+		if (tasks[i].arena.failed || tasks[i].arena.nn - 1 > INT_MAX - total_nn) { T->failed = 1; break; }
 		tasks[i].merge_cursor = total_nn;
 		total_nn += tasks[i].arena.nn - 1;
 	}
@@ -725,8 +743,8 @@ static void lv_push(LvList *L, double x, double y, double z, double gm, double e
 		if (L->cap > INT_MAX / 2) { L->failed = 1; return; }
 		int cap = L->cap ? 2 * L->cap : 4096;
 		size_t d = sizeof(double) * (size_t)cap;
-		int ok = lv_grow((void **)&L->x, d) & lv_grow((void **)&L->y, d) & lv_grow((void **)&L->z, d)
-			& lv_grow((void **)&L->gm, d) & lv_grow((void **)&L->e, d) & lv_grow((void **)&L->j, sizeof(int) * (size_t)cap);
+		int ok = lv_grow((void **)&L->x, d) && lv_grow((void **)&L->y, d) && lv_grow((void **)&L->z, d)
+			&& lv_grow((void **)&L->gm, d) && lv_grow((void **)&L->e, d) && lv_grow((void **)&L->j, sizeof(int) * (size_t)cap);
 		if (!ok) { L->failed = 1; return; }
 		L->cap = cap;
 	}
@@ -1010,7 +1028,7 @@ static inline void lv_flush_pbuf(LvPBuf *pb, int m, const int *goff,
 }
 
 static void lv_collect_super(const LvTree *T, int nd, int *groups, int *ng,
-		LvSuperGroup *sgs, int *nsg) {
+		LvSuperGroup *sgs, int *nsg, int *stack) {
 	const LvNode *N = &T->nodes[nd];
 	int pts = N->hi - N->lo;
 	if (pts <= LV_GROUP || N->count == 0) {
@@ -1021,15 +1039,15 @@ static void lv_collect_super(const LvTree *T, int nd, int *groups, int *ng,
 	}
 	if (pts <= LV_SUPER_PTS) {
 		int start = *ng;
-		int stack[512], sp = 0;
+		int sp = 0;
 		stack[sp++] = nd;
 		int cnt = 0;
 		while (sp > 0) {
 			int cur = stack[--sp];
 			const LvNode *C = &T->nodes[cur];
 			if (C->hi - C->lo <= LV_GROUP || C->count == 0) {
-				if (cnt < LV_SUPER_MG) groups[start + cnt] = cur;
-				cnt++;
+				if (cnt >= LV_SUPER_MG) { cnt = LV_SUPER_MG + 1; break; }
+				groups[start + cnt++] = cur;
 			} else {
 				for (int c = C->count - 1; c >= 0; c--) stack[sp++] = C->first + c;
 			}
@@ -1041,7 +1059,7 @@ static void lv_collect_super(const LvTree *T, int nd, int *groups, int *ng,
 		}
 	}
 	for (int c = 0; c < N->count; c++)
-		lv_collect_super(T, N->first + c, groups, ng, sgs, nsg);
+		lv_collect_super(T, N->first + c, groups, ng, sgs, nsg, stack);
 }
 
 typedef struct {
@@ -1073,6 +1091,7 @@ static void lv_worker_body(void *arg, size_t worker_id) {
 	LvPBuf pb;
 
 	for (;;) {
+		if (atomic_load_explicit(&F->failed, memory_order_relaxed)) break;
 		int si = atomic_fetch_add_explicit(&F->next, 1, memory_order_relaxed);
 		if (si >= F->nsg) break;
 		LvSuperGroup sg = F->sgs[si];
@@ -1248,7 +1267,8 @@ static int lv_forces(double *P, int n, double theta, double G, int want_phi, int
 		return 0;
 	}
 	int ng = 0, nsg = 0;
-	lv_collect_super(&T, 0, groups, &ng, sgs, &nsg);
+	int super_stack[LV_DEPTH * 8 + 8];
+	lv_collect_super(&T, 0, groups, &ng, sgs, &nsg, super_stack);
 	if (nsg > 1) {
 		/* Largest-first scheduling keeps big supergroups off slow tail workers. */
 		LvSgSort *ord = (LvSgSort *)malloc(sizeof(LvSgSort) * (size_t)nsg);
