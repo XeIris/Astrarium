@@ -41,22 +41,27 @@ static void edd_int_worker(void *arg, size_t wid) {
 		double e = psi[k];
 		double sum = 0.0;
 		int j = k;
+		double d_cur = e - psi[j];
+		double s_cur = KERNEL_SQRT(d_cur > 0.0 ? d_cur : 0.0);
 #ifdef __aarch64__
 		float64x2_t ve = vdupq_n_f64(e), vzero = vdupq_n_f64(0.0);
+		float64x2_t prev_s = vdupq_n_f64(s_cur);
 		for (; j + 2 <= n - 1; j += 2) {
-			float64x2_t p0 = vld1q_f64(psi + j);
 			float64x2_t p1 = vld1q_f64(psi + j + 1);
 			float64x2_t s1 = vsqrtq_f64(vmaxnmq_f64(vsubq_f64(ve, p1), vzero));
-			float64x2_t s0 = vsqrtq_f64(vmaxnmq_f64(vsubq_f64(ve, p0), vzero));
+			float64x2_t s0 = vextq_f64(prev_s, s1, 1);
+			prev_s = s1;
 			float64x2_t term = vmulq_f64(vld1q_f64(g2 + j), vsubq_f64(s1, s0));
 			sum += vgetq_lane_f64(term, 0);
 			sum += vgetq_lane_f64(term, 1);
 		}
+		s_cur = vgetq_lane_f64(prev_s, 1);
 #endif
 		for (; j < n - 1; j++) {
 			double d1 = e - psi[j + 1];
-			double d0 = e - psi[j];
-			sum += g2[j] * (KERNEL_SQRT(d1 > 0.0 ? d1 : 0.0) - KERNEL_SQRT(d0 > 0.0 ? d0 : 0.0));
+			double s1 = KERNEL_SQRT(d1 > 0.0 ? d1 : 0.0);
+			sum += g2[j] * (s1 - s_cur);
+			s_cur = s1;
 		}
 		C->integral[k] = sum;
 	}

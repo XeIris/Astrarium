@@ -52,6 +52,29 @@ func _field() -> void:
 		t0 = Time.get_ticks_usec()
 		f.snapshot(37.25)
 		var snap_ms := (Time.get_ticks_usec() - t0) / 1000.0
+		if case[0] == "Earth, 10 m/s, open sea" and OceanField.native_available():
+			var nat_dx: Array = []
+			var nat_hy: Array = []
+			var nat_dz: Array = []
+			for c in OceanField.PHYSICS:
+				nat_dx.append(f.dx[c].duplicate())
+				nat_hy.append(f.hy[c].duplicate())
+				nat_dz.append(f.dz[c].duplicate())
+			f.use_native = false
+			f.t_snap = NAN
+			f.snapshot(37.25)
+			f.use_native = true
+			var exact_parity := true
+			var max_diff := 0.0
+			for c in OceanField.PHYSICS:
+				if f.dx[c].to_byte_array() != (nat_dx[c] as PackedFloat64Array).to_byte_array() \
+						or f.hy[c].to_byte_array() != (nat_hy[c] as PackedFloat64Array).to_byte_array() \
+						or f.dz[c].to_byte_array() != (nat_dz[c] as PackedFloat64Array).to_byte_array():
+					exact_parity = false
+				for i in f.hy[c].size():
+					max_diff = maxf(max_diff, maxf(absf(f.dx[c][i] - nat_dx[c][i]), maxf(absf(f.hy[c][i] - nat_hy[c][i]), absf(f.dz[c][i] - nat_dz[c][i]))))
+			ok("%s: native snapshot matches GDScript bit-for-bit" % case[0], exact_parity,
+				"max diff %s m" % U.expo(max_diff, 1))
 		# On its lattice points a cascade's FFT is the direct sum over its modes exactly.
 		var worst := 0.0
 		for c in OceanField.PHYSICS:
@@ -104,9 +127,20 @@ func _one_wave() -> void:
 	for i in n:
 		var d := lam * i / n
 		if f.height_at(kx / k * d, kz / k * d) > 0.0: above += 1
+	var above_gd := above
+	if OceanField.native_available():
+		f.use_native = false
+		f.t_snap = NAN
+		f.snapshot(0.0)
+		f.use_native = true
+		above_gd = 0
+		for i in n:
+			var d := lam * i / n
+			if f.height_at(kx / k * d, kz / k * d) > 0.0: above_gd += 1
 	var want := (PI - 2.0 * 0.15) / TAU
-	ok("one wave's crest is narrower than its trough", absf(float(above) / n - want) < 0.01,
-		"above its mean over %s of its length; Lagrange's first order gives (π − 2ak)/2π = %s at ak 0.15" % [U.fixed(float(above) / n, 4), U.fixed(want, 4)])
+	ok("one wave's crest is narrower than its trough", absf(float(above) / n - want) < 0.01 and absf(float(above_gd) / n - want) < 0.01,
+		"above its mean over %s (gd %s) of its length; Lagrange's first order gives (π − 2ak)/2π = %s at ak 0.15" % [
+			U.fixed(float(above) / n, 4), U.fixed(float(above_gd) / n, 4), U.fixed(want, 4)])
 
 # A box hull: 8 corners, 12 outward-wound triangles, centred on the origin.
 static func _box(bx: float, by: float, bz: float) -> Dictionary:

@@ -726,3 +726,163 @@ void astrarium_nbody(double *A) {
 	if (alloc_n > NB_STACK_N) { free(S); free(heap_d); free(heap_i); free(heap_u); }
 	A[2] = remaining; A[5] = (double)guard; A[6] = stepped; A[7] = (double)events; A[8] = (double)limited;
 }
+
+static double energy_scaled_product(const double *factors, int nf, const double *divisors, int nd) {
+	double mantissa = 1.0;
+	int exponent = 0;
+	for (int k = 0; k < nf + nd; k++) {
+		int divide = k >= nf;
+		double value = divide ? divisors[k - nf] : factors[k];
+		if (!isfinite(value) || value <= 0.0) return NAN;
+		int shift;
+		value = frexp(value, &shift) * 2.0;
+		shift--;
+		while (value < 1.0) { value *= 2.0; shift--; }
+		while (value >= 2.0) { value *= 0.5; shift++; }
+		if (divide) { mantissa /= value; exponent -= shift; }
+		else { mantissa *= value; exponent += shift; }
+	}
+	while (mantissa < 1.0) { mantissa *= 2.0; exponent--; }
+	while (mantissa >= 2.0) { mantissa *= 0.5; exponent++; }
+	if (exponent > 1023 || exponent < -1075) return NAN;
+	double result = scalbn(mantissa, exponent);
+	return (isfinite(result) && result > 0.0) ? result : NAN;
+}
+
+static double energy_softened_dist(double r, double sa, double sb) {
+	double scale = jmax(r, jmax(fabs(sa), fabs(sb)));
+	if (!isfinite(scale)) return NAN;
+	double rs = r / scale, s1 = sa / scale, s2 = sb / scale;
+	return scale * NB_SQRT(rs * rs + 0.5 * (s1 * s1 + s2 * s2));
+}
+
+/* Derive.total_energy + Physics.eih_energy, operation for operation over live bodies.
+ * Buffer: [0] length, [1] n, [2] post_newtonian, [3] energy (out), then 9 doubles/body:
+ * px, py, pz, vx, vy, vz, mass, soft, is_bh. */
+void astrarium_nbody_energy(double *A) {
+	if (!kernel_count(A[1])) return;
+	int n = (int)A[1];
+	if (NB_EN_HDR + 9LL * n != A[0]) return;
+	int pn = A[2] != 0.0;
+	const double *B = A + NB_EN_HDR;
+
+	double stack_d[8 * NB_STACK_N];
+	unsigned char stack_u[2 * NB_STACK_N];
+	double *heap_d = NULL;
+	unsigned char *heap_u = NULL;
+	int alloc_n = n > 0 ? n : 1;
+	double *buf_d = stack_d;
+	unsigned char *buf_u = stack_u;
+	if (alloc_n > NB_STACK_N) {
+		heap_d = (double *)malloc(sizeof(double) * 8 * (size_t)alloc_n);
+		heap_u = (unsigned char *)malloc(2 * (size_t)alloc_n);
+		if (!heap_d || !heap_u) { free(heap_d); free(heap_u); A[3] = NAN; return; }
+		buf_d = heap_d;
+		buf_u = heap_u;
+	}
+	double *px = buf_d, *py = px + alloc_n, *pz = py + alloc_n;
+	double *vx = pz + alloc_n, *vy = vx + alloc_n, *vz = vy + alloc_n;
+	double *mass = vz + alloc_n, *soft = mass + alloc_n;
+	unsigned char *hole = buf_u, *ok = hole + alloc_n;
+
+	for (int k = 0; k < n; k++) {
+		const double *b = B + k * 9;
+		px[k] = b[0]; py[k] = b[1]; pz[k] = b[2];
+		vx[k] = b[3]; vy[k] = b[4]; vz[k] = b[5];
+		mass[k] = b[6]; soft[k] = b[7];
+		hole[k] = b[8] != 0.0 ? 1 : 0;
+	}
+
+	double E = 0.0;
+	for (int i = 0; i < n; i++) {
+		double mi = mass[i];
+		if (!isfinite(mi) || mi <= 0.0 || !isfinite(px[i]) || !isfinite(py[i]) || !isfinite(pz[i])
+			|| !isfinite(vx[i]) || !isfinite(vy[i]) || !isfinite(vz[i])) { E = NAN; goto done; }
+		double speed_sq = vx[i] * vx[i] + vy[i] * vy[i] + vz[i] * vz[i];
+		double half_mass = 0.5 * mi;
+		double kinetic = half_mass * speed_sq;
+		double speed_scale = jmax(fabs(vx[i]), jmax(fabs(vy[i]), fabs(vz[i])));
+		if (speed_scale > 0.0 && (!isfinite(kinetic) || kinetic == 0.0 || speed_sq < DBL_MIN || half_mass < DBL_MIN)) {
+			double ux = vx[i] / speed_scale, uy = vy[i] / speed_scale, uz = vz[i] / speed_scale;
+			double facs[5] = { 0.5, mi, speed_scale, speed_scale, ux * ux + uy * uy + uz * uz };
+			kinetic = energy_scaled_product(facs, 5, NULL, 0);
+		}
+		E += kinetic;
+		double weighted_mass = G * mi;
+		double pxi = px[i], pyi = py[i], pzi = pz[i], si = soft[i];
+		int hi = hole[i];
+		for (int j = i + 1; j < n; j++) {
+			double sx = pxi - px[j], sy = pyi - py[j], sz = pzi - pz[j];
+			double sq = sx * sx + sy * sy + sz * sz;
+			double r = (isfinite(sq) && sq >= DBL_MIN) ? NB_SQRT(sq) : distance_xyz(sx, sy, sz);
+			int softened = (hi == 0 && hole[j] == 0);
+			double denom = softened ? NB_SQRT(r * r + 0.5 * (si * si + soft[j] * soft[j])) : r;
+			if (softened && (!isfinite(denom) || denom * denom < DBL_MIN)) {
+				denom = energy_softened_dist(r, si, soft[j]);
+			}
+			if (denom == 0.0) { E = -INFINITY; goto done; }
+			if (!isfinite(denom)) { E = NAN; goto done; }
+			double numerator = weighted_mass * mass[j];
+			double potential = numerator / denom;
+			if (!isfinite(potential) || potential == 0.0 || numerator < DBL_MIN || weighted_mass < DBL_MIN) {
+				double facs[3] = { G, mi, mass[j] };
+				potential = energy_scaled_product(facs, 3, &denom, 1);
+			}
+			E -= potential;
+		}
+	}
+
+	if (pn) {
+		double *phi = soft; /* soft is no longer needed; reuse for 1PN potential */
+		for (int k = 0; k < n; k++) ok[k] = (hole[k] != 0 || soft[k] == 0.0) ? 1 : 0;
+		double limit = PN_LIMIT * C_LIGHT * C_LIGHT;
+		for (int i = 0; i < n; i++) {
+			for (int j = i + 1; j < n; j++) {
+				if (ok[i] == 0) break;
+				if (ok[j] == 0) continue;
+				double dx = px[j] - px[i], dy = py[j] - py[i], dz = pz[j] - pz[i];
+				double sq = dx * dx + dy * dy + dz * dz;
+				double r = (isfinite(sq) && sq >= DBL_MIN) ? NB_SQRT(sq) : distance_xyz(dx, dy, dz);
+				if (!(G * (mass[i] + mass[j]) / r < limit)) { ok[i] = 0; ok[j] = 0; }
+			}
+		}
+		for (int i = 0; i < n; i++) {
+			phi[i] = 0.0;
+			if (ok[i] == 0) continue;
+			double sum = 0.0;
+			double pxi = px[i], pyi = py[i], pzi = pz[i];
+			for (int l = 0; l < n; l++) {
+				if (l == i || ok[l] == 0) continue;
+				double dx = px[l] - pxi, dy = py[l] - pyi, dz = pz[l] - pzi;
+				double sq = dx * dx + dy * dy + dz * dz;
+				double r = (isfinite(sq) && sq >= DBL_MIN) ? NB_SQRT(sq) : distance_xyz(dx, dy, dz);
+				sum += G * mass[l] / r;
+			}
+			phi[i] = sum;
+		}
+		double e1 = 0.0;
+		for (int i = 0; i < n; i++) {
+			if (ok[i] == 0) continue;
+			double vxi = vx[i], vyi = vy[i], vzi = vz[i];
+			double vi2 = vxi * vxi + vyi * vyi + vzi * vzi;
+			e1 += 0.375 * mass[i] * vi2 * vi2 + 0.5 * mass[i] * phi[i] * phi[i];
+			double pxi = px[i], pyi = py[i], pzi = pz[i], mi = mass[i];
+			for (int j = 0; j < n; j++) {
+				if (j == i || ok[j] == 0) continue;
+				double dx = px[j] - pxi, dy = py[j] - pyi, dz = pz[j] - pzi;
+				double sq = dx * dx + dy * dy + dz * dz;
+				double r = (isfinite(sq) && sq >= DBL_MIN) ? NB_SQRT(sq) : distance_xyz(dx, dy, dz);
+				double nva = (dx * vxi + dy * vyi + dz * vzi) / r;
+				double nvb = (dx * vx[j] + dy * vy[j] + dz * vz[j]) / r;
+				e1 += G * mi * mass[j] / (2.0 * r) * (3.0 * vi2 - 3.5 * (vxi * vx[j] + vyi * vy[j] + vzi * vz[j]) - 0.5 * nva * nvb);
+			}
+		}
+		double val = e1 / (C_LIGHT * C_LIGHT);
+		E += isfinite(val) ? val : 0.0;
+	}
+
+done:
+	if (alloc_n > NB_STACK_N) { free(heap_d); free(heap_u); }
+	A[3] = E;
+	A[0] = 0.0;
+}

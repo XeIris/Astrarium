@@ -319,11 +319,32 @@ static func step_physics(bodies: Array, sim_dt: float, max_step: float, gw_boost
 # the 1PN (EIH) energy (Physics.eih_energy).
 # GW drag, mergers and changing radii/masses invalidate integrator-only drift.
 # Nonzero terms outside double precision return NAN; a singular potential is -INF.
+static var _energy_native := -1
+static var energy_use_native := true
+
+static func _energy_native_available() -> bool:
+	if _energy_native < 0:
+		_energy_native = 1 if ClassDB.class_exists("NBodyKernel") and ClassDB.class_has_method("NBodyKernel", "nbody_energy") else 0
+	return _energy_native == 1
+
 static func total_energy(bodies: Array) -> float:
 	var bs := []
 	for b in bodies:
 		if b.alive: bs.append(b)
 	var n := bs.size()
+	if energy_use_native and n >= 16 and _energy_native_available():
+		var A := PackedFloat64Array()
+		A.resize(4 + 9 * n)
+		A[0] = float(A.size()); A[1] = float(n); A[2] = 1.0 if Physics.post_newtonian else 0.0; A[3] = 0.0
+		for k in n:
+			var b: Body = bs[k]
+			var o := 4 + k * 9
+			A[o] = b.pos.x; A[o + 1] = b.pos.y; A[o + 2] = b.pos.z
+			A[o + 3] = b.vel.x; A[o + 4] = b.vel.y; A[o + 5] = b.vel.z
+			A[o + 6] = b.mass; A[o + 7] = Physics.softening_of(b); A[o + 8] = 1.0 if b.type == "bh" else 0.0
+		A = ClassDB.class_call_static("NBodyKernel", "nbody_energy", A)
+		if A[0] == 0.0:
+			return A[3]
 	var col := Physics.columns(bs)
 	var px: PackedFloat64Array = col[0]; var py: PackedFloat64Array = col[1]; var pz: PackedFloat64Array = col[2]
 	var m: PackedFloat64Array = col[3]

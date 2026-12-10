@@ -127,6 +127,39 @@ func check(key: String, frames: int) -> bool:
 		key, gd_us / 1000.0 / frames, native_us / 1000.0 / frames, steps, merges, a.size()])
 	return true
 
+func check_energy_native() -> bool:
+	var bodies := []
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4242
+	# 24 bodies (>= 16 native dispatch threshold): mixed BH + stars + planets, plus a close softened pair.
+	bodies.append(Derive.new_body(1, {"type": "bh", "name": "BH1", "mass": 15.0, "pos": [0.0, 0.0, 0.0], "vel": [0.1, -0.05, 0.2]}))
+	bodies.append(Derive.new_body(2, {"type": "bh", "name": "BH2", "mass": 9.0, "pos": [0.4, 0.1, -0.2], "vel": [-0.2, 0.3, 18.0]}))
+	for i in range(3, 25):
+		var r := rng.randf_range(0.5, 12.0)
+		var th := rng.randf() * TAU
+		var z := rng.randf_range(-1.0, 1.0)
+		var t := "star" if i < 12 else ("gas-giant" if i < 18 else "rocky")
+		var m := rng.randf_range(0.2, 2.0) if t == "star" else (1e-3 if t == "gas-giant" else 3e-6)
+		bodies.append(Derive.new_body(i, {"type": t, "name": "B%d" % i, "mass": m,
+			"pos": [r * cos(th), z, r * sin(th)],
+			"vel": [rng.randf_range(-12.0, 12.0), rng.randf_range(-3.0, 3.0), rng.randf_range(-12.0, 12.0)]}))
+	bodies[5].softening = 0.05
+	var saved_pn := Physics.post_newtonian
+	for pn in [false, true]:
+		Physics.post_newtonian = pn
+		Derive.energy_use_native = false
+		var gd_e := Derive.total_energy(bodies)
+		Derive.energy_use_native = true
+		var nat_e := Derive.total_energy(bodies)
+		var same := PackedFloat64Array([gd_e]).to_byte_array() == PackedFloat64Array([nat_e]).to_byte_array()
+		if not same:
+			Physics.post_newtonian = saved_pn
+			printerr("NBODYCHECK FAIL energy_native pn=%s: gd=%.17g native=%.17g" % [str(pn), gd_e, nat_e])
+			return false
+	Physics.post_newtonian = saved_pn
+	print("NBODYCHECK PASS energy_native (24 bodies, pn=false/true bit-exact)")
+	return true
+
 func _init() -> void:
 	if not NBody.native_available():
 		printerr("NBODYCHECK FAIL: native extension unavailable; equivalence cannot be checked")
@@ -145,6 +178,7 @@ func _init() -> void:
 			quit(1)
 			return
 	var failed := 0
+	if not check_energy_native(): failed += 1
 	for key in keys:
 		# solar's 2e-4 yr cap makes ~500 substeps a frame; 60 frames still compares
 		# 30 000 of them, and keeps the GDScript side inside the CI timeout.

@@ -142,15 +142,38 @@ static func field() -> PackedFloat32Array:
 
 static var _half := PackedByteArray()
 
+static var _native := -1
+static var use_native := true
+
+static func native_available() -> bool:
+	if _native < 0:
+		_native = 1 if ClassDB.class_exists("NBodyKernel") and ClassDB.class_has_method("NBodyKernel", "ism_bandpass") else 0
+	return _native == 1
+
 static func _channel(seed: int) -> PackedFloat64Array:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed
 	var m := N * N
+	if use_native and native_available():
+		var buf := PackedFloat64Array()
+		buf.resize(4 + m)
+		buf[0] = float(4 + m); buf[1] = float(N); buf[2] = BAND.x; buf[3] = BAND.y
+		for i in m: buf[4 + i] = rng.randfn()
+		var out: PackedFloat64Array = ClassDB.class_call_static("NBodyKernel", "ism_bandpass", buf)
+		if out.size() == 4 + m and out[0] == 0.0:
+			return out.slice(4, 4 + m)
+		# Fallback if native call failed; reuse the already-drawn noise.
+		var re_fb := buf.slice(4, 4 + m)
+		return _channel_script(re_fb)
 	var re := PackedFloat64Array()
-	var im := PackedFloat64Array()
 	re.resize(m)
-	im.resize(m)
 	for i in m: re[i] = rng.randfn()
+	return _channel_script(re)
+
+static func _channel_script(re: PackedFloat64Array) -> PackedFloat64Array:
+	var m := N * N
+	var im := PackedFloat64Array()
+	im.resize(m)
 	_fft2(re, im, false)
 	for y in N:
 		var ky := y if y <= N / 2 else y - N

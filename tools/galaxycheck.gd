@@ -1582,6 +1582,16 @@ func ism() -> void:
 	var cross := 0.0
 	for i in n: cross += f[2 * i] * f[2 * i + 1]
 	ok(worst < 2e-3 and absf(cross / n) < 0.1, "the medium's field: two unit Gaussian channels (worst %s), uncorrelated (%s)" % [U.expo(worst, 1), String.num(cross / n, 3)])
+	if GalISM.native_available():
+		GalISM.use_native = true
+		var c_nat := GalISM._channel(70707)
+		GalISM.use_native = false
+		var c_gd := GalISM._channel(70707)
+		GalISM.use_native = true
+		var exact_ism := c_nat.to_byte_array() == c_gd.to_byte_array()
+		var max_d := 0.0
+		for i in c_nat.size(): max_d = maxf(max_d, absf(c_nat[i] - c_gd[i]))
+		ok(exact_ism, "the medium's native FFT bandpass matches GDScript bit-for-bit (max diff %s)" % U.expo(max_d, 1))
 	var m := GalModels.type_galaxy("m51")
 	var vis := GalaxyVisual.new(m)
 	# Every octave's turn back grows by at most SHEAR_MAX per e-fold of radius.

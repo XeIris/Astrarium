@@ -32,6 +32,7 @@ esac
 "${CC:-cc}" -O3 -ffp-contract=off -fno-fast-math -fno-builtin-sin -fno-builtin-cos -std=c11 -Wall -Wextra -Wno-unused-parameter \
    -fvisibility=hidden "$@" -I"$HERE" "$HERE/astrarium_native.c" \
    "$HERE/nbody.c" "$HERE/galaxy_tracers.c" "$HERE/galaxy_encounter.c" \
-   "$HERE/galaxy_live.c" "$HERE/galaxy_eddington.c" "$HERE/flight_zonal.c" -lm -o "$OUTPUT"
+   "$HERE/galaxy_live.c" "$HERE/galaxy_eddington.c" "$HERE/flight_zonal.c" \
+   "$HERE/ocean_fft.c" "$HERE/gal_ism_fft.c" -lm -o "$OUTPUT"
 if [ "$(uname -s)" = Darwin ]; then codesign --force -s - "$OUTPUT"; fi
 echo "built $OUTPUT"
