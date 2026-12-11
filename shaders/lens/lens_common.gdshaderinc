@@ -117,20 +117,11 @@ bool lens_binet_plane(vec3 rd, out vec3 er, out vec3 et, out float R0, out float
 }
 
 #ifdef LENS_DISC_SHADING
-// Smoothstep trilinear value noise via the 64^3 3D lattice LUT (one hardware TMU fetch).
-float vnoise(vec3 p) {
-	vec3 i = floor(p);
-	vec3 f = fract(p);
-	f = f * f * (3.0 - 2.0 * f);
-	return textureLod(tNoise, (i + f + 0.5) * (1.0 / 64.0), 0.0).r;
-}
-float fbm(vec3 p) {
-	float v = 0.0, a = 0.5;
-	for (int i = 0; i < 4; i++) { v += a * vnoise(p); p = p * 2.13 + 17.3; a *= 0.5; }
-	return v;
-}
+// Two-octave smoothstep fBm prebaked into tNoise (64^3, period 16 coarse cells):
+// fbm2 is a single hardware trilinear fetch, and 4-octave fbm pairs two fetches
+// with an irrational scale/offset so the full 1 : 1/2 : 1/4 : 1/8 spectrum is preserved.
 float fbm2(vec3 p) {
-	return vnoise(p) * 0.65 + vnoise(p * 2.17 + 5.1) * 0.35;
+	return textureLod(tNoise, p * (1.0 / 16.0), 0.0).r;
 }
 
 // Stellar.BB_LUT: Planck × CIE 1931 → linear sRGB, peak 1, log T 800–42 000 K.
@@ -196,12 +187,16 @@ float discDensityRs(vec3 p, float rRs, float y, float rin) {
 	float cPsi = cos(psi), sPsi = sin(psi);
 	float yv = y * 0.35;
 	vec3 q1 = vec3(cPsi * 0.80, sPsi * 0.80 + yv, lr * 11.0 + time * 0.035);
-	float f1 = fbm(q1);
-	// Skip the second 4-octave fBm when even its upper bound (0.9375) cannot clear 0.0015.
+	float q1a = textureLod(tNoise, q1 * (1.0 / 16.0), 0.0).r;
+	// Exact upper-bound early-outs (each texture fetch ∈ [0, 1]) skip fine octaves in voids.
 	float sMin = sqrt(min(0.0015 / scale, 1.0));
+	if ((q1a * 0.525 + 0.54375) * 1.70 - 0.52 <= sMin) return 0.0;
+	float f1 = 0.75 * q1a + 0.1875 * textureLod(tNoise, (q1 * 4.27 + 37.1) * (1.0 / 16.0), 0.0).r;
 	if ((f1 * 0.70 + 0.4125) * 1.70 - 0.52 <= sMin) return 0.0;
 	vec3 q2 = vec3(cPsi * 2.20, sPsi * 2.20 + yv * 2.0, lr * 30.0 - time * 0.080);
-	float f2 = fbm(q2);
+	float q2a = textureLod(tNoise, q2 * (1.0 / 16.0), 0.0).r;
+	if ((f1 * 0.70 + q2a * 0.33 + 0.0825) * 1.70 - 0.52 <= sMin) return 0.0;
+	float f2 = 0.75 * q2a + 0.1875 * textureLod(tNoise, (q2 * 4.27 + 37.1) * (1.0 / 16.0), 0.0).r;
 
 	float strands = f1 * 0.70 + f2 * 0.44;
 	strands = pow(clamp(strands * 1.70 - 0.52, 0.0, 1.0), 2.2);
