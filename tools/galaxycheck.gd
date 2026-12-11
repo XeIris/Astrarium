@@ -43,6 +43,7 @@ func _init() -> void:
 		landmarks()
 		neighbours()
 		types()
+		bake_arms_parity()
 	_done()
 
 func _done() -> void:
@@ -1651,3 +1652,18 @@ func ism() -> void:
 	ok(shift < -ISM_SEEN_MIN and shift > -ISM_SEEN_TOL, "M51 through its dust with the medium: %s mag from the smooth model's, brighter (between −%s and −%s)" % [
 		String.num(shift, 5), ISM_SEEN_TOL, ISM_SEEN_MIN])
 	vis.dispose()
+
+func bake_arms_parity() -> void:
+	if not GalaxyVisual.native_bake_available(): return
+	for pair in [["milky_way", GalModels.build("milky_way", 1)], ["m51", GalModels.type_galaxy("m51")],
+			["m33", GalModels.neighbour("m33")], ["lmc", GalModels.neighbour("lmc")]]:
+		var key: String = pair[0]
+		var vis := GalaxyVisual.new(pair[1], true)
+		vis.use_native_bake = false
+		var gd: Dictionary = vis._bake_arms_uncached()
+		vis.use_native_bake = true
+		var nat: Dictionary = vis._bake_arms_uncached()
+		var same_bytes := (gd.img as Image).get_data() == (nat.img as Image).get_data()
+		var same_scalars := float(gd.integral) == float(nat.integral) and float(gd.disc) == float(nat.disc) and float(gd.bar) == float(nat.bar)
+		ok(same_bytes and same_scalars, "%s: native bake_arms matches GDScript bit-for-bit" % key)
+		vis.dispose()

@@ -19,6 +19,7 @@ func _init() -> void:
 	_field()
 	_one_wave()
 	_hydrostatics()
+	_floater_native_parity()
 	_capsule()
 	_winding()
 	_dynamics()
@@ -181,6 +182,41 @@ func _hydrostatics() -> void:
 	var draft := 1.0 - g2.p[1]
 	ok("a box settles at its draft", absf(draft - m / (1025.0 * 12.0)) < 2e-3,
 		"%s m against m/ρA %s m, after a minute" % [U.fixed(draft, 4), U.fixed(m / (1025.0 * 12.0), 4)])
+
+func _floater_native_parity() -> void:
+	if not Floater._has_native(): return
+	var sea := Liquid.of("Earth")
+	var field := OceanField.new(9.81, 4000.0, sea, 7.0, 0.7, 6.0e5, 11)
+	var a := Capsule.floater(9.81, sea, 1.225)
+	var b := Capsule.floater(9.81, sea, 1.225)
+	b.use_native = false
+	for f: Floater in [a, b]:
+		Capsule.inflate(f, 0.5)
+		f.set_basis(Basis(Vector3(0.3, 0.2, 1.0).normalized(), 0.45))
+		f.p = PackedFloat64Array([0.4, 0.25, -0.3])
+		f.v = PackedFloat64Array([1.2, -3.5, -0.8])
+		f.w = PackedFloat64Array([0.4, -0.2, 0.6])
+		f.wind = PackedFloat64Array([5.0, 0.0, -3.0])
+		f.chute = {"at": PackedFloat64Array([0.0, Capsule.HEIGHT - Capsule.CG_Y, 0.0]), "area": Capsule.MAINS.area, "cd": Capsule.MAINS.Cd}
+		f.field = field
+	var la := a.loads(true)
+	var lb := b.loads(true)
+	var still_diff := absf(a.displaced - b.displaced)
+	for i in 6: still_diff = maxf(still_diff, absf(la[i] - lb[i]))
+	ok("native floater matches GDScript bit-for-bit on still hydrostatics", still_diff == 0.0 and a.wet == b.wet,
+		"max diff %s" % U.expo(still_diff, 1))
+	a.advance(1.0)
+	b.advance(1.0)
+	a.chute = null
+	b.chute = null
+	a.advance(2.0)
+	b.advance(2.0)
+	var dyn_diff := maxf(absf(a.displaced - b.displaced), absf(a.peak_accel - b.peak_accel))
+	for i in 3:
+		dyn_diff = maxf(dyn_diff, maxf(absf(a.p[i] - b.p[i]), maxf(absf(a.v[i] - b.v[i]), absf(a.w[i] - b.w[i]))))
+	for i in 9: dyn_diff = maxf(dyn_diff, absf(a.rot[i] - b.rot[i]))
+	ok("native floater matches GDScript bit-for-bit over 240 wave/chute/radiation steps", dyn_diff == 0.0 and a.wet == b.wet,
+		"max diff %s" % U.expo(dyn_diff, 1))
 
 ## Still water: the height at which the CM, held at heel φ about z, floats, and the moment the water puts
 ## on it there about its centre of mass.

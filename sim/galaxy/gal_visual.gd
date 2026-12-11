@@ -122,6 +122,15 @@ static var _arm_cache := {}
 ## ism_norms() per model, as bake_arms() caches the maps.
 static var _norm_cache := {}
 static var _cache_mutex := Mutex.new()
+static var _native_bake_checked := false
+static var _native_bake_ok := false
+var use_native_bake := true
+
+static func native_bake_available() -> bool:
+	if not _native_bake_checked:
+		_native_bake_checked = true
+		_native_bake_ok = ClassDB.class_exists(&"NBodyKernel") and ClassDB.class_has_method(&"NBodyKernel", &"gal_bake_arms")
+	return _native_bake_ok
 var _l_young := 0.0
 var _model_key := ""
 var arm_img: Image = null
@@ -779,47 +788,211 @@ func bake_arms(stop := [false]) -> Dictionary:
 	var hit: Dictionary = _arm_cache.get(_model_key, {})
 	_cache_mutex.unlock()
 	if not hit.is_empty(): return hit
-	var img := Image.create_empty(ARM_N, ARM_N, false, Image.FORMAT_RGBF)
-	var px := 2.0 * ARM_HALF / float(ARM_N)
-	var shared_dust := not arm_mirror and dust_map.is_empty() and not dust.is_empty()
-	# Where both profiles use the same azimuth convention, share their plane distances.
-	var aligned_dust: Array[float] = []
-	if shared_dust: aligned_dust.append(0.0)
-	for j in ARM_N:
-		# Stopped (its scene left), a half-drawn map is neither returned nor cached.
-		if j % 16 == 0 and stop[0]: return {}
-		for i in ARM_N:
-			var x := -ARM_HALF + (float(i) + 0.5) * px
-			var z := -ARM_HALF + (float(j) + 0.5) * px
-			var R := sqrt(x * x + z * z)
-			var phi := atan2(z, x)
-			var young := _arms(R, phi, 0.0, aligned_dust)
-			var g := aligned_dust[0] if shared_dust else (_dust_surface(R, phi) if not dust_map.is_empty() else _dust_arm(R, phi))
-			var b := _disc_surface(R) if not disc_map.is_empty() else _spiral_plane(R, phi)
-			img.set_pixel(i, j, Color(young, g, b))
-	if not thin_map.is_empty(): _gather_light(img)
-	var share := _add_bar(img) if disc_map.has("bar") else 0.0
-	var half := _pack_arm_half(img)
-	var out := {"img": img, "gpu_img": half[0], "gpu_scale": half[1],
-		"integral": _arm_integral(img), "disc": _map_integral(img, 2), "bar": share}
-	if not hii_spec.is_empty(): out.hii = GalHII.build(hii_spec, hii_d, img, ARM_HALF, _l_young, young_h, 51)
+	var out := _bake_arms_uncached(stop)
+	if out.is_empty(): return {}
 	_cache_mutex.lock()
 	_arm_cache[_model_key] = out
 	_cache_mutex.unlock()
 	return out
 
+func _bake_arms_uncached(stop := [false]) -> Dictionary:
+	if stop[0]: return {}
+	var img: Image = null
+	var pre_int := 0.0
+	var pre_disc := 0.0
+	var pre_mx := Vector3(-1.0, 0.0, 0.0)
+	var share := 0.0
+	var have_pre := false
+	if use_native_bake and native_bake_available():
+		var nat := _bake_arms_native()
+		if not nat.is_empty():
+			img = nat.img
+			pre_int = nat.integral
+			pre_disc = nat.disc
+			pre_mx = nat.mx
+			if not thin_map.is_empty(): young_share = nat.young_share
+			share = nat.bar
+			have_pre = true
+	if img == null:
+		img = Image.create_empty(ARM_N, ARM_N, false, Image.FORMAT_RGBF)
+		var px := 2.0 * ARM_HALF / float(ARM_N)
+		var shared_dust := not arm_mirror and dust_map.is_empty() and not dust.is_empty()
+		# Where both profiles use the same azimuth convention, share their plane distances.
+		var aligned_dust: Array[float] = []
+		if shared_dust: aligned_dust.append(0.0)
+		for j in ARM_N:
+			# Stopped (its scene left), a half-drawn map is neither returned nor cached.
+			if j % 16 == 0 and stop[0]: return {}
+			for i in ARM_N:
+				var x := -ARM_HALF + (float(i) + 0.5) * px
+				var z := -ARM_HALF + (float(j) + 0.5) * px
+				var R := sqrt(x * x + z * z)
+				var phi := atan2(z, x)
+				var young := _arms(R, phi, 0.0, aligned_dust)
+				var g := aligned_dust[0] if shared_dust else (_dust_surface(R, phi) if not dust_map.is_empty() else _dust_arm(R, phi))
+				var b := _disc_surface(R) if not disc_map.is_empty() else _spiral_plane(R, phi)
+				img.set_pixel(i, j, Color(young, g, b))
+		if not thin_map.is_empty(): _gather_light(img)
+		share = _add_bar(img) if disc_map.has("bar") else 0.0
+	if stop[0]: return {}
+	var half := _pack_arm_half(img, pre_mx)
+	var out := {"img": img, "gpu_img": half[0], "gpu_scale": half[1],
+		"integral": pre_int if have_pre else _arm_integral(img),
+		"disc": pre_disc if have_pre else _map_integral(img, 2), "bar": share}
+	if not hii_spec.is_empty(): out.hii = GalHII.build(hii_spec, hii_d, img, ARM_HALF, _l_young, young_h, 51)
+	return out
+
+func _bake_arms_native() -> Dictionary:
+	var shared_dust := not arm_mirror and dust_map.is_empty() and not dust.is_empty()
+	var g_mode := 0
+	if shared_dust: g_mode = 1
+	elif not dust_map.is_empty(): g_mode = 2
+	elif not dust.is_empty(): g_mode = 3
+	var b_mode := 0
+	if not disc_map.is_empty(): b_mode = 1 if disc_map.has("exp") else 2
+	elif not spiral.is_empty(): b_mode = 3
+	var thin_mode := 0
+	if not thin_map.is_empty(): thin_mode = 1 if thin_map.has("exp") else 2
+	var has_bar := disc_map.has("bar")
+	var dust_discs: Array = dust_map.discs if g_mode == 2 else []
+	var disc_discs: Array = disc_map.discs if b_mode == 2 else []
+	var thin_discs: Array = thin_map.discs if thin_mode == 2 else []
+	var contrast: Array = disc_map.contrast if (thin_mode > 0 and disc_map.has("contrast")) else []
+	var n_arms := arm_a.size()
+	var n_decay := arm_decay.size()
+	var n_dust_discs := dust_discs.size()
+	var n_lanes := lanes.size() if g_mode == 2 else 0
+	var n_disc_discs := disc_discs.size()
+	var n_thin_discs := thin_discs.size()
+	var n_contrast := contrast.size()
+	var pix_off := 54 + n_arms * 8 + n_decay + n_dust_discs * 6 + n_lanes * 4 + n_disc_discs * 6 + n_thin_discs * 6 + n_contrast * 2
+	var pix_doubles := (ARM_N * ARM_N * 3 + 1) / 2
+	var total := pix_off + pix_doubles
+	var st := PackedFloat64Array()
+	st.resize(total)
+	st[0] = float(total)
+	st[8] = float(ARM_N)
+	st[9] = ARM_HALF
+	st[10] = 1.0 if arm_mirror else 0.0
+	st[11] = arm_growth
+	st[12] = arm_rmin
+	st[13] = arm_rmax
+	st[14] = float(arm_turns)
+	st[15] = arm_fade
+	st[16] = float(arm_rise.x)
+	st[17] = float(arm_rise.y)
+	st[18] = env_hr
+	st[19] = env_hole
+	st[20] = float(g_mode)
+	st[21] = float(b_mode)
+	if g_mode == 1 or g_mode == 3:
+		st[22] = float(dust.ca)
+		st[23] = float(dust.rm)
+		st[24] = float(dust.ra)
+	elif g_mode == 2:
+		st[22] = float(dust_map.rBreak)
+		st[23] = deg_to_rad(float(dust_map.fwhmIn)) / 2.3548
+		st[24] = deg_to_rad(float(dust_map.fwhmOut)) / 2.3548
+		st[25] = float(dust_map.share)
+		st[26] = float(dust_map.outerH)
+	if b_mode == 1:
+		st[27] = float(disc_map.exp)
+		st[28] = float(disc_map.bol)
+	elif b_mode == 2:
+		st[27] = float(disc_map.outerH)
+		st[28] = float(disc_map.bol)
+	elif b_mode == 3:
+		st[27] = float(spiral.n)
+		st[28] = float(spiral.angle0)
+		st[29] = float(spiral.r0)
+		st[30] = float(spiral.pitch)
+		st[31] = float(spiral.rs)
+	st[32] = float(thin_mode)
+	if thin_mode > 0:
+		st[33] = 1.0 if thin_map.has("a2") else 0.0
+		st[34] = float(thin_map.get("share", 1.0))
+		if thin_map.has("a2"):
+			st[35] = float(thin_map.a2)
+			st[36] = float(thin_map.a2R[0])
+			st[37] = float(thin_map.a2R[1])
+		st[38] = float(thin_map.exp) if thin_mode == 1 else float(thin_map.outerH)
+		st[39] = float(thin_map.bol)
+	st[40] = 1.0 if has_bar else 0.0
+	if has_bar:
+		var bar: Array = disc_map.bar
+		st[41] = float(bar[0])
+		st[42] = float(bar[1])
+		st[43] = float(bar[3])
+		st[52] = cos(float(bar[2]))
+		st[53] = sin(float(bar[2]))
+	st[44] = float(n_arms)
+	st[45] = float(n_decay)
+	st[46] = float(n_dust_discs)
+	st[47] = float(n_lanes)
+	st[48] = float(n_disc_discs)
+	st[49] = float(n_thin_discs)
+	st[50] = float(n_contrast)
+	st[51] = float(pix_off)
+	var o := 54
+	for i in n_arms:
+		var a := arm_a[i]
+		st[o] = float(a.x); st[o + 1] = float(a.y); st[o + 2] = float(a.z); st[o + 3] = float(a.w)
+		o += 4
+	for i in n_arms:
+		var b := arm_b[i]
+		st[o] = float(b.x); st[o + 1] = float(b.y); st[o + 2] = float(b.z); st[o + 3] = float(b.w)
+		o += 4
+	for i in n_decay:
+		st[o] = arm_decay[i]
+		o += 1
+	if g_mode == 2:
+		var inv_k := float(dust_map.kappa)
+		for k in n_dust_discs:
+			var c: Array = dust_discs[k]
+			st[o] = float(c[0]); st[o + 1] = float(c[1]); st[o + 2] = float(c[2])
+			st[o + 3] = float(c[3]); st[o + 4] = float(c[4])
+			st[o + 5] = float(c[5]) / GalModels.A_B_PER_A_V / inv_k
+			o += 6
+		for i in n_lanes:
+			var ln: Array = lanes[i]
+			st[o] = float(ln[0]); st[o + 1] = float(ln[1]); st[o + 2] = float(ln[2]); st[o + 3] = float(ln[3])
+			o += 4
+	if b_mode == 2:
+		for k in n_disc_discs:
+			var d: Array = disc_discs[k]
+			st[o] = float(d[0]); st[o + 1] = float(d[1]); st[o + 2] = float(d[2])
+			st[o + 3] = float(d[3]); st[o + 4] = float(d[4]); st[o + 5] = float(d[7])
+			o += 6
+	if thin_mode == 2:
+		for k in n_thin_discs:
+			var d: Array = thin_discs[k]
+			st[o] = float(d[0]); st[o + 1] = float(d[1]); st[o + 2] = float(d[2])
+			st[o + 3] = float(d[3]); st[o + 4] = float(d[4]); st[o + 5] = float(d[7])
+			o += 6
+	for k in n_contrast:
+		var ct: Array = contrast[k]
+		st[o] = float(ct[0]); st[o + 1] = float(ct[1])
+		o += 2
+	var res: PackedFloat64Array = ClassDB.class_call_static(&"NBodyKernel", &"gal_bake_arms", st)
+	var raw := res.to_byte_array().slice(pix_off * 8, pix_off * 8 + ARM_N * ARM_N * 12)
+	var img := Image.create_from_data(ARM_N, ARM_N, false, Image.FORMAT_RGBF, raw)
+	return {"img": img, "integral": res[1], "disc": res[2], "mx": Vector3(res[3], res[4], res[5]),
+		"young_share": res[6], "bar": res[7]}
+
 # Pack uArmMap into RGBA16F (half the L1/L2 cache footprint of RGBA32F on Metal), prescaling
 # channels whose peak exceeds 1000 into [0, 1024] so map-based galaxies keep full FP16 precision.
-static func _pack_arm_half(img: Image) -> Array:
+static func _pack_arm_half(img: Image, known_mx := Vector3(-1.0, 0.0, 0.0)) -> Array:
 	var w := img.get_width()
 	var h := img.get_height()
-	var mx := Vector3.ZERO
-	for j in h:
-		for i in w:
-			var c := img.get_pixel(i, j)
-			mx.x = maxf(mx.x, absf(c.r))
-			mx.y = maxf(mx.y, absf(c.g))
-			mx.z = maxf(mx.z, absf(c.b))
+	var mx := known_mx
+	if mx.x < 0.0:
+		mx = Vector3.ZERO
+		for j in h:
+			for i in w:
+				var c := img.get_pixel(i, j)
+				mx.x = maxf(mx.x, absf(c.r))
+				mx.y = maxf(mx.y, absf(c.g))
+				mx.z = maxf(mx.z, absf(c.b))
 	var sc := Vector3(
 		mx.x / 1024.0 if mx.x > 1000.0 else 1.0,
 		mx.y / 1024.0 if mx.y > 1000.0 else 1.0,

@@ -69,6 +69,8 @@ static int eddington_tag = 6;
 static int nbody_energy_tag = 7;
 static int ocean_snapshot_tag = 8;
 static int ism_bandpass_tag = 9;
+static int floater_loads_tag = 10;
+static int gal_bake_arms_tag = 11;
 
 /* Method userdata selects the kernel. NULL is step2. */
 static void dispatch(void *ud, GDExtensionConstTypePtr in, GDExtensionUninitializedTypePtr out) {
@@ -80,6 +82,8 @@ static void dispatch(void *ud, GDExtensionConstTypePtr in, GDExtensionUninitiali
 	else if (ud == &nbody_energy_tag) step_into(in, out, astrarium_nbody_energy, NB_EN_HDR);
 	else if (ud == &ocean_snapshot_tag) step_into(in, out, astrarium_ocean_snapshot, OC_HDR);
 	else if (ud == &ism_bandpass_tag) step_into(in, out, astrarium_ism_bandpass, ISM_HDR);
+	else if (ud == &floater_loads_tag) step_into(in, out, astrarium_floater_loads, FL_HDR);
+	else if (ud == &gal_bake_arms_tag) step_into(in, out, astrarium_gal_bake_arms, GB_HDR);
 	else if (ud == &flight_zonal_tag) {
 		if (pf64_idx_c(in, FZ_SIZE - 1)) step_into(in, out, astrarium_flight_zonal, FZ_SIZE);
 		else { const GDExtensionConstTypePtr args[1] = { in }; pf64_copy(out, args); }
@@ -108,7 +112,7 @@ static void m_call(void *ud, GDExtensionClassInstancePtr inst, const GDExtension
 
 static void free_instance(void *ud, GDExtensionClassInstancePtr inst) { (void)ud; (void)inst; }
 
-static SName sn_class, sn_parent, sn_method, sn_tracers, sn_libm, sn_encounter, sn_live, sn_flight_zonal, sn_eddington, sn_nbody_energy, sn_ocean_snapshot, sn_ism_bandpass, sn_arg, sn_empty;
+static SName sn_class, sn_parent, sn_method, sn_tracers, sn_libm, sn_encounter, sn_live, sn_flight_zonal, sn_eddington, sn_nbody_energy, sn_ocean_snapshot, sn_ism_bandpass, sn_floater_loads, sn_gal_bake_arms, sn_arg, sn_empty;
 
 static void initialize(void *ud, GDExtensionInitializationLevel level) {
 	(void)ud;
@@ -142,6 +146,8 @@ static void initialize(void *ud, GDExtensionInitializationLevel level) {
 	sn_new(&sn_nbody_energy, "nbody_energy", 1);
 	sn_new(&sn_ocean_snapshot, "ocean_snapshot", 1);
 	sn_new(&sn_ism_bandpass, "ism_bandpass", 1);
+	sn_new(&sn_floater_loads, "floater_loads", 1);
+	sn_new(&sn_gal_bake_arms, "gal_bake_arms", 1);
 	sn_new(&sn_arg, "state", 1);
 	sn_new(&sn_empty, "", 1);
 
@@ -197,6 +203,12 @@ static void initialize(void *ud, GDExtensionInitializationLevel level) {
 	reg_method(lib, &sn_class, &mi);
 	mi.name = &sn_ism_bandpass;
 	mi.method_userdata = &ism_bandpass_tag;
+	reg_method(lib, &sn_class, &mi);
+	mi.name = &sn_floater_loads;
+	mi.method_userdata = &floater_loads_tag;
+	reg_method(lib, &sn_class, &mi);
+	mi.name = &sn_gal_bake_arms;
+	mi.method_userdata = &gal_bake_arms_tag;
 	reg_method(lib, &sn_class, &mi);
 }
 
