@@ -59,6 +59,9 @@ var light_backdrop := false
 var _ambient_base := 0.0
 var _retried := {}
 var _waiting := ""
+# Session-scoped turntable cache while the studio/hangar is open; freed by clear_cache().
+var _built_cache := {}
+var _voyager_cache = null
 
 static func create_model_viewer(p: RenderPipeline) -> ModelViewer:
 	return ModelViewer.new(p)
@@ -181,12 +184,15 @@ func load_voyager() -> void:
 	if craft != null and vehicle == null:
 		voyager_pose("Full span")
 		return
-	_clear_craft()
+	_detach_active()
 	_waiting = ""
 	vehicle = null
-	craft = CM.Craft.new()
-	craft.group = (load("res://assets/voyager/voyager.glb") as PackedScene).instantiate()
-	root.add_child(craft.group)
+	if _voyager_cache == null:
+		_voyager_cache = CM.Craft.new()
+		_voyager_cache.group = (load("res://assets/voyager/voyager.glb") as PackedScene).instantiate()
+		root.add_child(_voyager_cache.group)
+	craft = _voyager_cache
+	craft.group.visible = true
 	var studio := pipe.env_model.duplicate() as Environment
 	studio.background_color = Color("#45505a")
 	studio.ambient_light_color = Color("#f1f4f8")
@@ -199,7 +205,7 @@ func load_voyager() -> void:
 
 func release_voyager() -> void:
 	if craft != null and vehicle == null:
-		_clear_craft()
+		_detach_active()
 		camera.environment = pipe.env_model
 		cam.held = false
 
@@ -215,11 +221,33 @@ func voyager_pose(view: String) -> void:
 	cam.explode = 0.0
 	cam.want_explode = 0.0
 
-func _clear_craft() -> void:
+func _detach_active() -> void:
 	if craft != null:
-		root.remove_child(craft.group)
-		craft.group.queue_free()
+		craft.group.visible = false
 		craft = null
+
+## Free every cached turntable rig when leaving the hangar or studio so node counts stay flat.
+func clear_cache() -> void:
+	craft = null
+	vehicle = null
+	_waiting = ""
+	for entry in _built_cache.values():
+		var g: Node3D = entry.craft.group
+		if is_instance_valid(g):
+			if g.get_parent() != null: g.get_parent().remove_child(g)
+			g.queue_free()
+	_built_cache.clear()
+	if _voyager_cache != null:
+		var vg: Node3D = _voyager_cache.group
+		if is_instance_valid(vg):
+			if vg.get_parent() != null: vg.get_parent().remove_child(vg)
+			vg.queue_free()
+		_voyager_cache = null
+	camera.environment = pipe.env_model
+
+## True while the currently displayed vehicle's authored .glb is still loading in the background.
+func is_loading_model() -> bool:
+	return _waiting != "" and CraftAssets.is_pending(_waiting)
 
 ## Put a vehicle on the turntable; returns {key, ...spec} or null. The first build
 ## may be the procedural fallback; update() rebuilds once the threaded load settles,
@@ -230,29 +258,51 @@ func load_vehicle(vehicle_key: String):
 	if veh == null:
 		return null
 	CraftAssets.preload_craft(vehicle_key)
+	CraftAssets.poll(vehicle_key)
 	_waiting = vehicle_key
 	if craft != null and vehicle == null: cam.held = false
 	camera.environment = pipe.env_model
-	_clear_craft()
+	_detach_active()
 	grid.show()
 	rule_group.show()
-	vehicle = (veh as Dictionary).duplicate()
-	vehicle["key"] = vehicle_key
-	craft = CM.build_craft(veh)
-	root.add_child(craft.group)
-	# Frame from the model's measured bounds, not stacked stage lengths (legs, aeroshells
-	# and side-mounted boosters break the sum).
-	var bb: AABB = CM.measure(craft.group)
-	var size := bb.size
-	height = craft.height
-	if not (height > 0.0):
-		height = 0.0
-		for s in veh.stages: height += float(s.L)
-	# What has to fit vertically is the larger of the height and the width, so
-	# a squat, wide vehicle is not cropped by a frame sized for a tall one.
-	span = maxf(maxf(size.y, size.x * 0.8), maxf(size.z * 0.8, 1.0))
-	mid_y = bb.get_center().y
-	radius = maxf(size.x, size.z) * 0.5
+
+	var cached = _built_cache.get(vehicle_key)
+	if cached != null and (cached.craft.authored or not CraftAssets.has_model(vehicle_key)):
+		vehicle = cached.vehicle
+		craft = cached.craft
+		craft.group.visible = true
+		height = cached.height
+		span = cached.span
+		mid_y = cached.mid_y
+		radius = cached.radius
+	else:
+		if cached != null:
+			var old_g: Node3D = cached.craft.group
+			if is_instance_valid(old_g):
+				if old_g.get_parent() != null: old_g.get_parent().remove_child(old_g)
+				old_g.queue_free()
+			_built_cache.erase(vehicle_key)
+		vehicle = (veh as Dictionary).duplicate()
+		vehicle["key"] = vehicle_key
+		craft = CM.build_craft(veh)
+		root.add_child(craft.group)
+		# Frame from the model's measured bounds, not stacked stage lengths (legs, aeroshells
+		# and side-mounted boosters break the sum).
+		var bb: AABB = CM.measure(craft.group)
+		var size := bb.size
+		height = craft.height
+		if not (height > 0.0):
+			height = 0.0
+			for s in veh.stages: height += float(s.L)
+		# What has to fit vertically is the larger of the height and the width, so
+		# a squat, wide vehicle is not cropped by a frame sized for a tall one.
+		span = maxf(maxf(size.y, size.x * 0.8), maxf(size.z * 0.8, 1.0))
+		mid_y = bb.get_center().y
+		radius = maxf(size.x, size.z) * 0.5
+		_built_cache[vehicle_key] = {
+			"vehicle": vehicle, "craft": craft,
+			"height": height, "span": span, "mid_y": mid_y, "radius": radius,
+		}
 
 	figure.position = Vector3(radius + 1.4, 0, radius * 0.5)
 	figure.visible = span > 3.5
@@ -386,7 +436,4 @@ func list() -> Array:
 	return out
 
 func dispose() -> void:
-	if craft != null:
-		craft.group.queue_free()
-	craft = null
-	vehicle = null
+	clear_cache()

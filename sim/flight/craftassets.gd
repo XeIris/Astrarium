@@ -266,6 +266,10 @@ static func poll(id: String) -> bool:
 static func has_model(id: String) -> bool:
 	return CACHE.get(id) != null
 
+## True while this vehicle's threaded .glb load is still in flight.
+static func is_pending(id: String) -> bool:
+	return PENDING.has(id)
+
 ## Settle the models for these ids (all if none), blocking until each has loaded or
 ## fallen back. Call before building, or audit() measures the fallback.
 static func craft_models_ready(ids: Array = []) -> void:

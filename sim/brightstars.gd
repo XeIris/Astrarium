@@ -30,6 +30,61 @@ var _epoch := PackedFloat64Array()
 var _flux := PackedFloat32Array()
 ## The Julian year the stars are carried to; NaN at their catalogue epochs.
 var year := NAN
+# Cached plain-data catalogue + initial MultiMesh buffer (zero Nodes/RIDs) so switching
+# back to a J2000 preset avoids re-reading and re-projecting ~59 000 stars on the main thread.
+static var _cat_cache := {}
+
+static func _catalogue() -> Dictionary:
+	if not _cat_cache.is_empty():
+		return _cat_cache
+	var n := 0
+	var chunks: Array = []
+	for path in [DATA, DATA_FAINT]:
+		var raw := FileAccess.get_file_as_bytes(path)
+		if raw.size() < RECORD: continue
+		var cnt := raw.size() / RECORD
+		chunks.append([raw.to_float32_array(), cnt, float(EPOCHS[path])])
+		n += cnt
+	var ra := PackedFloat64Array(); ra.resize(n)
+	var dec := PackedFloat64Array(); dec.resize(n)
+	var pm := PackedFloat64Array(); pm.resize(n * 2)
+	var epoch := PackedFloat64Array(); epoch.resize(n)
+	var flux := PackedFloat32Array(); flux.resize(n)
+	var buf := PackedFloat32Array(); buf.resize(n * 20)
+	var eps := Rocketry.OBLIQUITY_J2000
+	var ce := cos(eps); var se := sin(eps)
+	var i := 0
+	for ch in chunks:
+		var fa: PackedFloat32Array = ch[0]
+		var cnt: int = ch[1]
+		var ep: float = ch[2]
+		for j in cnt:
+			var o6 := j * 6
+			var ra_r := deg_to_rad(fa[o6])
+			var dec_r := deg_to_rad(fa[o6 + 1])
+			var mag := fa[o6 + 2]
+			var bv_raw := fa[o6 + 3]
+			var pm_a := fa[o6 + 4]
+			var pm_d := fa[o6 + 5]
+			var cd := cos(dec_r); var sd := sin(dec_r)
+			var x := cd * cos(ra_r); var y := cd * sin(ra_r); var z := sd
+			var dx := x
+			var dy := -(-y * se + z * ce)
+			var dz := y * ce + z * se
+			var fl := SkyModel.STAR_FLUX * pow(10.0, -0.4 * (mag - SkyModel.STAR_FLUX_MAG))
+			var bv := bv_raw if is_finite(bv_raw) else 0.6
+			var col := Stellar.blackbody_color(bv_teff(bv))
+			ra[i] = ra_r; dec[i] = dec_r
+			pm[i * 2] = pm_a if is_finite(pm_a) else 0.0
+			pm[i * 2 + 1] = pm_d if is_finite(pm_d) else 0.0
+			epoch[i] = ep; flux[i] = fl
+			var o20 := i * 20
+			buf[o20 + 0] = 1.0; buf[o20 + 5] = 1.0; buf[o20 + 10] = 1.0
+			buf[o20 + 12] = col.r; buf[o20 + 13] = col.g; buf[o20 + 14] = col.b; buf[o20 + 15] = col.a
+			buf[o20 + 16] = dx; buf[o20 + 17] = dy; buf[o20 + 18] = dz; buf[o20 + 19] = fl
+			i += 1
+	_cat_cache = {"count": n, "ra": ra, "dec": dec, "pm": pm, "epoch": epoch, "flux": flux, "buffer": buf}
+	return _cat_cache
 
 static func available() -> bool:
 	return FileAccess.file_exists(DATA)
@@ -55,27 +110,12 @@ func _init() -> void:
 	var q := QuadMesh.new()
 	q.size = Vector2(1, 1)
 	mm.mesh = q
-	var stars: Array = []
-	for path in [DATA, DATA_FAINT]:
-		var f := FileAccess.open(path, FileAccess.READ)
-		if f == null: continue
-		while f.get_position() + RECORD <= f.get_length():
-			stars.append([f.get_float(), f.get_float(), f.get_float(), f.get_float(), f.get_float(), f.get_float(), EPOCHS[path]])
-	count = stars.size()
+	var cat := _catalogue()
+	count = int(cat.count)
+	_ra = cat.ra; _dec = cat.dec; _pm = cat.pm; _epoch = cat.epoch; _flux = cat.flux
 	mm.instance_count = count
-	_ra.resize(count); _dec.resize(count); _pm.resize(count * 2); _epoch.resize(count); _flux.resize(count)
-	for i in count:
-		var s: Array = stars[i]
-		var d := SkyModel.radec_to_scene(s[0], s[1]).to_v3()
-		var flux := SkyModel.STAR_FLUX * pow(10.0, -0.4 * (float(s[2]) - SkyModel.STAR_FLUX_MAG))
-		var bv: float = s[3] if is_finite(float(s[3])) else 0.6
-		_ra[i] = deg_to_rad(s[0]); _dec[i] = deg_to_rad(s[1])
-		_pm[i * 2] = s[4] if is_finite(float(s[4])) else 0.0
-		_pm[i * 2 + 1] = s[5] if is_finite(float(s[5])) else 0.0
-		_epoch[i] = s[6]; _flux[i] = flux
-		mm.set_instance_transform(i, Transform3D())
-		mm.set_instance_color(i, Stellar.blackbody_color(bv_teff(bv)))
-		mm.set_instance_custom_data(i, Color(d.x, d.y, d.z, flux))
+	if count > 0:
+		mm.buffer = cat.buffer
 	node = MultiMeshInstance3D.new()
 	node.name = "BrightStars"
 	node.multimesh = mm

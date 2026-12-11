@@ -93,7 +93,7 @@ static func window_wait(phase_now: float, want: float, n_dep: float, n_tgt: floa
 const TRANSFER_CACHE_LIMIT := 16
 static var _pork_cache := {}
 static var _transfer_revision := 0
-static var _last_braking: BrakeEstimate
+static var _braking_cache: Array[BrakeEstimate] = []
 
 class BrakeEstimate:
 	var inputs: Array
@@ -110,6 +110,8 @@ class TransferWindow:
 	var mu_center: float
 	var mu_dep: float
 	var mu_arr: float
+	var r1: DVec3
+	var r2: DVec3
 	var h: Dictionary
 	var t_deps: Array = []
 	var tofs: Array = []
@@ -152,7 +154,7 @@ class TransferSearch:
 		WorkerThreadPool.wait_for_task_completion(_id)
 		if _job != null and _job.revision == Mission._transfer_revision and Mission._pork_cache.get(_job.key) == _previous:
 			Mission._store_transfer(_job)
-		if _braking != null: Mission._last_braking = _braking
+		if _braking != null: Mission._store_braking(_braking)
 		_id = -1
 		_job = null
 		_previous = null
@@ -182,6 +184,11 @@ class TransferSearch:
 static func invalidate_transfers() -> void:
 	_transfer_revision += 1
 	_pork_cache.clear()
+	_braking_cache.clear()
+
+static func _store_braking(job: BrakeEstimate) -> void:
+	_braking_cache.append(job)
+	if _braking_cache.size() > TRANSFER_CACHE_LIMIT: _braking_cache.pop_front()
 
 static func _store_transfer(job: TransferWindow) -> void:
 	_pork_cache[job.key] = job
@@ -194,22 +201,27 @@ static func porkchop_window(v: Vessel, Pc: Body, Dc: Body, C: Body, r_park_dep: 
 	var muC := _mu(C)
 	var mu_p := _mu(Pc); var mu_d := _mu(Dc)
 	var now := v.coord
-	var key := "%d:%d:%d:%d:%d:%d" % [
-		v.get_instance_id(), Pc.get_instance_id(), Dc.get_instance_id(), C.get_instance_id(), n_dep, n_tof]
-	var hit: TransferWindow = _pork_cache.get(key)
-	if hit != null and hit.mu_center == muC and hit.mu_dep == mu_p and hit.mu_arr == mu_d \
-			and absf(now - hit.now) < float(hit.h.synodic) / 50.0:
-		if search != null or hit.priced.is_empty() or (hit.priced.rp == r_park_dep and hit.priced.ra == r_park_arr):
-			return hit.price(r_park_dep, r_park_arr, now)
-
 	var r1 := _rel_pos(Pc, C); var v1 := _rel_vel(Pc, C)
 	var r2 := _rel_pos(Dc, C); var v2 := _rel_vel(Dc, C)
+	var key := "%s:%d:%d:%d:%d:%d" % [
+		str(v.get_meta(&"transfer_cache_key", v.get_instance_id())),
+		Pc.get_instance_id(), Dc.get_instance_id(), C.get_instance_id(), n_dep, n_tof]
+	var hit: TransferWindow = _pork_cache.get(key)
+	if hit != null and hit.mu_center == muC and hit.mu_dep == mu_p and hit.mu_arr == mu_d \
+			and absf(now - hit.now) < float(hit.h.synodic) / 50.0 \
+			and hit.r1 != null and hit.r2 != null:
+		var same_epoch := hit.r1.distance_sq_to(r1) <= 1e-4 * maxf(r1.length_sq(), 1.0) \
+			and hit.r2.distance_sq_to(r2) <= 1e-4 * maxf(r2.length_sq(), 1.0)
+		if same_epoch:
+			return hit.price(r_park_dep, r_park_arr, now)
+
 	var job := TransferWindow.new()
 	job.key = key
 	job.revision = _transfer_revision
 	job.now = now
 	job.mu_center = muC
 	job.mu_dep = mu_p; job.mu_arr = mu_d
+	job.r1 = r1.clone(); job.r2 = r2.clone()
 	job.h = Orbit.hohmann(muC, r1.length(), r2.length())
 	var span := float(job.h.synodic) * 1.1
 	for i in n_dep: job.t_deps.append(span * float(i) / float(n_dep - 1))
@@ -227,7 +239,7 @@ static func porkchop_window(v: Vessel, Pc: Body, Dc: Body, C: Body, r_park_dep: 
 ## type, legs [{key, label, dv, t}], dv, dv_avail, prop, prop_avail, short, wait, tof,
 ## total, r_cap.
 static func plan_route(v: Vessel, target: Body, want: String = "orbit",
-		search: TransferSearch = null, price_window := true) -> Dictionary:
+		search: TransferSearch = null, price_window := true, estimate_braking := true) -> Dictionary:
 	var out := {"ok": false, "flyable": false, "why": "", "case": "", "type": "", "legs": [],
 		"dv": 0.0, "dv_avail": v.delta_v_remaining(0.0), "prop": 0.0, "prop_avail": 0.0,
 		"short": 0.0, "wait": 0.0, "tof": 0.0, "total": 0.0, "r_cap": 0.0, "goal": want}
@@ -369,7 +381,7 @@ static func plan_route(v: Vessel, target: Body, want: String = "orbit",
 			# apoapsis down pass by pass, as Magellan, MGS and MRO did.
 			var ra_c := AEROBRAKE_RA * r_cap
 			var cap_e := sqrt(v_inf_arr * v_inf_arr + 2.0 * mu_d / r_cap) - sqrt(mu_d * 2.0 * ra_c / (r_cap * (r_cap + ra_c)))
-			var brake_time := _estimate_braking(dest_env, ballistic(v), r_cap, ra_c, search) if price_window else 0.0
+			var brake_time := _estimate_braking(dest_env, ballistic(v), r_cap, ra_c, search) if (price_window and estimate_braking) else 0.0
 			if brake_time < 0.0:
 				out["pending"] = true
 				return out
@@ -942,11 +954,12 @@ static func aerobrake_estimate(v: Vessel, b: Body, ra1: float, ra0: float) -> fl
 static func _estimate_braking(env: Dictionary, bc: float, ra1: float, ra0: float, search: TransferSearch) -> float:
 	var physics := {"mu": env.mu, "radius": env.radius, "atm": env.atm, "solar_flux": Rocketry.f107}
 	var inputs := [physics, ra1, ra0]
-	if _last_braking != null and _last_braking.inputs == inputs:
-		var previous := _last_braking.ballistic_coefficient
+	for cached in _braking_cache:
+		if cached.inputs != inputs: continue
+		var previous := cached.ballistic_coefficient
 		# A preview can use the recent estimate while fuel mass changes between frames.
 		if previous == bc or (search != null and absf(previous - bc) <= 0.001 * bc):
-			return _last_braking.seconds
+			return cached.seconds
 	var job := BrakeEstimate.new()
 	job.inputs = [physics.duplicate(true), ra1, ra0]
 	job.ballistic_coefficient = bc
@@ -954,7 +967,7 @@ static func _estimate_braking(env: Dictionary, bc: float, ra1: float, ra0: float
 		search.submit_braking(job)
 		return -1.0
 	job.solve()
-	_last_braking = job
+	_store_braking(job)
 	return job.seconds
 
 static func _aerobrake_time(env: Dictionary, bc: float, ra1: float, ra0: float) -> float:

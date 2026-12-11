@@ -7,6 +7,7 @@ extends Control
 # is listed with the reason, never hidden.
 
 signal pick(key: String)
+signal hover(key: String)
 signal start(key: String, dest: String, goal: String)
 signal back()
 ## The centre of the open floor between the line-up and the card, as a fraction of the
@@ -32,6 +33,8 @@ var list: VBoxContainer
 var kicker: Label
 var items := {}
 var card: HudPanel
+var _loading: HudPanel
+var _loading_label: Label
 var selected := ""
 var mission := 0
 ## {key: {name, role, blurb, rows: [[k, v]], missions: [{label, dest, goal, ok, why, dv}]}}
@@ -70,6 +73,26 @@ func _init() -> void:
 	add_child(card)
 	# Wrapped text settles its height a frame after it is built.
 	card.pad.minimum_size_changed.connect(func(): _layout.call_deferred())
+	_loading = HudPanel.new([10, 16, 10, 16], false)
+	_loading.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_loading.visible = false
+	_loading_label = Hud.label(_loading.body, "", {"fs": 10.5, "ls": 1.6, "up": true, "c": HudTheme.ACCENT, "fw": 500})
+	add_child(_loading)
+
+## Show or hide a non-blocking status pill over the turntable (e.g. while streaming a .glb).
+func set_loading(text: String) -> void:
+	_loading_label.text = text
+	_loading.visible = text != ""
+	if _loading.visible: _layout_loading()
+
+func _layout_loading() -> void:
+	if _loading == null or not _loading.visible or size.x <= 0.0: return
+	var lw := maxf(_loading_label.get_combined_minimum_size().x + 34.0, 140.0)
+	var lh := _loading_label.get_combined_minimum_size().y + 22.0
+	var menu_r := list_scroll.position.x + list_scroll.size.x
+	var cx := (menu_r + card.position.x) * 0.5
+	_loading.size = Vector2(lw, lh)
+	_loading.position = Vector2(roundf(cx - lw * 0.5), roundf(size.y - lh - clampf(size.y * 0.05, 16.0, 60.0)))
 
 ## rows: [{key, name, role}] in display order.
 func set_crafts(rows: Array) -> void:
@@ -79,6 +102,8 @@ func set_crafts(rows: Array) -> void:
 		var it := TitleItem.new(str(r.name))
 		var k: String = r.key
 		it.pressed.connect(func(): pick.emit(k))
+		it.mouse_entered.connect(func(): hover.emit(k))
+		it.focus_entered.connect(func(): hover.emit(k))
 		list.add_child(it)
 		items[k] = it
 
@@ -172,4 +197,5 @@ func _layout() -> void:
 	card.size = Vector2(cw, minf(card.natural_height(), H - 2.0 * margin))
 	card.position = Vector2(W - cw - roundf(W * 0.035), H - card.size.y - margin)
 	var menu_r := list_scroll.position.x + list_scroll.size.x
+	_layout_loading()
 	stage_moved.emit(clampf((menu_r + card.position.x) * 0.5 / W, 0.35, 0.65))

@@ -576,6 +576,7 @@ class EntryUnit extends RefCounted:
 	var s_mesh: Array[MeshInstance3D] = []
 	var s_pos := PackedVector3Array()
 	var s_nrm := PackedVector3Array()
+	var sampled := false
 	## This frame's stagnation flux, W/m², and the world direction it moves through the air.
 	var q := 0.0
 	var motion := Vector3.ZERO
@@ -659,7 +660,9 @@ class EntryGlow extends RefCounted:
 		n.root = root
 		n.size = maxf(size, 1.0)
 		n.nose_r = n.size * 0.25
+		var any_sampled := false
 		for u in units:
+			if u.sampled: any_sampled = true
 			var keep: Array[MeshInstance3D] = []
 			for mi in u.meshes:
 				if mi == root or root.is_ancestor_of(mi):
@@ -675,6 +678,7 @@ class EntryGlow extends RefCounted:
 					u.s_mesh.remove_at(i); u.s_pos.remove_at(i); u.s_nrm.remove_at(i)
 				else: i += 1
 			u.edge_t = 0.0
+		n.sampled = any_sampled and not n.s_mesh.is_empty()
 		Plume._entry_unit_build(n, false)
 		units.append(n)
 
@@ -739,6 +743,9 @@ class EntryGlow extends RefCounted:
 	## direction the gas runs over it: a trailing edge or a heat shield's shoulder, not
 	## a leading edge, mid-belly or anything in the body's lee. Weighted by the flux.
 	func _find_edges(u: EntryUnit, m: Vector3) -> void:
+		if not u.sampled:
+			Plume._entry_sample(u)
+			u.sampled = true
 		u.edge_p.clear(); u.edge_cdf.clear()
 		u.shelter_img.fill(Color(NO_SHELTER, 0.0, 0.0))
 		var n := u.s_mesh.size()
@@ -903,7 +910,8 @@ static func _entry_unit_build(u: EntryUnit, collect: bool) -> void:
 		u.mats.append(m)
 	if collect:
 		_entry_skin(u.root, u.meshes)
-		_entry_sample(u)
+		# Defer triangle-CDF skin sampling until the unit actually experiences re-entry heating.
+		u.sampled = false
 	var n := EntryGlow.STREAKS
 	u.wake_mat = ShaderMaterial.new()
 	u.wake_mat.shader = shader("entry_wake")

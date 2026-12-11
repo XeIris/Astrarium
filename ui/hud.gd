@@ -167,6 +167,8 @@ var tab_right: HudButton
 var readout: VBoxContainer
 var toast_el: PanelContainer
 var _toast_label: Label
+var loading_el: PanelContainer
+var _loading_label: Label
 var start_screen: Control
 var _title_veil: ColorRect
 var _title_shade: TextureRect
@@ -1760,6 +1762,23 @@ func _build_toast() -> void:
 	toast_el.minimum_size_changed.connect(_queue_layout)
 	reg("toast", _toast_label)
 
+	_loading_label = Label.new()
+	var lst := {"fs": 10.5, "ls": 1.6, "up": true, "c": T.ACCENT, "fw": 500}
+	_loading_label.set_meta("st", lst)
+	T.apply_label(_loading_label, lst)
+	_loading_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	loading_el = frame(_loading_label, {"bg": T.CLEAR if HudBlur.enabled else T.PANEL, "bc": T.BORDER_STRONG, "pad": [9, 16, 9, 16]})
+	HudBlur.attach(loading_el, T.PANEL, 10.0)
+	loading_el.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	loading_el.visible = false
+	add_child(loading_el)
+
+## Instant status pill for genuine transitions (loading a preset or preparing a launch pad).
+func set_loading(msg: String) -> void:
+	_loading_label.text = msg
+	loading_el.visible = msg != ""
+	if loading_el.visible: _layout_all()
+
 ## Transient message, at the top of the free band between the panels.
 func toast(msg: String, ms := 2200) -> void:
 	_toast_label.text = msg
@@ -2649,6 +2668,12 @@ func _layout_all() -> void:
 	toast_el.size = Vector2(minf(ceilf(tw), tmax), 0)
 	toast_el.size = Vector2(toast_el.size.x, toast_el.get_combined_minimum_size().y)
 	toast_el.position = Vector2(toast_x - toast_el.size.x * 0.5, col_top)
+	if loading_el != null and loading_el.visible:
+		var lf: Font = _loading_label.label_settings.font
+		var lw := lf.get_string_size(_loading_label.text.to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1, _loading_label.label_settings.font_size).x + 36.0
+		loading_el.size = Vector2(minf(ceilf(lw), tmax), 0)
+		loading_el.size = Vector2(loading_el.size.x, loading_el.get_combined_minimum_size().y)
+		loading_el.position = Vector2(toast_x - loading_el.size.x * 0.5, roundf(H * 0.5 - loading_el.size.y * 0.5))
 
 	# the start screen: the wordmark and the menu down the left, sized from the height
 	start_screen.position = Vector2.ZERO
