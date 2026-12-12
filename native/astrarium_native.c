@@ -36,10 +36,10 @@ static void step_into(GDExtensionConstTypePtr in, GDExtensionUninitializedTypePt
 	if (dst) fn(dst);
 }
 
-/* The library's own libm on probe arguments, for galaxycheck: the tracer kernel can be
- * bit-identical to GDScript only where both call the same libm (MinGW's differs from
+/* The library's own libm on probe arguments, for the checks' NativeLibm: a native twin can
+ * be bit-identical to GDScript only where both call the same libm (MinGW's differs from
  * the engine's on Windows). Records of (function, a, b, result) after A[0] = length:
- * 0 sin, 1 cos, 2 tan, 3 exp, 4 log, 5 atan2(a, b), 6 tanh, 7 pow(a, b), 8 sqrt. */
+ * 0 sin, 1 cos, 2 tan, 3 exp, 4 log, 5 atan2(a, b), 6 tanh, 7 pow(a, b), 8 sqrt, 9 atan. */
 static void run_libm(double *A) {
 	int len = (int)A[0];
 	for (int i = 1; i + 3 < len; i += 4) {
@@ -54,6 +54,7 @@ static void run_libm(double *A) {
 		case 6: r = tanh(a); break;
 		case 7: r = pow(a, b); break;
 		case 8: r = sqrt(a); break;
+		case 9: r = atan(a); break;
 		default: r = 0.0; break;
 		}
 		A[i + 3] = r;

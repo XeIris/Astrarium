@@ -213,6 +213,8 @@ CHANGED_RULES = (
     (("sim/galaxy/gal_encounter.gd", "sim/galaxy/gal_live.gd", "sim/galaxy/gal_orbits.gd", "sim/galaxy/gal_eddington.gd",
       "sim/galaxy/gal_models.gd", "native/*", "tools/encounterlivecheck.gd"), ("encounterlivecheck",)),
     (("tools/galaxycheck.gd",), ("galaxycheck",)),
+    # Which libm calls a native twin shares with the engine decides bit-for-bit or a tolerance.
+    (("tools/native_libm.gd",), ("galaxycheck", "oceancheck")),
     (("tools/encountercheck.gd",), ("encountercheck",)),
     # galaxycheck also reads the Solar System sky's catalogues and its galactic frame.
     (("assets/sky/bsc5.bin", "assets/sky/gaia_g8.bin", "sim/brightstars.gd", "sim/sky.gd",

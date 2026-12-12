@@ -67,6 +67,7 @@ func _field() -> void:
 			f.use_native = true
 			var exact_parity := true
 			var max_diff := 0.0
+			var off := 0.0
 			for c in OceanField.PHYSICS:
 				if f.dx[c].to_byte_array() != (nat_dx[c] as PackedFloat64Array).to_byte_array() \
 						or f.hy[c].to_byte_array() != (nat_hy[c] as PackedFloat64Array).to_byte_array() \
@@ -74,8 +75,16 @@ func _field() -> void:
 					exact_parity = false
 				for i in f.hy[c].size():
 					max_diff = maxf(max_diff, maxf(absf(f.dx[c][i] - nat_dx[c][i]), maxf(absf(f.hy[c][i] - nat_hy[c][i]), absf(f.dz[c][i] - nat_dz[c][i]))))
-			ok("%s: native snapshot matches GDScript bit-for-bit" % case[0], exact_parity,
-				"max diff %s m" % U.expo(max_diff, 1))
+				off = maxf(off, maxf(NativeLibm.field_diff(f.dx[c], nat_dx[c]),
+					maxf(NativeLibm.field_diff(f.hy[c], nat_hy[c]), NativeLibm.field_diff(f.dz[c], nat_dz[c]))))
+			var differ := NativeLibm.differences(["sin", "cos"])
+			if differ.is_empty():
+				ok("%s: native snapshot matches GDScript bit-for-bit" % case[0], exact_parity,
+					"max diff %s m" % U.expo(max_diff, 1))
+			else:
+				ok("%s: native snapshot agrees with GDScript where the libms differ" % case[0], off < NativeLibm.TOL,
+					"max diff %s m, %s of each field's largest value (< %s); not bit for bit, as the library's libm differs from the engine's in %s" % [
+						U.expo(max_diff, 1), U.expo(off, 1), U.expo(NativeLibm.TOL, 0), ", ".join(differ)])
 		# On its lattice points a cascade's FFT is the direct sum over its modes exactly.
 		var worst := 0.0
 		for c in OceanField.PHYSICS:
@@ -199,27 +208,42 @@ func _floater_native_parity() -> void:
 		f.wind = PackedFloat64Array([5.0, 0.0, -3.0])
 		f.chute = {"at": PackedFloat64Array([0.0, Capsule.HEIGHT - Capsule.CG_Y, 0.0]), "area": Capsule.MAINS.area, "cd": Capsule.MAINS.Cd}
 		f.field = field
+	# Bit for bit only where the library and the engine share exp, log and pow.
+	var differ := NativeLibm.differences(["exp", "log", "pow"])
+	var why := "" if differ.is_empty() else "; not bit for bit, as the library's libm differs from the engine's in %s" % ", ".join(differ)
 	var la := a.loads(true)
 	var lb := b.loads(true)
-	var still_same := la.to_byte_array() == lb.to_byte_array() \
-		and PackedFloat64Array([a.displaced]).to_byte_array() == PackedFloat64Array([b.displaced]).to_byte_array() \
-		and a.wet == b.wet
-	ok("native floater matches GDScript bit-for-bit on still hydrostatics", still_same,
-		"bytes equal=%s" % str(still_same))
+	if differ.is_empty():
+		var still_same := la.to_byte_array() == lb.to_byte_array() \
+			and PackedFloat64Array([a.displaced]).to_byte_array() == PackedFloat64Array([b.displaced]).to_byte_array() \
+			and a.wet == b.wet
+		ok("native floater matches GDScript bit-for-bit on still hydrostatics", still_same,
+			"bytes equal=%s" % str(still_same))
+	else:
+		var still_off := maxf(NativeLibm.field_diff(la, lb), NativeLibm.field_diff([a.displaced], [b.displaced]))
+		ok("native floater agrees with GDScript on still hydrostatics", still_off < NativeLibm.TOL and a.wet == b.wet,
+			"%s of the largest load (< %s)%s" % [U.expo(still_off, 1), U.expo(NativeLibm.TOL, 0), why])
 	a.advance(1.0)
 	b.advance(1.0)
 	a.chute = null
 	b.chute = null
 	a.advance(2.0)
 	b.advance(2.0)
-	var dyn_same := a.p.to_byte_array() == b.p.to_byte_array() \
-		and a.v.to_byte_array() == b.v.to_byte_array() \
-		and a.w.to_byte_array() == b.w.to_byte_array() \
-		and a.rot.to_byte_array() == b.rot.to_byte_array() \
-		and PackedFloat64Array([a.displaced, a.peak_accel]).to_byte_array() == PackedFloat64Array([b.displaced, b.peak_accel]).to_byte_array() \
-		and a.wet == b.wet
-	ok("native floater matches GDScript bit-for-bit over 240 wave/chute/radiation steps", dyn_same,
-		"bytes equal=%s" % str(dyn_same))
+	if differ.is_empty():
+		var dyn_same := a.p.to_byte_array() == b.p.to_byte_array() \
+			and a.v.to_byte_array() == b.v.to_byte_array() \
+			and a.w.to_byte_array() == b.w.to_byte_array() \
+			and a.rot.to_byte_array() == b.rot.to_byte_array() \
+			and PackedFloat64Array([a.displaced, a.peak_accel]).to_byte_array() == PackedFloat64Array([b.displaced, b.peak_accel]).to_byte_array() \
+			and a.wet == b.wet
+		ok("native floater matches GDScript bit-for-bit over 240 wave/chute/radiation steps", dyn_same,
+			"bytes equal=%s" % str(dyn_same))
+	else:
+		var dyn_off := 0.0
+		for pair in [[a.p, b.p], [a.v, b.v], [a.w, b.w], [a.rot, b.rot], [[a.displaced], [b.displaced]], [[a.peak_accel], [b.peak_accel]]]:
+			dyn_off = maxf(dyn_off, NativeLibm.field_diff(pair[0], pair[1]))
+		ok("native floater agrees with GDScript over 240 wave/chute/radiation steps", dyn_off < NativeLibm.TOL and a.wet == b.wet,
+			"%s of each quantity's largest value (< %s)%s" % [U.expo(dyn_off, 1), U.expo(NativeLibm.TOL, 0), why])
 
 ## Still water: the height at which the CM, held at heel φ about z, floats, and the moment the water puts
 ## on it there about its centre of mass.
