@@ -800,7 +800,7 @@ class Watcher:
         """The full logs read the way run_child judges them."""
         for path in self.paths:
             with contextlib.suppress(OSError):
-                text = path.read_text(errors="replace")
+                text = path.read_text(encoding="utf-8", errors="replace")
                 if self.allow_ca:
                     text = CA_ERROR.sub("", CA_PENDING.sub("", text))
                 if ENGINE_ERROR.search(text):
@@ -898,9 +898,9 @@ def run_child(check, output, index, options, guard, live):
         finally:
             restored = guard.remove(process.pid) if guarded else None
             live.pop(index, None)
-    raw = log.read_text(errors="replace")
+    raw = log.read_text(encoding="utf-8", errors="replace")
     text, ignored = CA_ERROR.subn("", raw) if options.allow_macos_ca_error else (raw, 0)
-    engine_text = engine_log.read_text(errors="replace") if engine_log and engine_log.exists() else ""
+    engine_text = engine_log.read_text(encoding="utf-8", errors="replace") if engine_log and engine_log.exists() else ""
     if options.allow_macos_ca_error:
         engine_text, engine_ignored = CA_ERROR.subn("", engine_text)
         ignored = max(ignored, engine_ignored)
@@ -1612,7 +1612,7 @@ def run_command(args, godot, expect, timeout):
 def show_output(path, head=20, tail=100, errors=20):
     """--run: the child's output, its middle left out past head + tail lines (the error
     lines in it are kept)."""
-    lines = Path(path).read_text(errors="replace").splitlines()
+    lines = Path(path).read_text(encoding="utf-8", errors="replace").splitlines()
     print(f"OUTPUT {len(lines)} lines, {path}", flush=True)
     if len(lines) <= head + tail + errors:
         shown = lines
@@ -1845,6 +1845,11 @@ def plan_checks(parser, options, output, report):
 
 
 if __name__ == "__main__":
+    # Godot writes UTF-8; a Windows console or redirected file may not encode it ("ρgV"), and
+    # a check's failing lines must still print rather than end the run.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="backslashreplace")
     try:
         sys.exit(main())
     except Interrupted as stop:
