@@ -1583,6 +1583,20 @@ func ism() -> void:
 	var cross := 0.0
 	for i in n: cross += f[2 * i] * f[2 * i + 1]
 	ok(worst < 2e-3 and absf(cross / n) < 0.1, "the medium's field: two unit Gaussian channels (worst %s), uncorrelated (%s)" % [U.expo(worst, 1), String.num(cross / n, 3)])
+	# Kolmogorov k^(-4/3) power puts k_rms ≈ 22.9 inside BAND=[16, 32); flat sits at 25.3 and blue at 27.2.
+	var grad2 := 0.0
+	for y in GalISM.N:
+		var yn := (y + 1) % GalISM.N
+		for x in GalISM.N:
+			var xn := (x + 1) % GalISM.N
+			var a := f[2 * (y * GalISM.N + x)]
+			var dx := f[2 * (y * GalISM.N + xn)] - a
+			var dy := f[2 * (yn * GalISM.N + x)] - a
+			grad2 += dx * dx + dy * dy
+	var k_rms := (float(GalISM.N) / TAU) * sqrt(grad2 / float(n))
+	var k_flat := sqrt(0.5 * (float(GalISM.BAND.x * GalISM.BAND.x) + float(GalISM.BAND.y * GalISM.BAND.y)))
+	ok(k_rms > float(GalISM.BAND.x) and k_rms < k_flat - 1.0,
+		"the medium's bandpass is Kolmogorov-red (k_rms %s < %s)" % [String.num(k_rms, 2), String.num(k_flat - 1.0, 2)])
 	if GalISM.native_available():
 		GalISM.use_native = true
 		var c_nat := GalISM._channel(70707)
@@ -1661,9 +1675,12 @@ func bake_arms_parity() -> void:
 		var vis := GalaxyVisual.new(pair[1], true)
 		vis.use_native_bake = false
 		var gd: Dictionary = vis._bake_arms_uncached()
+		var gd_young: float = vis.young_share
 		vis.use_native_bake = true
 		var nat: Dictionary = vis._bake_arms_uncached()
+		var nat_young: float = vis.young_share
 		var same_bytes := (gd.img as Image).get_data() == (nat.img as Image).get_data()
-		var same_scalars := float(gd.integral) == float(nat.integral) and float(gd.disc) == float(nat.disc) and float(gd.bar) == float(nat.bar)
+		var same_scalars := PackedFloat64Array([float(gd.integral), float(gd.disc), float(gd.bar), gd_young]).to_byte_array() \
+			== PackedFloat64Array([float(nat.integral), float(nat.disc), float(nat.bar), nat_young]).to_byte_array()
 		ok(same_bytes and same_scalars, "%s: native bake_arms matches GDScript bit-for-bit" % key)
 		vis.dispose()

@@ -201,22 +201,25 @@ func _floater_native_parity() -> void:
 		f.field = field
 	var la := a.loads(true)
 	var lb := b.loads(true)
-	var still_diff := absf(a.displaced - b.displaced)
-	for i in 6: still_diff = maxf(still_diff, absf(la[i] - lb[i]))
-	ok("native floater matches GDScript bit-for-bit on still hydrostatics", still_diff == 0.0 and a.wet == b.wet,
-		"max diff %s" % U.expo(still_diff, 1))
+	var still_same := la.to_byte_array() == lb.to_byte_array() \
+		and PackedFloat64Array([a.displaced]).to_byte_array() == PackedFloat64Array([b.displaced]).to_byte_array() \
+		and a.wet == b.wet
+	ok("native floater matches GDScript bit-for-bit on still hydrostatics", still_same,
+		"bytes equal=%s" % str(still_same))
 	a.advance(1.0)
 	b.advance(1.0)
 	a.chute = null
 	b.chute = null
 	a.advance(2.0)
 	b.advance(2.0)
-	var dyn_diff := maxf(absf(a.displaced - b.displaced), absf(a.peak_accel - b.peak_accel))
-	for i in 3:
-		dyn_diff = maxf(dyn_diff, maxf(absf(a.p[i] - b.p[i]), maxf(absf(a.v[i] - b.v[i]), absf(a.w[i] - b.w[i]))))
-	for i in 9: dyn_diff = maxf(dyn_diff, absf(a.rot[i] - b.rot[i]))
-	ok("native floater matches GDScript bit-for-bit over 240 wave/chute/radiation steps", dyn_diff == 0.0 and a.wet == b.wet,
-		"max diff %s" % U.expo(dyn_diff, 1))
+	var dyn_same := a.p.to_byte_array() == b.p.to_byte_array() \
+		and a.v.to_byte_array() == b.v.to_byte_array() \
+		and a.w.to_byte_array() == b.w.to_byte_array() \
+		and a.rot.to_byte_array() == b.rot.to_byte_array() \
+		and PackedFloat64Array([a.displaced, a.peak_accel]).to_byte_array() == PackedFloat64Array([b.displaced, b.peak_accel]).to_byte_array() \
+		and a.wet == b.wet
+	ok("native floater matches GDScript bit-for-bit over 240 wave/chute/radiation steps", dyn_same,
+		"bytes equal=%s" % str(dyn_same))
 
 ## Still water: the height at which the CM, held at heel φ about z, floats, and the moment the water puts
 ## on it there about its centre of mass.

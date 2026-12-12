@@ -69,6 +69,20 @@ func edits() -> void:
 	check("unchanged body list retains native controls during edits", stage.hud.ids.bodyList.get_child(0) == row)
 	stage.edit_body(star, {"name": "Renamed"})
 	check("body list refreshes when its displayed name changes", stage.hud.ids.bodyList.get_child(0) != row)
+	# Incremental HUD body-list diffing: focus-only toggle reuses rows, add/remove updates kinds cleanly.
+	var p2: Body = stage.spawn_body({"type": "planet", "name": "Companion", "mass": 3e-6, "pos": [1.0, 0.0, 0.0], "vel": [0.0, 0.0, 6.28]})
+	stage.refresh_ui()
+	var row0: Node = stage.hud.ids.bodyList.get_child(0)
+	var row1: Node = stage.hud.ids.bodyList.get_child(1)
+	stage.state.focus_id = p2.id
+	stage.refresh_ui()
+	check("focus-only body list update preserves existing BoxButton controls",
+		stage.hud.ids.bodyList.get_child(0) == row0 and stage.hud.ids.bodyList.get_child(1) == row1)
+	stage.remove_body(p2.id)
+	check("removing a body preserves surviving BoxButton control and updates last-row kind",
+		stage.hud.ids.bodyList.get_child_count() == 1 and stage.hud.ids.bodyList.get_child(0) == row0)
+	stage.state.focus_id = star.id
+	stage.refresh_ui()
 	var curve: MassCurve = stage.live_editor.curve
 	var samples: Array = curve.samples
 	var previous: Dictionary = star.structure

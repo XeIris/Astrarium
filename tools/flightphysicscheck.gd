@@ -124,6 +124,23 @@ func transfer_worker(p_e: DVec3, v_e: DVec3, p_m: DVec3, v_m: DVec3) -> void:
 	var new_v := vessel_at(earth, [sun, earth, mars])
 	var cold := Mission.porkchop_window(new_v, earth, mars, sun, rp, ra, 40, 15, search)
 	check("a new vessel starts with a fresh transfer window", cold.get("pending", false) and wait_transfer(search))
+	# A live vessel reuses its cached window across a 2-day drift (well within synodic/50).
+	earth.pos.add_in(earth.vel.scaled(2.0 / 365.25))
+	new_v.coord += 2.0 * 86400.0
+	var reused := Mission.porkchop_window(new_v, earth, mars, sun, rp, ra, 40, 15, search)
+	check("a live vessel reuses its transfer window within synodic/50", not reused.get("pending", false) and not reused.is_empty())
+	# A shared Hangar scratch key shares across vessels at the same state, and invalidates on velocity edit.
+	var h1 := vessel_at(earth, [sun, earth, mars]); h1.set_meta(&"transfer_cache_key", "hangar:test")
+	var h2 := vessel_at(earth, [sun, earth, mars]); h2.set_meta(&"transfer_cache_key", "hangar:test")
+	var w1 := Mission.porkchop_window(h1, earth, mars, sun, rp, ra, 20, 8)
+	var before_size := Mission._pork_cache.size()
+	var w2 := Mission.porkchop_window(h2, earth, mars, sun, rp, ra, 20, 8, search)
+	check("shared transfer_cache_key hits across distinct scratch vessels",
+		not w1.is_empty() and not w2.get("pending", false) and Mission._pork_cache.size() == before_size)
+	earth.vel.scale_in(-1.0)
+	var w3 := Mission.porkchop_window(h2, earth, mars, sun, rp, ra, 20, 8, search)
+	check("shared transfer_cache_key misses when body velocity changes", w3.get("pending", false) and wait_transfer(search))
+	earth.vel.scale_in(-1.0)
 	sun.mass *= 1.1
 	cold = Mission.porkchop_window(v, earth, mars, sun, rp, ra, 40, 15, search)
 	check("a changed primary mass starts a fresh transfer window", cold.get("pending", false))
@@ -132,9 +149,42 @@ func transfer_worker(p_e: DVec3, v_e: DVec3, p_m: DVec3, v_m: DVec3) -> void:
 	check("an invalidated worker cannot repopulate the transfer cache", finished and Mission._pork_cache.is_empty())
 	search.finish()
 
+func vapour_profile_check() -> void:
+	# Stepped 8-gon cylinder (vertices on 45° multiples) catches both COW write-back and octant boundary bugs.
+	var craft := CraftModel.Craft.new()
+	craft.height = 20.0
+	craft.group = Node3D.new()
+	craft.group.name = "test_oct_rocket"
+	var st := CraftModel.CraftStage.new()
+	st.key = "core"
+	st.group = Node3D.new()
+	craft.group.add_child(st.group)
+	craft.stages.append(st)
+	for seg in [[0.0, 10.0, 2.0, 2.0], [10.0, 20.0, 2.0, 0.5]]:
+		var cm := CylinderMesh.new()
+		cm.radial_segments = 8
+		cm.rings = 1
+		cm.bottom_radius = float(seg[2])
+		cm.top_radius = float(seg[3])
+		cm.height = float(seg[1]) - float(seg[0])
+		var mi := MeshInstance3D.new()
+		mi.mesh = cm
+		mi.position.y = 0.5 * (float(seg[0]) + float(seg[1]))
+		st.group.add_child(mi)
+	var prof := Vapour.radius_profile(craft, 40)
+	var r: PackedFloat64Array = prof.r
+	var body_r := r[10]
+	var nose_r := r[35]
+	var sh := Vapour.find_shoulders(r, prof.dy, prof.stage)
+	check("Vapour.radius_profile resolves an 8-gon body and finds its shoulder",
+		absf(body_r - 2.0) < 0.05 and nose_r < body_r - 0.5 and not sh.is_empty(),
+		"body_r=%.3f nose_r=%.3f shoulders=%d" % [body_r, nose_r, sh.size()])
+	craft.group.free()
+
 func _init() -> void:
 	zonal_native_parity()
 	zonal_unresolved()
+	vapour_profile_check()
 	# Zonal acceleration is minus the gradient of the zonal potential.
 	for name in ["Earth", "Mars", "Moon"]:
 		var z: Dictionary = Rocketry.ZONAL[name]

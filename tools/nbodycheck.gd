@@ -145,19 +145,32 @@ func check_energy_native() -> bool:
 			"vel": [rng.randf_range(-12.0, 12.0), rng.randf_range(-3.0, 3.0), rng.randf_range(-12.0, 12.0)]}))
 	bodies[5].softening = 0.05
 	var saved_pn := Physics.post_newtonian
-	for pn in [false, true]:
-		Physics.post_newtonian = pn
-		Derive.energy_use_native = false
-		var gd_e := Derive.total_energy(bodies)
-		Derive.energy_use_native = true
-		var nat_e := Derive.total_energy(bodies)
-		var same := PackedFloat64Array([gd_e]).to_byte_array() == PackedFloat64Array([nat_e]).to_byte_array()
-		if not same:
-			Physics.post_newtonian = saved_pn
-			printerr("NBODYCHECK FAIL energy_native pn=%s: gd=%.17g native=%.17g" % [str(pn), gd_e, nat_e])
-			return false
+	# Also test strong-field PN_LIMIT cutoff (GM/(r c²) > 0.05) and > 256-body heap path.
+	var strong := bodies.duplicate()
+	strong.append(Derive.new_body(25, {"type": "bh", "name": "BH3", "mass": 50.0, "pos": [0.002, 0.0, 0.0], "vel": [0.0, 40.0, 0.0]}))
+	var big := bodies.duplicate()
+	for i in range(25, 270):
+		var r := rng.randf_range(2.0, 25.0)
+		var th := rng.randf() * TAU
+		big.append(Derive.new_body(i, {"type": "rocky", "name": "R%d" % i, "mass": 1e-6,
+			"pos": [r * cos(th), rng.randf_range(-0.5, 0.5), r * sin(th)],
+			"vel": [rng.randf_range(-5.0, 5.0), 0.0, rng.randf_range(-5.0, 5.0)]}))
+	for set_pair in [["24", bodies], ["strong_pn", strong], ["269_heap", big]]:
+		var label: String = set_pair[0]
+		var bs: Array = set_pair[1]
+		for pn in [false, true]:
+			Physics.post_newtonian = pn
+			Derive.energy_use_native = false
+			var gd_e := Derive.total_energy(bs)
+			Derive.energy_use_native = true
+			var nat_e := Derive.total_energy(bs)
+			var same := PackedFloat64Array([gd_e]).to_byte_array() == PackedFloat64Array([nat_e]).to_byte_array()
+			if not same:
+				Physics.post_newtonian = saved_pn
+				printerr("NBODYCHECK FAIL energy_native %s pn=%s: gd=%s native=%s" % [label, str(pn), String.num_scientific(gd_e), String.num_scientific(nat_e)])
+				return false
 	Physics.post_newtonian = saved_pn
-	print("NBODYCHECK PASS energy_native (24 bodies, pn=false/true bit-exact)")
+	print("NBODYCHECK PASS energy_native (24, strong_pn, 269_heap, pn=false/true bit-exact)")
 	return true
 
 func _init() -> void:

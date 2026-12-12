@@ -103,7 +103,12 @@ TWINS = (("sim/physics.gd", "native/nbody.c", {"G": "G", "C": "C_LIGHT", "PN_LIM
            "BIAS": "SURF_SHADOW_BIAS", "BIAS_K": "SURF_SHADOW_BIAS_K"}),
          ("shaders/sky/sky.gdshaderinc", "shaders/sky/sky_accel_build.glsl",
           {"SKY_THICK_STRENGTH": "SKY_THICK_STRENGTH", "SKY_GRID_BOUND2": "SKY_GRID_BOUND2",
-           "SKY_MASK_R": "SKY_MASK_R", "SKY_MASK_R_COARSE": "SKY_MASK_R_COARSE"}))
+           "SKY_MASK_R": "SKY_MASK_R", "SKY_MASK_R_COARSE": "SKY_MASK_R_COARSE"}),
+         ("sim/surface/floater.gd", "native/floater_hydro.c",
+          {"PROBES": "FL_PROBES", "PROBE_STEP": "FL_PROBE_STEP", "SNAP": "FL_SNAP",
+           "CD_PUSH": "FL_CD_PUSH", "CD_PULL": "FL_CD_PULL", "CD_AIR": "FL_CD_AIR"}),
+         ("sim/galaxy/gal_visual.gd", "native/gal_bake.c",
+          {"BAR_ANNULUS": "GB_BAR_ANNULUS"}))
 
 
 def strip_comments(text, suffix):

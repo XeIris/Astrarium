@@ -348,7 +348,7 @@ func sky_lut_and_opaque_checks() -> void:
 	var lut_on := await capture()
 	var lut_active := RDU.available() and pipe._sky_lut_pass != null and pipe._sky_lut_pass.dispatched
 	check("daytime pad dispatches Sky LUT and engages local-opaque skip",
-		(not RDU.available() or lut_active) and pipe._local_opaque)
+		RDU.available() and lut_active and pipe._local_opaque)
 	if lut_active:
 		pipe.sky_lut_enabled = false
 		await settle(3)
