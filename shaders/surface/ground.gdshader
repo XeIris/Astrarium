@@ -499,7 +499,7 @@ void fragment() {
 	float snow = smoothstep(uSnowLine - 220.0, uSnowLine + 160.0, vPlace.y + (mid - 0.5) * 240.0) * (1.0 - smoothstep(0.35, 0.65, slope));
 	col = mix(col, vec3(0.82, 0.85, 0.9), snow);
 
-	// --- Topographic context: hollows vs highs 1.2 km around (only used under air).
+	// Topographic context: hollows vs highs 1.2 km around (only used under air).
 	if (uAirless < 0.5) {
 		const vec2 OFF6[6] = vec2[6](
 			vec2( 1146.4038,   354.6242),

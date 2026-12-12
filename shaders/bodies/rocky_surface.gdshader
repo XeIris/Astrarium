@@ -74,8 +74,11 @@ void fragment() {
 	float lat = asin(sinLat);
 	float a = abs(lat);
 	bool sea = hKm < uSeaKm;
-	if (uMapKind > 0.5 && uMapKind < 1.5)
-		sea = texture(uLandMask, vMapUv).r < 0.5 && uSeaKm > -2.0;
+	float mapLand = 0.0;
+	if (uMapKind > 0.5 && uMapKind < 1.5) {
+		mapLand = texture(uLandMask, vMapUv).r;
+		sea = mapLand < 0.5 && uSeaKm > -2.0;
+	}
 
 	// --- temperature, and therefore everything else
 	float alt = sea ? 0.0 : hKm - (uSeaKm > -30.0 ? uSeaKm : 0.0);
@@ -126,7 +129,7 @@ void fragment() {
 		if (uMapKind < 1.5) {
 			// The source composite's deep ocean is near black; restore measured blue-water
 			// reflectance, keeping shallow colour and the mapped coast.
-			float land = texture(uLandMask, vMapUv).r;
+			float land = mapLand;
 			vec3 deep = vec3(0.018, 0.060, 0.155);
 			float shelf = sstep(0.025, 0.13, mapped.g);
 			vec3 water = mix(deep, max(mapped * 0.8, deep), shelf);

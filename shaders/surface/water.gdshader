@@ -19,7 +19,7 @@ uniform vec4 uSlopeVar = vec4(0.0);                   // mean-square slope each 
 uniform float uUnresolved = 0.0;                      // and what none of them draws
 // Where the long waves' surface is squeezed this far towards folding, its crests break: an estimate.
 uniform float uFoamJ = 0.55;
-uniform sampler2D uScreen : hint_screen_texture, filter_linear_mipmap, repeat_disable;
+uniform sampler2D uScreen : hint_screen_texture, filter_linear, repeat_disable;
 uniform sampler2D uDepth : hint_depth_texture, filter_nearest, repeat_disable;
 
 uniform vec3 uCamLocal = vec3(0.0);

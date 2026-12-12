@@ -2,7 +2,7 @@
 #version 450
 // Cached terrain cast-shadow visibility map (SurfaceShadowGPU): evaluates SurfaceShadow's
 // 40-step Catmull-Rom march over the near or far grid once per Sun change so ground.gdshader
-// and rock.gdshader sample one bilinear texel instead of marching per pixel/vertex.
+// and rock.gdshader can sample it bilinearly.
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 

@@ -315,7 +315,7 @@ void fragment() {
 		// Flare and active-region loops are the brightest things on the star in X-ray
 		// wherever they are; cool material in front of the disc leaves the photosphere's
 		// value.
-		if (max(cover, em * 18.0) < 0.12 || (uPlasmaT < 1.0e5 && onDisc > 0.5)) discard;
+		if (max(cover, em * 18.0) < 0.12) discard;
 		ALBEDO = vec3(temp_code(uPlasmaT), 0.0, 0.0);
 		ALPHA = 1.0;
 	} else {

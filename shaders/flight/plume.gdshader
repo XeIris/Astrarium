@@ -72,7 +72,7 @@ void vertex() {
 
 // ---- noise: Hermite value noise via 64³ repeating R8 lattice LUT, and a 3-octave sum.
 // Sampling at (i + smoothstep(f) + 0.5)/64 reproduces exact cubic-interpolated lattice
-// noise in one hardware trilinear tap instead of 8 hash13 calls.
+// noise via hardware trilinear filtering.
 float vnoise(vec3 p) {
 	vec3 i = floor(p), f = fract(p);
 	f = f * f * (3.0 - 2.0 * f);
@@ -156,6 +156,7 @@ void fragment() {
 		float t = t0 + (float(i) + jitter) * dt;
 		vec3 p = ro + rd * t;
 		float x = -p.y / De;             // downstream, in De
+		if (x < 0.0) continue;
 		float r = length(p.xz) / uRe;    // off axis, in exit radii
 		bool in_hi = false;
 		vec3 em_hi = vec3(0.0);
@@ -204,7 +205,6 @@ void fragment() {
 				}
 			}
 		}
-		if (x < 0.0) continue;
 		float Rj = jet_radius(x, over, under);
 		float rho = r / Rj;
 		if (rho > 1.9 && !in_hi) continue;

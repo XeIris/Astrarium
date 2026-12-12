@@ -83,6 +83,7 @@ void fft_shared(uint x, uint nn) {
 			sa[ia] = ua + va; sa[ib] = ua - va;
 			sb[ia] = ub + vb; sb[ib] = ub - vb;
 		}
+		memoryBarrierShared();
 		barrier();
 	}
 }
@@ -101,6 +102,7 @@ void main() {
 			sa[x] = a;
 			sb[x] = b;
 		}
+		memoryBarrierShared();
 		barrier();
 		fft_shared(x, nn);
 		if (x < nn) {
@@ -115,6 +117,7 @@ void main() {
 			sa[x] = imageLoad(fa, at);
 			sb[x] = imageLoad(fb, at);
 		}
+		memoryBarrierShared();
 		barrier();
 		fft_shared(x, nn);
 		if (x < nn) {

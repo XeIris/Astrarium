@@ -108,8 +108,15 @@ func _prepare_rt(values: PackedFloat32Array, ms: Texture2D) -> void:
 	_values = values
 	_ms_tex = ms
 	var ms_rid := RenderingServer.texture_get_rd_texture(ms.get_rid()) if ms != null else RID()
-	if ms_rid != _last_ms_rid or values != _last_values:
+	if ms_rid != _last_ms_rid:
+		dispatched = false
 		_dirty = true
+	elif values != _last_values:
+		_dirty = true
+
+func invalidate_rt() -> void:
+	dispatched = false
+	_dirty = true
 
 func _render_callback(_type: int, _data: RenderData) -> void:
 	if not _dirty or failed or _kernel == null or not _kernel.valid() or not _lut0.is_valid(): return

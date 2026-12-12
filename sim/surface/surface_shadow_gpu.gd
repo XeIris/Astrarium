@@ -180,9 +180,14 @@ func _free_rt() -> void:
 	_release_rids_rt()
 	_read_near = PackedByteArray()
 	_read_far = PackedByteArray()
-	# Release ImageTexture resources on the main thread after RD textures are detached.
-	call_deferred("_clear_height_refs")
-
-func _clear_height_refs() -> void:
+	# Keep strong refs in the deferred callable so ImageTexture resources release on the main thread
+	# even if this RefCounted's last reference drops on the render thread.
+	var near_h := _near_h_tex
+	var far_h := _far_h_tex
 	_near_h_tex = null
 	_far_h_tex = null
+	if near_h != null or far_h != null:
+		Callable(SurfaceShadowGPU, "_drop_height_refs").bind(near_h, far_h).call_deferred()
+
+static func _drop_height_refs(_near_h: ImageTexture, _far_h: ImageTexture) -> void:
+	pass

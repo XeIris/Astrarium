@@ -290,7 +290,10 @@ func prepare_sky_lut(mat: ShaderMaterial, visible_now: bool, ground_visible := f
 		and phys != null and float(phys) > 0.5 \
 		and (has_air == null or float(has_air) > 0.5)
 	if not active:
-		if _sky_lut_pass != null: _sky_lut_pass.enabled = false
+		if _sky_lut_pass != null:
+			if _sky_lut_pass.enabled:
+				RenderingServer.call_on_render_thread(_sky_lut_pass.invalidate_rt)
+			_sky_lut_pass.enabled = false
 		mat.set_shader_parameter("uSkyLut", 0.0)
 		return
 	if _sky_lut_pass == null:
@@ -299,16 +302,20 @@ func prepare_sky_lut(mat: ShaderMaterial, visible_now: bool, ground_visible := f
 		effects.append(_sky_lut_pass)
 		local_cam.compositor.compositor_effects = effects
 		_sky_lut_bound_mat = null
-	if _sky_lut_bound_mat != mat:
+	var switched := _sky_lut_bound_mat != mat
+	if switched:
 		mat.set_shader_parameter("uSkyLut0", _sky_lut_pass.lut0)
 		mat.set_shader_parameter("uSkyLut1", _sky_lut_pass.lut1)
 		mat.set_shader_parameter("uSkyLutTv", _sky_lut_pass.tv)
 		_sky_lut_bound_mat = mat
+		RenderingServer.call_on_render_thread(_sky_lut_pass.invalidate_rt)
 	if _sky_lut_pass.prepare(mat):
 		_sky_lut_pass.enabled = true
-		# Keep the live march on frame 0 until the first LUT dispatch completes (avoids a black frame on failure).
-		mat.set_shader_parameter("uSkyLut", 1.0 if _sky_lut_pass.dispatched else 0.0)
+		# Keep the live march on frame 0 and material switches until the LUT dispatch completes.
+		mat.set_shader_parameter("uSkyLut", 1.0 if (not switched and _sky_lut_pass.dispatched) else 0.0)
 	else:
+		if _sky_lut_pass.enabled:
+			RenderingServer.call_on_render_thread(_sky_lut_pass.invalidate_rt)
 		_sky_lut_pass.enabled = false
 		mat.set_shader_parameter("uSkyLut", 0.0)
 
@@ -501,8 +508,11 @@ func prepare_frame(lens_params, t: float) -> void:
 	var grav := LensPass.grav_shift(lens_params.holes) if use_lens else 1.0
 	var g2 := grav * grav
 	sky_mat.set_shader_parameter("u_grav", grav)
-	var need_sky_lum := use_lens and postfx.band != Spectrum.VISIBLE_BAND \
+	# Strong gravitational shift alters stellar Planck temperatures beyond the 1/D^4 beaming
+	# factor, so keep the live sky radiance evaluation when |grav - 1| > 4%.
+	var need_sky_lum := use_lens and absf(grav - 1.0) <= 0.04 and postfx.band != Spectrum.VISIBLE_BAND \
 		and mode != Mode.MODEL and not map_open and RDU.available() and not _sky_lum.failed
+	var was_sky_lum := _sky_lum.enabled
 	_sky_lum.enabled = need_sky_lum
 	var want_comp := _scene_comp if need_sky_lum else null
 	if scene_cam.compositor != want_comp:
@@ -511,8 +521,8 @@ func prepare_frame(lens_params, t: float) -> void:
 	# background_temp reads it in the same frame.
 	if need_sky_lum:
 		_sky_lum.prepare(render_size)
-	else:
-		_sky_lum.dispatched = false
+	elif was_sky_lum:
+		RenderingServer.call_on_render_thread(_sky_lum.invalidate_rt)
 	sky_temp_mat.set_shader_parameter("u_use_sky_lum", need_sky_lum and _sky_lum.dispatched)
 	sky_temp_mat.set_shader_parameter("u_inv_beaming", 1.0 / (g2 * g2))
 	if use_lens and not map_open:
@@ -568,6 +578,10 @@ func _exit_tree() -> void:
 		RenderingServer.call_on_render_thread(_sky_lum.release_rt)
 	if sky_cache != null:
 		sky_cache.release()
+	if postfx != null:
+		postfx.release()
+	if lens != null:
+		lens.release()
 
 class LocalCoverage extends CompositorEffect:
 	var texture := RID()
@@ -661,6 +675,9 @@ class SkyLuminance extends CompositorEffect:
 		if not texture.is_valid() or _kernel == null or not _kernel.valid() or not _sampler.is_valid(): return
 		RDU.dispatch(_kernel, [RDU.u_sampled(0, _sampler, source), RDU.u_image(1, texture)], size.x, size.y)
 		dispatched = true
+
+	func invalidate_rt() -> void:
+		dispatched = false
 
 	func release_rt() -> void:
 		tex.texture_rd_rid = RID()

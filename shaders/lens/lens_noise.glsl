@@ -2,8 +2,8 @@
 #version 450
 // One-shot 64^3 periodic two-octave smoothstep fBm volume for the volumetric
 // accretion disc (period 16 coarse cells, 32 fine cells; 4 texels/coarse cell,
-// 2 texels/fine cell). Hardware trilinear sampling replaces smoothstep ALU and
-// halves 3D texture fetches while keeping the 256 KB volume L2-resident on Apple Silicon.
+// 2 texels/fine cell). Hardware trilinear filtering evaluates both octaves in
+// one fetch while keeping the 256 KB volume L2-resident on Apple Silicon.
 layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
 layout(r8, set = 0, binding = 0) uniform restrict writeonly image3D gNoise;
 

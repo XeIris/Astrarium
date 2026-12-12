@@ -352,7 +352,7 @@ func _set_ground_uniforms() -> void:
 	var grids: Array = relief.grids
 	_near_h_tex = _height_texture(grids[0])
 	# Untucked far heights keep the bicubic normal and shadow march free of a 6 m step at the near seam.
-	_far_h_tex = _height_texture(grids[1], 0.0)
+	_far_h_tex = _height_texture(grids[1])
 	_mat.set_shader_parameter("uNearH", _near_h_tex)
 	_mat.set_shader_parameter("uFarH", _far_h_tex)
 	_mat.set_shader_parameter("uNearHalf", float(grids[0].half))
@@ -378,17 +378,10 @@ func _set_ground_uniforms() -> void:
 		_mat.set_shader_parameter("uHurst", HURST_DEFAULT)
 	_mat.set_shader_parameter("uAirless", 1.0 if climate.flight_atmosphere() == null else 0.0)
 
-# A grid's heights for the ground's shader, those within `near_half` tucked as terrain_mesh draws them.
-static func _height_texture(g: Dictionary, near_half := 0.0) -> ImageTexture:
+# A grid's heights for the ground's shader.
+static func _height_texture(g: Dictionary) -> ImageTexture:
 	var n: int = g.n
 	var h: PackedFloat32Array = g.h as PackedFloat32Array
-	if near_half > 0.0:
-		h = h.duplicate()
-		var half := float(g.half)
-		var step := 2.0 * half / (n - 1)
-		for j in n:
-			for i in n:
-				if absf(-half + i * step) < near_half and absf(-half + j * step) < near_half: h[j * n + i] -= SiteScene.TUCK
 	var img := Image.create_from_data(n, n, false, Image.FORMAT_RF, h.to_byte_array())
 	return ImageTexture.create_from_image(img)
 
@@ -484,7 +477,7 @@ func use_ocean(f: OceanField) -> void:
 # Heights for the shader's shoreline and shallows, from the far grid.
 func _set_depth_tex() -> void:
 	var far: Dictionary = relief.grids[1]
-	_depth_tex = _far_h_tex if _far_h_tex != null else _height_texture(far, 0.0)
+	_depth_tex = _far_h_tex if _far_h_tex != null else _height_texture(far)
 	_ocean_mat.set_shader_parameter("uHeights", _depth_tex)
 	_ocean_mat.set_shader_parameter("uHeightsHalf", float(far.half))
 
