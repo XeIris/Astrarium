@@ -338,6 +338,79 @@ func metalfx_coverage() -> void:
 				error += absf(alpha - upscaled.get_pixel(x, y).r)
 	check("MetalFX preserves mixed orbit coverage (%d samples)" % mixed, mixed > 40 and error / maxi(mixed, 1) < 0.03)
 
+func sky_lut_and_opaque_checks() -> void:
+	stage.set_metalfx("off", false)
+	use_quality("medium")
+	# Daytime pad (+30°): Sky LUT active, matches live march, and local-opaque skip triggers only when sky alpha == 1.
+	await on_pad(30.0)
+	await settle(6)
+	var pipe: RenderPipeline = stage.pipe
+	var lut_on := await capture()
+	var lut_active := RDU.available() and pipe._sky_lut_pass != null and pipe._sky_lut_pass.dispatched
+	check("daytime pad dispatches Sky LUT and engages local-opaque skip",
+		RDU.available() and lut_active and pipe._local_opaque)
+	if lut_active:
+		pipe.sky_lut_enabled = false
+		await settle(3)
+		var lut_off := await capture()
+		pipe.sky_lut_enabled = true
+		var diff := 0.0
+		var max_rgb := 0.0
+		var n := 0
+		for y in range(16, lut_on.get_height() / 2, 16):
+			for x in range(16, lut_on.get_width(), 16):
+				var ca := lut_on.get_pixel(x, y)
+				var cb := lut_off.get_pixel(x, y)
+				var d := maxf(absf(ca.r - cb.r), maxf(absf(ca.g - cb.g), absf(ca.b - cb.b)))
+				diff += d
+				max_rgb = maxf(max_rgb, d)
+				n += 1
+		var mean_diff := diff / maxf(float(n), 1.0)
+		check("Sky LUT matches live sky-dome march at +30° (mean RGB %.4f, max %.4f)" % [mean_diff, max_rgb],
+			mean_diff < 0.015 and max_rgb < 0.08)
+		# Low-sun (+4°) tests the Hillaire non-linear horizon mapping where gradients are steepest.
+		await on_pad(4.0)
+		await settle(6)
+		var low_on := await capture()
+		pipe.sky_lut_enabled = false
+		await settle(3)
+		var low_off := await capture()
+		pipe.sky_lut_enabled = true
+		var low_diff := 0.0
+		var low_max := 0.0
+		var low_n := 0
+		for y in range(16, low_on.get_height() / 2, 16):
+			for x in range(16, low_on.get_width(), 16):
+				var ca := low_on.get_pixel(x, y)
+				var cb := low_off.get_pixel(x, y)
+				var d := maxf(absf(ca.r - cb.r), maxf(absf(ca.g - cb.g), absf(ca.b - cb.b)))
+				low_diff += d
+				low_max = maxf(low_max, d)
+				low_n += 1
+		var low_mean := low_diff / maxf(float(low_n), 1.0)
+		check("Sky LUT matches live sky-dome march at +4° (mean RGB %.4f, max %.4f)" % [low_mean, low_max],
+			low_mean < 0.02 and low_max < 0.10)
+		# Switching to a new sky material while inactive then activating must still bind LUT textures.
+		var fresh_mat := ShaderMaterial.new()
+		fresh_mat.shader = stage.flight.local.sky_mat.shader
+		fresh_mat.set_shader_parameter("uPhysical", 1.0)
+		fresh_mat.set_shader_parameter("uHasAir", 1.0)
+		fresh_mat.set_shader_parameter("uMS", stage.flight.local.sky_mat.get_shader_parameter("uMS"))
+		pipe.prepare_sky_lut(fresh_mat, false)
+		pipe.prepare_sky_lut(fresh_mat, true)
+		check("Sky LUT binds textures when activating a material first seen inactive",
+			fresh_mat.get_shader_parameter("uSkyLut0") == pipe._sky_lut_pass.lut0
+			and fresh_mat.get_shader_parameter("uSkyLut1") == pipe._sky_lut_pass.lut1
+			and fresh_mat.get_shader_parameter("uSkyLutTv") == pipe._sky_lut_pass.tv)
+		pipe.prepare_sky_lut(stage.flight.local.sky_mat, true)
+	# Twilight pad (-8°): local-opaque must stay off so stars remain visible through the sky.
+	await on_pad(-8.0)
+	await settle(4)
+	check("twilight pad keeps background stars active (local_opaque=false)", not pipe._local_opaque)
+	# Airless Moon: local-opaque must stay off.
+	await flight_in("solar", {"mode": "orbit", "alt": 100e3, "inc": 0.0, "phase": 0.0, "body": "Moon"})
+	check("airless Moon keeps background stars active (local_opaque=false)", not pipe._local_opaque)
+
 func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("dump="): dump = a.substr(5)
@@ -366,6 +439,7 @@ func _ready() -> void:
 		await pad(q)
 		await orbit(q)
 	await metalfx_coverage()
+	await sky_lut_and_opaque_checks()
 	for error in logger.take():
 		failures += 1
 		printerr("FLIGHTLIGHTCHECK ENGINE ", error)

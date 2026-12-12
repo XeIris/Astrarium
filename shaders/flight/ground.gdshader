@@ -131,13 +131,14 @@ float bayer4(vec2 c) {
 
 void fragment() {
 	vec2 gp = vWorld.xz - uAnchor;     // planet-fixed: see the header
+	vec3 Nrm = normalize(vec3(vWorld.x, vWorld.y + uRadius, vWorld.z));
 	vec3 col;
 	float water_frac = 0.0;
 	float relief = 0.0;
 	if (uGeoReady > 0.5) {
 		// The ground patch is a tangent sheet. Convert each point back to a
 		// direction on the real sphere, then into the NASA map's lat/lon frame.
-		vec3 geo = normalize(uGeoFrame * normalize(vec3(vWorld.x, vWorld.y + uRadius, vWorld.z)));
+		vec3 geo = normalize(uGeoFrame * Nrm);
 		vec2 mapUv = vec2(fract(atan(geo.z, geo.x) / 6.2831853 + 0.5),
 		                  asin(clamp(geo.y, -1.0, 1.0)) / 3.14159265 + 0.5);
 		// three samples with flipY: v = 0 is the image's BOTTOM row
@@ -148,33 +149,43 @@ void fragment() {
 		// averages back to it, faded on the pixel footprint (fwidth).
 		float fp = length(fwidth(gp));                              // metres per pixel here
 		float texel = length(fwidth(mapUv * vec2(4096.0, 2048.0))); // map texels per pixel
-		// COASTS: the mask's half-way contour, pushed a texel's worth by fractal noise and
-		// cut as sharply as the pixel allows.
-		float wig = (fbm(gp * (1.0 / 2600.0) + vec2(3.1, 7.7)) - 0.5) * 0.55
-			+ (fbm(gp * (1.0 / 420.0) + vec2(9.2, 1.3)) - 0.5) * 0.30 * (1.0 - smoothstep(60.0, 300.0, fp));
-		float k = clamp(texel * 0.5, 0.035, 0.5);
-		float land = smoothstep(0.5 - k, 0.5 + k, mask + wig * (1.0 - smoothstep(0.6, 2.0, texel)));
-		// A dry world's map is all land, whatever the coast's noise does near one texel a pixel.
-		land = max(land, uDryMap);
-		// Keep the actual reclaimed/graded launch parcel above water.
-		land = max(land, 1.0 - smoothstep(700.0, 1800.0, distance(vWorld.xz, uPadLocal)));
+		float from_pad = distance(vWorld.xz, uPadLocal);
+		float pad_land = 1.0 - smoothstep(700.0, 1800.0, from_pad);
+		float land = max(uDryMap, pad_land);
+		if (land < 1.0) {
+			// COASTS: the mask's half-way contour, pushed a texel's worth by fractal noise and
+			// cut as sharply as the pixel allows.
+			float wig_w = 1.0 - smoothstep(0.6, 2.0, texel);
+			float wig = 0.0;
+			if (wig_w > 0.0) {
+				wig = (fbm(gp * (1.0 / 2600.0) + vec2(3.1, 7.7)) - 0.5) * 0.55;
+				float fw = 1.0 - smoothstep(60.0, 300.0, fp);
+				if (fw > 0.0) wig += (fbm(gp * (1.0 / 420.0) + vec2(9.2, 1.3)) - 0.5) * 0.30 * fw;
+			}
+			float k = clamp(texel * 0.5, 0.035, 0.5);
+			land = max(land, smoothstep(0.5 - k, 0.5 + k, mask + wig * wig_w));
+		}
 		// LAND: the map's colour broken up below a texel (brightness and dryness at two
-		// scales), faded by footprint.
-		float k2 = 1.0 - smoothstep(350.0, 1600.0, fp);
-		float k3 = 1.0 - smoothstep(40.0, 220.0, fp);
+		// scales), faded by footprint. Open-ocean pixels skip land detail fBm completely.
 		float d1 = fbm(gp * (1.0 / 9000.0) + vec2(5.3, 2.9));
-		float d2 = k2 > 0.0 ? fbm(gp * (1.0 / 1300.0) + vec2(1.7, 8.1)) : 0.5;
-		float d3 = k3 > 0.0 ? fbm(gp * (1.0 / 170.0) + vec2(6.6, 4.4)) : 0.5;
-		float lum = 1.0 + 0.30 * (d1 - 0.5) + 0.42 * (d2 - 0.5) * k2 + 0.30 * (d3 - 0.5) * k3;
-		float dry = smoothstep(0.52, 0.74, fbm(gp * (1.0 / 3800.0) + vec2(12.0, 3.0)));
-		float wood = k2 > 0.0 ? smoothstep(0.50, 0.72, fbm(gp * (1.0 / 1900.0) + vec2(2.0, 19.0))) * k2 : 0.0;
-		vec3 landCol = mapped * lum;
-		// Dry grass and woodland are Earth's.
-		landCol = mix(landCol, landCol * vec3(1.18, 1.06, 0.80) + vec3(0.015, 0.012, 0.0), dry * 0.55 * (1.0 - uDryMap));
-		landCol = mix(landCol, landCol * vec3(0.72, 0.84, 0.66), wood * 0.6 * (1.0 - uDryMap));
+		vec3 landCol = mapped;
+		if (land > 0.0) {
+			float k2 = 1.0 - smoothstep(350.0, 1600.0, fp);
+			float k3 = 1.0 - smoothstep(40.0, 220.0, fp);
+			float d2 = k2 > 0.0 ? fbm(gp * (1.0 / 1300.0) + vec2(1.7, 8.1)) : 0.5;
+			float d3 = k3 > 0.0 ? fbm(gp * (1.0 / 170.0) + vec2(6.6, 4.4)) : 0.5;
+			float lum = 1.0 + 0.30 * (d1 - 0.5) + 0.42 * (d2 - 0.5) * k2 + 0.30 * (d3 - 0.5) * k3;
+			landCol = mapped * lum;
+			// Dry grass and woodland are Earth's.
+			if (uDryMap < 1.0) {
+				float dry = smoothstep(0.52, 0.74, fbm(gp * (1.0 / 3800.0) + vec2(12.0, 3.0)));
+				float wood = k2 > 0.0 ? smoothstep(0.50, 0.72, fbm(gp * (1.0 / 1900.0) + vec2(2.0, 19.0))) * k2 : 0.0;
+				landCol = mix(landCol, landCol * vec3(1.18, 1.06, 0.80) + vec3(0.015, 0.012, 0.0), dry * 0.55 * (1.0 - uDryMap));
+				landCol = mix(landCol, landCol * vec3(0.72, 0.84, 0.66), wood * 0.6 * (1.0 - uDryMap));
+			}
+		}
 		// Within a few kilometres of the pad, land cover at a scale the map knows
 		// nothing about takes over (land_cover).
-		float from_pad = distance(vWorld.xz, uPadLocal);
 		float parcel = (1.0 - smoothstep(1800.0, 5200.0, from_pad)) * uHasPad;
 		if (parcel > 0.0) {
 			float wetc;
@@ -193,10 +204,10 @@ void fragment() {
 		big += 0.40 * exp(-length(gp) / 7000.0) * uHasPad;
 		// Three detail scales, each fading where it would alias. The mid octave is what the
 		// eye reads the climb rate against.
-		float mid = fbm(gp * 0.0011);
-		float fine = fbm(gp * 0.02);
 		float midK = exp(-vDist / 9000.0);
 		float fineK = exp(-vDist / 900.0);
+		float mid = midK > 0.001 ? fbm(gp * 0.0011) : 0.5;
+		float fine = fineK > 0.001 ? fbm(gp * 0.02) : 0.5;
 		col = mix(uRock, uGround, clamp(big * 1.5 - 0.15, 0.0, 1.0));
 		col *= 0.72 + 0.30 * mix(0.5, mid, midK) + 0.34 * mix(0.5, fine, fineK);
 		if (uGeoReady < 0.5 && uOceans > 0.5 && big < uSeaLevel) {
@@ -222,10 +233,9 @@ void fragment() {
 		if (uMariaN > 0) {
 			// Metres in from the nearest shore of any cap, the coast pushed a few kilometres either way by
 			// noise, as the site's own survey of the coast is.
-			vec3 dir = normalize(vec3(vWorld.x, vWorld.y + uRadius, vWorld.z));
 			float inside = -1e9;
 			for (int i = 0; i < uMariaN; i++) {
-				inside = max(inside, (uMaria[i].w - acos(clamp(dot(dir, uMaria[i].xyz), -1.0, 1.0))) * uRadius);
+				inside = max(inside, (uMaria[i].w - acos(clamp(dot(Nrm, uMaria[i].xyz), -1.0, 1.0))) * uRadius);
 			}
 			inside += (fbm(gp * (1.0 / 9000.0) + vec2(4.4, 1.9)) - 0.5) * 6000.0
 				+ (fbm(gp * (1.0 / 900.0) + vec2(2.2, 6.1)) - 0.5) * 900.0 * (1.0 - smoothstep(2000.0, 20000.0, vDist));
@@ -240,21 +250,39 @@ void fragment() {
 	const float INV_PI = 0.3183099;
 	// The sun's height over this point's own horizon: from orbit the patch spans degrees
 	// of arc, and the terminator crosses it.
-	vec3 Nrm = normalize(vec3(vWorld.x, vWorld.y + uRadius, vWorld.z));
 	float ndl = clamp(dot(Nrm, uSunDir), -0.2, 1.0);
 	// CLOUD SHADOW: the layer's optical depth along the sun line, six samples between
 	// base and top. Diffuse sun and skylight still arrive under it.
 	float shade = 1.0;
 	if (uCloudCoverage > 0.0 && ndl > 0.02) {
-		vec2 tb = cloud_sphere(vLocal, uSunDir, uCloudBase);
-		vec2 tt = cloud_sphere(vLocal, uSunDir, uCloudTop);
+		vec3 c_loc = vec3(vLocal.x, vLocal.y + uPlanetR, vLocal.z);
+		float lc = length(c_loc);
+		float cb = dot(c_loc, uSunDir);
+		vec2 tb = cloud_sphere_cb(lc, cb, uCloudBase);
+		vec2 tt = cloud_sphere_cb(lc, cb, uCloudTop);
 		float a0 = max(tb.y, 0.0);
 		float a1 = tt.y;
 		float ds = (a1 - a0) / float(uShadowSteps);
+		vec3 pp0 = uLocalToPlanet * c_loc;
+		vec3 sun_p = uLocalToPlanet * uSunDir;
+		vec3 q0 = pp0 + uCloudWind;
+		vec3 s0 = CLOUD_TURN * q0 * (1.0 / 6200.0);
+		vec3 s_sun = CLOUD_TURN * sun_p * (1.0 / 6200.0);
+		float base_r = uPlanetR + uCloudBase;
+		float inv_thick = 1.0 / (uCloudTop - uCloudBase);
 		float od = 0.0;
 		for (int i = 0; i < 6; i++) {
 			if (i >= uShadowSteps) break;
-			od += cloud_density(vLocal + uSunDir * (a0 + (float(i) + 0.5) * ds), false) * ds;
+			float t = a0 + (float(i) + 0.5) * ds;
+			vec3 pp = pp0 + sun_p * t;
+			float radius = length(pp);
+			float hf = (radius - base_r) * inv_thick;
+			if (hf > 0.0 && hf < 1.0) {
+				vec3 q = q0 + sun_p * t;
+				float cov = cloud_coverage_q(pp, q, radius);
+				if (cov > 0.0)
+					od += cloud_density_cov_s(q, s0 + s_sun * t, hf, 0.0, 0.0, cov) * ds;
+			}
 		}
 		// direct beam, or what diffuses through (two-stream, as the cloud pass)
 		shade = max(exp(-od), 1.0 / (1.0 + 0.11 * od));
@@ -283,7 +311,9 @@ void fragment() {
 		float a2 = 0.04;
 		float dd = nh * nh * (a2 - 1.0) + 1.0;
 		float D = a2 / (3.14159265 * dd * dd);
-		float F = 0.02 + 0.98 * pow(clamp(1.0 - dot(V, Hh), 0.0, 1.0), 5.0);
+		float f1 = clamp(1.0 - dot(V, Hh), 0.0, 1.0);
+		float f2 = f1 * f1;
+		float F = 0.02 + 0.98 * (f2 * f2 * f1);
 		col += vec3(1.0, 0.96, 0.9) * uSunTint * water_frac * F * D / (4.0 * nv) * uSunI * shade;
 	}
 

@@ -77,6 +77,9 @@ var _time := 0.0
 var _wind_t := Vector3.ZERO
 var _sea_acc := 99.0
 var _depth_tex: ImageTexture = null
+var _near_h_tex: ImageTexture = null
+var _far_h_tex: ImageTexture = null
+var _shadow_gpu: SurfaceShadowGPU = null
 
 func _init(view: LocalView, b: Body, where: PlanetPin, render_quality: String, run_seed: int, surveyed: SurfaceRelief = null) -> void:
 	SurfaceStats.count("site_init")
@@ -190,7 +193,12 @@ func dispose() -> void:
 		WorkerThreadPool.wait_for_task_completion(_task)
 		_task = -1
 	local.unplace(group)
-	if ocean_gpu != null: ocean_gpu.dispose()
+	if _shadow_gpu != null:
+		_shadow_gpu.dispose()
+		_shadow_gpu = null
+	if ocean_gpu != null:
+		ocean_gpu.dispose()
+		ocean_gpu = null
 	if _rain != null: local.unplace(_rain)
 	if is_instance_valid(group): group.queue_free()
 	SurfaceStats.count("site_dispose")
@@ -288,7 +296,7 @@ func _build_scene() -> void:
 		rm.set_shader_parameter("uRockB", SiteScene._lin(int(pal.b)).lerp(Vector3(lum, lum, lum), 0.38))
 		rm.set_shader_parameter("uSoil", SiteScene._lin(int(pal.soil)))
 		rm.set_shader_parameter("uFillTint", fill_tint())
-		for k in ["uNearH", "uFarH", "uNearHalf", "uFarHalf", "uRadius", "uTop", "uAirless"]:
+		for k in ["uNearH", "uFarH", "uNearVis", "uFarVis", "uShadowMap", "uNearHalf", "uFarHalf", "uRadius", "uTop", "uAirless"]:
 			rm.set_shader_parameter(k, _mat.get_shader_parameter(k))
 		group.add_child(rocks.node)
 	# The sea's own temperature, at its level here, not the mountain's.
@@ -342,15 +350,24 @@ func _set_dune_uniforms() -> void:
 # world's roughness below the grid, and whether a regolith lies under no air.
 func _set_ground_uniforms() -> void:
 	var grids: Array = relief.grids
-	_mat.set_shader_parameter("uNearH", _height_texture(grids[0]))
+	_near_h_tex = _height_texture(grids[0])
 	# Untucked far heights keep the bicubic normal and shadow march free of a 6 m step at the near seam.
-	_mat.set_shader_parameter("uFarH", _height_texture(grids[1], 0.0))
+	_far_h_tex = _height_texture(grids[1])
+	_mat.set_shader_parameter("uNearH", _near_h_tex)
+	_mat.set_shader_parameter("uFarH", _far_h_tex)
 	_mat.set_shader_parameter("uNearHalf", float(grids[0].half))
 	_mat.set_shader_parameter("uFarHalf", float(grids[1].half))
 	_mat.set_shader_parameter("uRadius", relief.radius_m)
 	var top := -INF
-	for v in (grids[1].h as PackedFloat32Array): top = maxf(top, v)
+	for g in grids:
+		for v in (g.h as PackedFloat32Array): top = maxf(top, v)
 	_mat.set_shader_parameter("uTop", top + 50.0)
+	if RDU.available():
+		_shadow_gpu = SurfaceShadowGPU.new(_near_h_tex, _far_h_tex, float(grids[0].half), float(grids[1].half), relief.radius_m, top + 50.0)
+		_mat.set_shader_parameter("uNearVis", _shadow_gpu.near_tex)
+		_mat.set_shader_parameter("uFarVis", _shadow_gpu.far_tex)
+	# Keep the inline march active until the first GPU dispatch populates both maps.
+	_mat.set_shader_parameter("uShadowMap", 0.0)
 	if relief.hurst > 0.0 and relief.stats.has("cell_roughness_m"):
 		_mat.set_shader_parameter("uRoughCell", float(relief.stats.cell_roughness_m))
 		_mat.set_shader_parameter("uCellM", float(relief.stats.cell_m))
@@ -361,15 +378,10 @@ func _set_ground_uniforms() -> void:
 		_mat.set_shader_parameter("uHurst", HURST_DEFAULT)
 	_mat.set_shader_parameter("uAirless", 1.0 if climate.flight_atmosphere() == null else 0.0)
 
-# A grid's heights for the ground's shader, those within `near_half` tucked as terrain_mesh draws them.
-static func _height_texture(g: Dictionary, near_half := 0.0) -> ImageTexture:
+# A grid's heights for the ground's shader.
+static func _height_texture(g: Dictionary) -> ImageTexture:
 	var n: int = g.n
-	var h: PackedFloat32Array = (g.h as PackedFloat32Array).duplicate()
-	var half := float(g.half)
-	var step := 2.0 * half / (n - 1)
-	for j in n:
-		for i in n:
-			if absf(-half + i * step) < near_half and absf(-half + j * step) < near_half: h[j * n + i] -= SiteScene.TUCK
+	var h: PackedFloat32Array = g.h as PackedFloat32Array
 	var img := Image.create_from_data(n, n, false, Image.FORMAT_RF, h.to_byte_array())
 	return ImageTexture.create_from_image(img)
 
@@ -465,13 +477,7 @@ func use_ocean(f: OceanField) -> void:
 # Heights for the shader's shoreline and shallows, from the far grid.
 func _set_depth_tex() -> void:
 	var far: Dictionary = relief.grids[1]
-	var n: int = far.n
-	var img := Image.create(n, n, false, Image.FORMAT_RF)
-	var h: PackedFloat32Array = far.h
-	for j in n:
-		for i in n:
-			img.set_pixel(i, j, Color(h[j * n + i], 0.0, 0.0))
-	_depth_tex = ImageTexture.create_from_image(img)
+	_depth_tex = _far_h_tex if _far_h_tex != null else _height_texture(far)
 	_ocean_mat.set_shader_parameter("uHeights", _depth_tex)
 	_ocean_mat.set_shader_parameter("uHeightsHalf", float(far.half))
 
@@ -571,12 +577,32 @@ func follow_eye(e: float, n: float, y: float) -> void:
 	if _mat != null: _mat.set_shader_parameter("uOver", maxf(over, 0.0))
 	if rocks != null: rocks.follow(e, n, over)
 
+# Without the cached map both materials march the grids themselves.
+func _drop_shadow_map() -> void:
+	_mat.set_shader_parameter("uShadowMap", 0.0)
+	_mat.set_shader_parameter("uNearVis", null)
+	_mat.set_shader_parameter("uFarVis", null)
+	if rocks != null and rocks.material != null:
+		rocks.material.set_shader_parameter("uShadowMap", 0.0)
+		rocks.material.set_shader_parameter("uNearVis", null)
+		rocks.material.set_shader_parameter("uFarVis", null)
+	_shadow_gpu.dispose()
+	_shadow_gpu = null
+
 ## The ground's light and air for this frame: `sun_l` in the site's frame, `eye_y` the eye's height in it.
 ## The flight pass's ground material supplies the air, as it does for the planet's patch.
 func light_terrain(sun_l: Vector3, eye_y: float, cover: float, sun_ang := 0.00465) -> void:
 	if _mat == null: return
+	var ang := maxf(sun_ang, 1e-4)
+	if _shadow_gpu != null:
+		if _shadow_gpu.failed: _drop_shadow_map()
+		else:
+			_shadow_gpu.update(sun_l, ang)
+			var use_map := 1.0 if _shadow_gpu.dispatched else 0.0
+			_mat.set_shader_parameter("uShadowMap", use_map)
+			if rocks != null and rocks.material != null: rocks.material.set_shader_parameter("uShadowMap", use_map)
 	_mat.set_shader_parameter("uSunDir", sun_l)
-	_mat.set_shader_parameter("uSunAng", maxf(sun_ang, 1e-4))
+	_mat.set_shader_parameter("uSunAng", ang)
 	_mat.set_shader_parameter("uEye", maxf(eye_y - patch_y, 1.0))
 	var gm := local.ground_mat
 	for p in ["uHaze", "uDensity", "uScaleH", "uHasAir"]:

@@ -19,6 +19,7 @@ func _init() -> void:
 	_field()
 	_one_wave()
 	_hydrostatics()
+	_floater_native_parity()
 	_capsule()
 	_winding()
 	_dynamics()
@@ -52,6 +53,38 @@ func _field() -> void:
 		t0 = Time.get_ticks_usec()
 		f.snapshot(37.25)
 		var snap_ms := (Time.get_ticks_usec() - t0) / 1000.0
+		if case[0] == "Earth, 10 m/s, open sea" and OceanField.native_available():
+			var nat_dx: Array = []
+			var nat_hy: Array = []
+			var nat_dz: Array = []
+			for c in OceanField.PHYSICS:
+				nat_dx.append(f.dx[c].duplicate())
+				nat_hy.append(f.hy[c].duplicate())
+				nat_dz.append(f.dz[c].duplicate())
+			f.use_native = false
+			f.t_snap = NAN
+			f.snapshot(37.25)
+			f.use_native = true
+			var exact_parity := true
+			var max_diff := 0.0
+			var off := 0.0
+			for c in OceanField.PHYSICS:
+				if f.dx[c].to_byte_array() != (nat_dx[c] as PackedFloat64Array).to_byte_array() \
+						or f.hy[c].to_byte_array() != (nat_hy[c] as PackedFloat64Array).to_byte_array() \
+						or f.dz[c].to_byte_array() != (nat_dz[c] as PackedFloat64Array).to_byte_array():
+					exact_parity = false
+				for i in f.hy[c].size():
+					max_diff = maxf(max_diff, maxf(absf(f.dx[c][i] - nat_dx[c][i]), maxf(absf(f.hy[c][i] - nat_hy[c][i]), absf(f.dz[c][i] - nat_dz[c][i]))))
+				off = maxf(off, maxf(NativeLibm.field_diff(f.dx[c], nat_dx[c]),
+					maxf(NativeLibm.field_diff(f.hy[c], nat_hy[c]), NativeLibm.field_diff(f.dz[c], nat_dz[c]))))
+			var differ := NativeLibm.differences(["sin", "cos"])
+			if differ.is_empty():
+				ok("%s: native snapshot matches GDScript bit-for-bit" % case[0], exact_parity,
+					"max diff %s m" % U.expo(max_diff, 1))
+			else:
+				ok("%s: native snapshot agrees with GDScript where the libms differ" % case[0], off < NativeLibm.TOL,
+					"max diff %s m, %s of each field's largest value (< %s); not bit for bit, as the library's libm differs from the engine's in %s" % [
+						U.expo(max_diff, 1), U.expo(off, 1), U.expo(NativeLibm.TOL, 0), ", ".join(differ)])
 		# On its lattice points a cascade's FFT is the direct sum over its modes exactly.
 		var worst := 0.0
 		for c in OceanField.PHYSICS:
@@ -104,9 +137,20 @@ func _one_wave() -> void:
 	for i in n:
 		var d := lam * i / n
 		if f.height_at(kx / k * d, kz / k * d) > 0.0: above += 1
+	var above_gd := above
+	if OceanField.native_available():
+		f.use_native = false
+		f.t_snap = NAN
+		f.snapshot(0.0)
+		f.use_native = true
+		above_gd = 0
+		for i in n:
+			var d := lam * i / n
+			if f.height_at(kx / k * d, kz / k * d) > 0.0: above_gd += 1
 	var want := (PI - 2.0 * 0.15) / TAU
-	ok("one wave's crest is narrower than its trough", absf(float(above) / n - want) < 0.01,
-		"above its mean over %s of its length; Lagrange's first order gives (π − 2ak)/2π = %s at ak 0.15" % [U.fixed(float(above) / n, 4), U.fixed(want, 4)])
+	ok("one wave's crest is narrower than its trough", absf(float(above) / n - want) < 0.01 and absf(float(above_gd) / n - want) < 0.01,
+		"above its mean over %s (gd %s) of its length; Lagrange's first order gives (π − 2ak)/2π = %s at ak 0.15" % [
+			U.fixed(float(above) / n, 4), U.fixed(float(above_gd) / n, 4), U.fixed(want, 4)])
 
 # A box hull: 8 corners, 12 outward-wound triangles, centred on the origin.
 static func _box(bx: float, by: float, bz: float) -> Dictionary:
@@ -147,6 +191,59 @@ func _hydrostatics() -> void:
 	var draft := 1.0 - g2.p[1]
 	ok("a box settles at its draft", absf(draft - m / (1025.0 * 12.0)) < 2e-3,
 		"%s m against m/ρA %s m, after a minute" % [U.fixed(draft, 4), U.fixed(m / (1025.0 * 12.0), 4)])
+
+func _floater_native_parity() -> void:
+	if not Floater._has_native(): return
+	var sea := Liquid.of("Earth")
+	var field := OceanField.new(9.81, 4000.0, sea, 7.0, 0.7, 6.0e5, 11)
+	var a := Capsule.floater(9.81, sea, 1.225)
+	var b := Capsule.floater(9.81, sea, 1.225)
+	b.use_native = false
+	for f: Floater in [a, b]:
+		Capsule.inflate(f, 0.5)
+		f.set_basis(Basis(Vector3(0.3, 0.2, 1.0).normalized(), 0.45))
+		f.p = PackedFloat64Array([0.4, 0.25, -0.3])
+		f.v = PackedFloat64Array([1.2, -3.5, -0.8])
+		f.w = PackedFloat64Array([0.4, -0.2, 0.6])
+		f.wind = PackedFloat64Array([5.0, 0.0, -3.0])
+		f.chute = {"at": PackedFloat64Array([0.0, Capsule.HEIGHT - Capsule.CG_Y, 0.0]), "area": Capsule.MAINS.area, "cd": Capsule.MAINS.Cd}
+		f.field = field
+	# Bit for bit only where the library and the engine share exp, log and pow.
+	var differ := NativeLibm.differences(["exp", "log", "pow"])
+	var why := "" if differ.is_empty() else "; not bit for bit, as the library's libm differs from the engine's in %s" % ", ".join(differ)
+	var la := a.loads(true)
+	var lb := b.loads(true)
+	if differ.is_empty():
+		var still_same := la.to_byte_array() == lb.to_byte_array() \
+			and PackedFloat64Array([a.displaced]).to_byte_array() == PackedFloat64Array([b.displaced]).to_byte_array() \
+			and a.wet == b.wet
+		ok("native floater matches GDScript bit-for-bit on still hydrostatics", still_same,
+			"bytes equal=%s" % str(still_same))
+	else:
+		var still_off := maxf(NativeLibm.field_diff(la, lb), NativeLibm.field_diff([a.displaced], [b.displaced]))
+		ok("native floater agrees with GDScript on still hydrostatics", still_off < NativeLibm.TOL and a.wet == b.wet,
+			"%s of the largest load (< %s)%s" % [U.expo(still_off, 1), U.expo(NativeLibm.TOL, 0), why])
+	a.advance(1.0)
+	b.advance(1.0)
+	a.chute = null
+	b.chute = null
+	a.advance(2.0)
+	b.advance(2.0)
+	if differ.is_empty():
+		var dyn_same := a.p.to_byte_array() == b.p.to_byte_array() \
+			and a.v.to_byte_array() == b.v.to_byte_array() \
+			and a.w.to_byte_array() == b.w.to_byte_array() \
+			and a.rot.to_byte_array() == b.rot.to_byte_array() \
+			and PackedFloat64Array([a.displaced, a.peak_accel]).to_byte_array() == PackedFloat64Array([b.displaced, b.peak_accel]).to_byte_array() \
+			and a.wet == b.wet
+		ok("native floater matches GDScript bit-for-bit over 240 wave/chute/radiation steps", dyn_same,
+			"bytes equal=%s" % str(dyn_same))
+	else:
+		var dyn_off := 0.0
+		for pair in [[a.p, b.p], [a.v, b.v], [a.w, b.w], [a.rot, b.rot], [[a.displaced], [b.displaced]], [[a.peak_accel], [b.peak_accel]]]:
+			dyn_off = maxf(dyn_off, NativeLibm.field_diff(pair[0], pair[1]))
+		ok("native floater agrees with GDScript over 240 wave/chute/radiation steps", dyn_off < NativeLibm.TOL and a.wet == b.wet,
+			"%s of each quantity's largest value (< %s)%s" % [U.expo(dyn_off, 1), U.expo(NativeLibm.TOL, 0), why])
 
 ## Still water: the height at which the CM, held at heel φ about z, floats, and the moment the water puts
 ## on it there about its centre of mass.

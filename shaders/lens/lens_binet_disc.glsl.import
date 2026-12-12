@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://bqxyw3nqswn0y"
+path="res://.godot/imported/lens_binet_disc.glsl-6d2f8442592303b1a88307964e4e35d0.res"
+
+[deps]
+
+source_file="res://shaders/lens/lens_binet_disc.glsl"
+dest_files=["res://.godot/imported/lens_binet_disc.glsl-6d2f8442592303b1a88307964e4e35d0.res"]
+
+[params]
+

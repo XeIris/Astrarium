@@ -78,6 +78,26 @@ func _init() -> void:
 	expect(itcz > sub + 0.15, "the ITCZ (%.2f) is not cloudier than the subtropics (%.2f)" % [itcz, sub])
 	f.coverage = 0.0
 	expect(f.density(Vector3(0.0, 0.0, f.radius + 3000.0)) == 0.0, "zero coverage still has cloud")
+	# Direct 90-point latitude quadrature verifies both cloud_global_z's Newton solver and cloud_z_table.
+	var prev_z := -INF
+	for cov: float in [0.005, 0.02, 0.05, 0.1, 0.25, 0.5, 0.75, 0.9, 0.95, 0.98, 0.995]:
+		var z_exact := Terrain.cloud_global_z(cov)
+		var z_tab := Terrain.cloud_z_table(cov)
+		var wsum := 0.0
+		var csum := 0.0
+		for i in 90:
+			var phi := -PI * 0.5 + (float(i) + 0.5) * (PI / 90.0)
+			var w := cos(phi)
+			wsum += w
+			csum += w * Terrain.normal_cdf(z_exact + Terrain.cloud_zonal_z(phi))
+		var mean_cov := csum / wsum
+		expect(absf(mean_cov - cov) < 1e-6, "cloud_global_z(%.3f) quadrature gave %.6f" % [cov, mean_cov])
+		expect(absf(z_tab - z_exact) < 5e-3, "cloud_z_table(%.3f) err %.5f" % [cov, absf(z_tab - z_exact)])
+		expect(z_exact > prev_z, "cloud_global_z not monotonic at %.3f" % cov)
+		prev_z = z_exact
+	expect(Terrain.cloud_global_z(0.0) == -8.0 and Terrain.cloud_global_z(1.0) == 8.0
+		and Terrain.cloud_z_table(0.0) == -8.0 and Terrain.cloud_z_table(1.0) == 8.0,
+		"cloud_global_z / cloud_z_table boundary saturation failed")
 	for m in failures: printerr("CLOUDCHECK FAIL " + m)
 	print("CLOUDCHECK DONE checks=%d failures=%d" % [checks, failures.size()])
 	quit(0 if failures.is_empty() else 1)

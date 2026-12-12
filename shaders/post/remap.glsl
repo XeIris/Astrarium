@@ -1,7 +1,7 @@
 #[compute]
 #version 450
 // SPECTRAL RE-IMAGING (derivation in sim/spectrum.gd's header).
-layout(local_size_x = 8, local_size_y = 8) in;
+layout(local_size_x = 8, local_size_y = 4) in;
 layout(set = 0, binding = 0) uniform sampler2D tSrc;
 layout(rgba16f, set = 0, binding = 1) uniform restrict writeonly image2D outImg;
 layout(push_constant, std430) uniform PC {
@@ -22,19 +22,17 @@ float estimateT(vec3 c){
 
 	// (x, lnT) knots: 1200 K … 40000 K
 	const int N = 7;
-	float xs[7]; float ts[7];
-	xs[0] = -9.00; ts[0] = 7.090;   //  1200 K
-	xs[1] = -6.40; ts[1] = 7.601;   //  2000 K
-	xs[2] = -1.851; ts[2] = 8.006;  //  3000 K
-	xs[3] = -0.223; ts[3] = 8.661;  //  5772 K
-	xs[4] =  0.516; ts[4] = 9.210;  // 10000 K
-	xs[5] =  0.883; ts[5] = 9.903;  // 20000 K
-	xs[6] =  1.142; ts[6] = 10.597; // 40000 K
+	const float xs[7] = float[7](-9.00, -6.40, -1.851, -0.223, 0.516, 0.883, 1.142);
+	const float ts[7] = float[7](7.090, 7.601,  8.006,  8.661, 9.210, 9.903, 10.597);
+	const float invDx[6] = float[6](
+		1.0 / (xs[1] - xs[0]), 1.0 / (xs[2] - xs[1]), 1.0 / (xs[3] - xs[2]),
+		1.0 / (xs[4] - xs[3]), 1.0 / (xs[5] - xs[4]), 1.0 / (xs[6] - xs[5])
+	);
 
-	if(x <= xs[0]) return exp(ts[0]);
+	if(x <= xs[0]) return 1200.0;
 	for(int i = 1; i < N; i++){
 		if(x <= xs[i]){
-			float f = (x - xs[i-1]) / max(xs[i] - xs[i-1], 1e-6);
+			float f = (x - xs[i-1]) * invDx[i-1];
 			// Capped below the fit's ceiling: genuinely hotter emitters publish their
 			// temperature, so only merely-blue pixels reach the top (and 40 000 K would make
 			// them blaze in the UV).
@@ -97,11 +95,11 @@ void main(){
 	// inferring T from the colour — which is exactly right for lit geometry.
 	float a = src.a;
 
+	float invLogMax = 1.0 / log(1.0 + 3.0 * pc.uStretch);
 	// SKY_ALPHA (0.995): already imaged in this band (sim/sky.gd), so only stretch and
 	// colour it.
 	if(a > 0.990 && a < 0.9985){
-		float sky = dot(c, vec3(0.2126, 0.7152, 0.0722));
-		float vs = log(1.0 + sky * pc.uStretch) / log(1.0 + 3.0 * pc.uStretch);
+		float vs = log(1.0 + lum * pc.uStretch) * invLogMax;
 		imageStore(outImg, p, vec4(palette(vs) * 1.55, 1.0));
 		return;
 	}
@@ -110,13 +108,13 @@ void main(){
 
 	// Luminance is only a coverage mask (the disc is drawn in a rescaled palette); the
 	// threshold keeps the sky's faint gradients from being amplified into a glow.
-	float cover = smoothstep(0.02, 0.25, lum) * clamp(lum / 1.2, 0.05, 1.2);
+	float cover = smoothstep(0.02, 0.25, lum) * clamp(lum * (1.0 / 1.2), 0.05, 1.2);
 	float band = cover * bandBrightness(T);
 
 	// Log stretch, anchored so full scale sits a little above the band's
 	// reference source — every astronomical image outside the visible is shown
 	// this way.
-	float v = log(1.0 + band * pc.uStretch) / log(1.0 + 3.0 * pc.uStretch);
+	float v = log(1.0 + band * pc.uStretch) * invLogMax;
 
 	imageStore(outImg, p, vec4(palette(v) * 1.55, 1.0));
 }

@@ -36,9 +36,9 @@ func shadow_edge(img: Image, dx: int, dy: int) -> float:
 	return INF
 
 # outer = 0 leaves no disc: with spin, the ISCO falls inside 3 r_s.
-func march(holes: Array, basis: Basis, fov: float, intensity := 0.0, outer := 0.0, time := 0.0) -> Array:
+func march(holes: Array, basis: Basis, fov: float, intensity := 0.0, outer := 0.0, time := 0.0, disc_temp := 0.5, disc_tpeak_phys := 1e7) -> Array:
 	lens.dispatch({"holes": holes, "basis": basis, "fov": fov, "aspect": 1.0, "time": time,
-		"disc_intensity": intensity, "disc_temp": 0.5, "disc_tpeak_phys": 1e7, "disc_outer": outer})
+		"disc_intensity": intensity, "disc_temp": disc_temp, "disc_tpeak_phys": disc_tpeak_phys, "disc_outer": outer})
 	await RenderingServer.frame_post_draw
 	RenderingServer.call_on_render_thread(read_pixels)
 	return await pixels_ready
@@ -125,6 +125,8 @@ func _ready() -> void:
 		check("horizon %s far ray escapes" % rs, images[0].get_pixel(384, 256).a == 1.0)
 		print("LENSCHECK WEAK rs=%s measured_rad=%s expected_rad=%s" % [rs, measured, expected])
 	await kerr_checks()
+	await binet_edge_checks()
+	await kerr_asymptotic_and_scale_checks()
 	await cache_checks()
 	await hole_count_checks()
 	lens.release()
@@ -229,9 +231,134 @@ func kerr_checks() -> void:
 		print("LENSCHECK DISC a=%s inner_px=%s shadow_px=%s" % [a, inner, shadow])
 		check("a=%s disc inner edge %s the shadow" % [a, "inside" if a > 0.0 else "outside"],
 			(inner < shadow - 3.0) if a > 0.0 else (inner >= shadow))
-		check("a=%s disc fields finite" % a, lit.all(func(im: Image):
-			for y in range(0, 512, 4):
-				for x in range(0, 512, 4):
-					var c := im.get_pixel(x, y)
-					if not (is_finite(c.r) and is_finite(c.g) and is_finite(c.b) and is_finite(c.a)): return false
-			return true))
+		check("a=%s disc fields finite" % a, all_finite(lit, 4))
+
+func all_finite(images: Array, step := 2) -> bool:
+	for im: Image in images:
+		for y in range(0, im.get_height(), step):
+			for x in range(0, im.get_width(), step):
+				var c := im.get_pixel(x, y)
+				if not (is_finite(c.r) and is_finite(c.g) and is_finite(c.b) and is_finite(c.a)):
+					return false
+	return true
+
+func binet_edge_checks() -> void:
+	# 1. Super-critical outward rays (anti-shadow cone): observer at R0 = 7 r_s looking away from hole.
+	var fov := deg_to_rad(60.0)
+	var f := tan(fov * 0.5)
+	var out_imgs := await march([{"pos": Vector3(0, 0, 7.0), "rs": 1.0}], Basis.IDENTITY, fov)
+	var px := 300
+	var py := 256
+	var ndc := Vector2((float(px) + 0.5) / 512.0 * 2.0 - 1.0, (1.0 - (float(py) + 0.5) / 512.0) * 2.0 - 1.0)
+	var rd := Vector3(ndc.x * f, ndc.y * f, -1.0).normalized()
+	var er := Vector3(0.0, 0.0, -1.0)
+	var cos_a := rd.dot(er)
+	var perp := rd - er * cos_a
+	var sin_a := perp.length()
+	var et := perp / sin_a
+	var u0 := 1.0 / 7.0
+	var du0 := -(cos_a / sin_a) * u0 * sqrt(1.0 - u0)
+	var inv_b2 := du0 * du0 + u0 * u0 * (1.0 - u0)
+	var phi_ref := 0.0
+	var du_step := u0 / 128.0
+	for k in 128:
+		var u := (float(k) + 0.5) * du_step
+		phi_ref += du_step / sqrt(inv_b2 - u * u * (1.0 - u))
+	var delta_ref := (er * cos(phi_ref) + et * sin(phi_ref)).normalized() - rd
+	var c_out: Color = out_imgs[1].get_pixel(px, py)
+	var delta_err := (Vector3(c_out.r, c_out.g, c_out.b) - delta_ref).length()
+	check("binet outward super-critical cone finite and escaping", all_finite(out_imgs, 2) and out_imgs[0].get_pixel(px, py).a == 1.0 and inv_b2 > 4.0 / 27.0)
+	check("binet outward super-critical deflection matches exact integral (err=%s)" % U.expo(delta_err, 2), delta_err < 1.5e-3)
+
+	# 2. Observer inside the photon sphere (R0 = 1.25 r_s, u0 = 0.8): inward rays capture, outward escape cone matches analytic barrier.
+	var wide_fov := deg_to_rad(150.0)
+	var in_fwd := await march([{"pos": Vector3(0, 0, -1.25), "rs": 1.0}], Basis.IDENTITY, wide_fov)
+	check("inside photon sphere forward hemisphere captured", all_finite(in_fwd, 2)
+		and in_fwd[0].get_pixel(256, 256).a == 0.0 and in_fwd[0].get_pixel(400, 256).a == 0.0)
+	var in_back := await march([{"pos": Vector3(0, 0, 1.25), "rs": 1.0}], Basis.IDENTITY, wide_fov)
+	var esc_r := INF
+	for x in range(256, 512):
+		if in_back[0].get_pixel(x, 256).a < 0.5:
+			esc_r = float(x - 256)
+			break
+	var sin_c := sqrt(27.0) * 0.5 * 0.8 * sqrt(1.0 - 0.8)
+	var expect_r := (sin_c / sqrt(1.0 - sin_c * sin_c)) * 256.0 / tan(wide_fov * 0.5)
+	check("inside photon sphere outward escape cone matches analytic radius (got=%s expect=%s)" % [esc_r, expect_r],
+		all_finite(in_back, 2) and in_back[0].get_pixel(256, 256).a == 1.0 and in_back[0].get_pixel(511, 256).a == 0.0 and absf(esc_r - expect_r) <= 2.0)
+
+	# 3. Exact radial center ray (sinA == 0) facing an equatorial foreground disc must shade smoothly with no center hole.
+	var dfov := deg_to_rad(50.0)
+	var df := tan(dfov * 0.5)
+	var ndc_c := Vector2((256.5 / 512.0) * 2.0 - 1.0, (1.0 - 256.5 / 512.0) * 2.0 - 1.0)
+	var rd_c := Vector3(ndc_c.x * df, ndc_c.y * df, -1.0).normalized()
+	var eq_imgs := await march([{"pos": rd_c * 15.0, "rs": 1.0}], Basis.IDENTITY, dfov, 1.0, 14.0)
+	var lum := func(c: Color) -> float: return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
+	var lc: float = lum.call(eq_imgs[0].get_pixel(256, 256))
+	var ln: float = lum.call(eq_imgs[0].get_pixel(257, 256))
+	check("binet exact radial foreground-disc pixel finite and bright (center=%s neighbor=%s)" % [U.fixed(lc, 3), U.fixed(ln, 3)],
+		all_finite(eq_imgs, 2) and lc > 0.05 and absf(lc - ln) <= 0.35 * maxf(lc, ln))
+
+	# 3b. Distant low-inclination radial ray (R0 = 60 r_s, 2°): height at R0 exceeds disc thickness
+	# but height at r_in..discOuter intersects the foreground disc — center pixel must not black out.
+	var dist_tilt := Basis.from_euler(Vector3(deg_to_rad(-2.0), 0.0, 0.0))
+	var dist_rd_c := (dist_tilt * rd_c).normalized()
+	var dist_imgs := await march([{"pos": dist_rd_c * 60.0, "rs": 1.0}], dist_tilt, dfov, 1.0, 14.0)
+	var dlc: float = lum.call(dist_imgs[0].get_pixel(256, 256))
+	var dln: float = lum.call(dist_imgs[0].get_pixel(257, 256))
+	check("binet distant low-inclination radial ray hits foreground disc (center=%s neighbor=%s)" % [U.fixed(dlc, 3), U.fixed(dln, 3)],
+		all_finite(dist_imgs, 2) and dlc > 0.05 and absf(dlc - dln) <= 0.35 * maxf(dlc, dln))
+
+	# 4. Low-inclination (2.5°) Binet Schwarzschild disc matches full 3D Kerr integrator at a* = 1e-4 (total + left/right).
+	var low_tilt := Basis.from_euler(Vector3(deg_to_rad(-2.5), 0.0, 0.0))
+	var low_cam := low_tilt * Vector3(0.0, 0.0, 20.0)
+	var binet_low := await march([{"pos": -low_cam, "rs": 1.0, "spin": 0.0}], low_tilt, dfov, 1.0, 14.0)
+	var full_low := await march([{"pos": -low_cam, "rs": 1.0, "spin": 1e-4}], low_tilt, dfov, 1.0, 14.0)
+	var l_bin := luminance_sum(binet_low[0], 0, 512)
+	var l_full := luminance_sum(full_low[0], 0, 512)
+	var l_bin_l := luminance_sum(binet_low[0], 0, 256)
+	var l_full_l := luminance_sum(full_low[0], 0, 256)
+	check("binet low-inclination disc matches 3D march (binet=%s full=%s left_ratio=%s)" % [
+		U.fixed(l_bin, 1), U.fixed(l_full, 1), U.fixed(l_bin_l / maxf(l_full_l, 1e-6), 3)],
+		all_finite(binet_low, 2) and l_bin > 0.0 and absf(l_bin / maxf(l_full, 1e-6) - 1.0) < 0.08
+		and absf(l_bin_l / maxf(l_full_l, 1e-6) - 1.0) < 0.08)
+
+	# 5. Stationary Schwarzschild Binet cache skips pass 1 and matches a full 2-pass rebuild bit for bit.
+	var tilt := Basis.from_euler(Vector3(deg_to_rad(-12.0), 0.0, 0.0))
+	var cam := tilt * Vector3(0.0, 0.0, 20.0)
+	var hole := [{"pos": -cam, "rs": 1.0, "spin": 0.0}]
+	var b0 := await march(hole, tilt, dfov, 1.0, 14.0, 0.0)
+	var b1 := await march(hole, tilt, dfov, 1.0, 14.0, 1.5)
+	check("binet stationary frame skips pass 1 and animates disc",
+		lens._was_binet and lens._binet_ray_skipped and b1[0].get_data() != b0[0].get_data())
+	await march(hole, Basis(Vector3.UP, 0.2) * tilt, dfov, 1.0, 14.0, 1.5)
+	var b1_full := await march(hole, tilt, dfov, 1.0, 14.0, 1.5)
+	check("binet cached disc pass matches full two-pass render",
+		b1_full[0].get_data() == b1[0].get_data() and b1_full[1].get_data() == b1[1].get_data())
+	var b2 := await march(hole, tilt, dfov, 1.0, 14.0, 1.5, 0.85, 3e7)
+	check("binet disc temperature edit skips pass 1 and updates disc",
+		lens._was_binet and lens._binet_ray_skipped and b2[0].get_data() != b1_full[0].get_data())
+
+func kerr_asymptotic_and_scale_checks() -> void:
+	# 1. Kerr asymptotic outgoing tail beyond escR = 40 r_s (a* = 0.998, R0 = 100 r_s, b ~ 45 r_s).
+	var fov := deg_to_rad(60.0)
+	var f := tan(fov * 0.5)
+	var k_far := await march([{"pos": Vector3(0, 0, -100.0), "rs": 1.0, "spin": 0.998}], Basis.IDENTITY, fov)
+	var px := 480
+	var py := 256
+	var ndc := Vector2((float(px) + 0.5) / 512.0 * 2.0 - 1.0, (1.0 - (float(py) + 0.5) / 512.0) * 2.0 - 1.0)
+	var rd := Vector3(ndc.x * f, ndc.y * f, -1.0).normalized()
+	var b_imp := 100.0 * Vector2(rd.x, rd.y).length()
+	var expect := (1.0 / b_imp) * (1.0 + sqrt(1.0 - pow(b_imp / 100.0, 2.0)))
+	var c: Color = k_far[1].get_pixel(px, py)
+	var got := Vector3(c.r, c.g, c.b).length()
+	check("kerr a=0.998 asymptotic tail bends inward accurately (got=%s expect=%s dx=%s)" % [U.expo(got, 3), U.expo(expect, 3), U.expo(c.r, 2)],
+		all_finite(k_far, 2) and c.r < 0.0 and absf(got - expect) <= expect * 0.05)
+
+	# 2. Kerr disc scale invariance at rs = 1e-7 (verifies scale-invariant slab entry and Boyer-Lindquist outer bound).
+	var side := Basis.from_euler(Vector3(deg_to_rad(-12.0), 0.0, 0.0))
+	var big := await march([{"pos": -(side * Vector3(0, 0, 30.0)), "rs": 1.0, "spin": 0.9}], side, deg_to_rad(40.0), 1.0, 8.0)
+	var small := await march([{"pos": -(side * Vector3(0, 0, 30.0 * 1e-7)), "rs": 1e-7, "spin": 0.9}], side, deg_to_rad(40.0), 1.0, 8.0)
+	var l_big := luminance_sum(big[0], 0, 512)
+	var l_small := luminance_sum(small[0], 0, 512)
+	check("kerr disc scale invariant at rs=1e-7 (rs1=%s rs1e-7=%s)" % [U.fixed(l_big, 1), U.fixed(l_small, 1)],
+		all_finite(small, 4) and l_big > 0.0 and absf(l_small / l_big - 1.0) < 0.03)

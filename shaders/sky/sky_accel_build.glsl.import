@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://bfsrv32w2o7pq"
+path="res://.godot/imported/sky_accel_build.glsl-fe1d00c851e4a7a47fd10d96c9c4c3f7.res"
+
+[deps]
+
+source_file="res://shaders/sky/sky_accel_build.glsl"
+dest_files=["res://.godot/imported/sky_accel_build.glsl-fe1d00c851e4a7a47fd10d96c9c4c3f7.res"]
+
+[params]
+

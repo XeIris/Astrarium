@@ -74,12 +74,18 @@ void fragment() {
 	float lat = asin(sinLat);
 	float a = abs(lat);
 	bool sea = hKm < uSeaKm;
-	if (uMapKind > 0.5 && uMapKind < 1.5)
-		sea = texture(uLandMask, vMapUv).r < 0.5 && uSeaKm > -2.0;
+	float mapLand = 0.0;
+	if (uMapKind > 0.5 && uMapKind < 1.5) {
+		mapLand = texture(uLandMask, vMapUv).r;
+		sea = mapLand < 0.5 && uSeaKm > -2.0;
+	}
 
 	// --- temperature, and therefore everything else
 	float alt = sea ? 0.0 : hKm - (uSeaKm > -30.0 ? uSeaKm : 0.0);
 	float T = surfaceTemp(sinLat, alt, uS2) + uSeason * sinLat * uDecl;
+	if (is_temp_pass(CAMERA_VISIBLE_LAYERS)) {
+		ALBEDO = vec3(temp_code(T), 0.0, 0.0);
+	} else {
 
 	// --- how wet. Interiors are dry (rain fell on the way in), lee slopes are dry. The
 	// upwind probe is coarse crust only, and the wind reverses near 30°. Both sides of
@@ -97,32 +103,33 @@ void fragment() {
 	// --- albedo
 	vec3 albedo;
 	float rough;
-	if (sea) {
-		float depth = clamp((uSeaKm - hKm) / max(uOceanDepth, 0.5), 0.0, 1.0);
-		// The ~130 m continental shelf: the brightest water, turquoise from orbit.
-		vec3 shelf = vec3(0.06, 0.26, 0.31);
-		vec3 abyss = vec3(0.014, 0.050, 0.135);
-		albedo = mix(shelf, abyss, sstep(0.02, 0.30, depth));
-		rough = 0.06;
+	if (uMapKind < 0.5) {
+		if (sea) {
+			float depth = clamp((uSeaKm - hKm) / max(uOceanDepth, 0.5), 0.0, 1.0);
+			// The ~130 m continental shelf: the brightest water, turquoise from orbit.
+			vec3 shelf = vec3(0.06, 0.26, 0.31);
+			vec3 abyss = vec3(0.014, 0.050, 0.135);
+			albedo = mix(shelf, abyss, sstep(0.02, 0.30, depth));
+			rough = 0.06;
+		} else {
+			// Bare ground: the body's own regolith, mottled.
+			vec3 rock = uRegolith * (0.72 + 0.55 * fbm(p * 9.0 + vec3(uSeed), 4));
+			// Mare basalt: a flooded impact basin is darker and flatter than the
+			// highlands around it, which is the Moon's entire two-tone face.
+			float mare = uCrater * sstep(0.56, 0.74, fbm(p * 1.7 + vec3(uSeed + 13.0), 4));
+			rock = mix(rock, rock * 0.42, mare);
+			// and the bright ray systems of the craters young enough to still
+			// have them
+			rock = mix(rock, rock * 1.7, uCrater * fresh * 0.45);
+			albedo = mix(rock, biome(T, P, rug), uBiota);
+			rough = mix(0.95, 0.6, rug);
+		}
 	} else {
-		// Bare ground: the body's own regolith, mottled.
-		vec3 rock = uRegolith * (0.72 + 0.55 * fbm(p * 9.0 + vec3(uSeed), 4));
-		// Mare basalt: a flooded impact basin is darker and flatter than the
-		// highlands around it, which is the Moon's entire two-tone face.
-		float mare = uCrater * sstep(0.56, 0.74, fbm(p * 1.7 + vec3(uSeed + 13.0), 4));
-		rock = mix(rock, rock * 0.42, mare);
-		// and the bright ray systems of the craters young enough to still
-		// have them
-		rock = mix(rock, rock * 1.7, uCrater * fresh * 0.45);
-		albedo = mix(rock, biome(T, P, rug), uBiota);
-		rough = mix(0.95, 0.6, rug);
-	}
-	if (uMapKind > 0.5) {
 		vec3 mapped = texture(uColorMap, vMapUv).rgb;
 		if (uMapKind < 1.5) {
 			// The source composite's deep ocean is near black; restore measured blue-water
 			// reflectance, keeping shallow colour and the mapped coast.
-			float land = texture(uLandMask, vMapUv).r;
+			float land = mapLand;
 			vec3 deep = vec3(0.018, 0.060, 0.155);
 			float shelf = sstep(0.025, 0.13, mapped.g);
 			vec3 water = mix(deep, max(mapped * 0.8, deep), shelf);
@@ -202,11 +209,6 @@ void fragment() {
 	// --- incandescent once it is truly scorching
 	lit += vec3(1.0, 0.28, 0.06) * pow(uScorch, 2.0) * 0.9;
 
-	// Publish the surface temperature to the temperature pass (a 288 K world is a 10 µm
-	// source in the IR band).
-	if (is_temp_pass(CAMERA_VISIBLE_LAYERS)) {
-		ALBEDO = vec3(temp_code(T), 0.0, 0.0);
-	} else {
-		ALBEDO = lit;
+	ALBEDO = lit;
 	}
 }

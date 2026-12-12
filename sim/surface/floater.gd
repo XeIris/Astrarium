@@ -57,12 +57,26 @@ var peak_accel := 0.0
 
 # The snap the probes' first sample is at, as a count of SNAPs: the times themselves do not compare exactly.
 var _probe_i := -0x7fffffff
+var _probe_gen := 0
 var _probe_t := PackedFloat64Array([-INF, -INF])
 var _probe_x0 := 0.0
 var _probe_z0 := 0.0
 var _probe_h: Array[PackedFloat64Array] = [PackedFloat64Array(), PackedFloat64Array()]
 var _probe_d: Array[PackedFloat64Array] = [PackedFloat64Array(), PackedFloat64Array()]
 var _acc := 0.0
+var use_native := true
+static var _native_state := -1
+var _native_buf := PackedFloat64Array()
+var _native_hull_offs := PackedInt32Array()
+var _native_hull_refs: Array = []
+var _native_hull_nv := PackedInt32Array()
+var _native_hull_nt := PackedInt32Array()
+var _native_probe_gen := -1
+
+static func _has_native() -> bool:
+	if _native_state < 0:
+		_native_state = 1 if (ClassDB.class_exists(&"NBodyKernel") and ClassDB.class_has_method(&"NBodyKernel", &"floater_loads")) else 0
+	return _native_state == 1
 
 func _init(gravity: float, liquid: Dictionary, air_density: float) -> void:
 	g = gravity
@@ -124,6 +138,7 @@ func _refresh_probes() -> void:
 		_sample(t0, 0)
 	_sample((snap + 1) * SNAP, 1)
 	_probe_i = snap
+	_probe_gen += 1
 	_probe_t[0] = t0; _probe_t[1] = t0 + SNAP
 
 func _sample(at: float, k: int) -> void:
@@ -141,6 +156,10 @@ func _sample(at: float, k: int) -> void:
 ## Force and torque about the centre of mass from the liquid and the air on every hull, site frame:
 ## [fx, fy, fz, tx, ty, tz]. `still` reads a flat, still sea at height 0 (the hydrostatics checks).
 func loads(still := false) -> PackedFloat64Array:
+	if use_native and _has_native():
+		var nat := _loads_native(still)
+		if nat.size() == 6:
+			return nat
 	var out := PackedFloat64Array([0, 0, 0, 0, 0, 0])
 	displaced = 0.0
 	wet = false
@@ -176,6 +195,97 @@ func loads(still := false) -> PackedFloat64Array:
 	if chute != null and not still:
 		_chute(out)
 	return out
+
+func _sync_native_hulls() -> void:
+	var nh := hulls.size()
+	var dirty := _native_buf.is_empty() or _native_hull_refs.size() != nh
+	if not dirty:
+		for hi in nh:
+			var h: Dictionary = hulls[hi]
+			if not is_same(h, _native_hull_refs[hi]) or (h.verts as PackedFloat64Array).size() != _native_hull_nv[hi] or (h.tris as PackedInt32Array).size() != _native_hull_nt[hi]:
+				dirty = true
+				break
+	if not dirty: return
+	_native_hull_refs.resize(nh)
+	_native_hull_offs.resize(nh)
+	_native_hull_nv.resize(nh)
+	_native_hull_nt.resize(nh)
+	var total := 198
+	for hi in nh:
+		var h: Dictionary = hulls[hi]
+		var bv: PackedFloat64Array = h.verts
+		var tr: PackedInt32Array = h.tris
+		var nv3 := (bv.size() / 3) * 3
+		var nt3 := (tr.size() / 3) * 3
+		_native_hull_refs[hi] = h
+		_native_hull_offs[hi] = total
+		_native_hull_nv[hi] = bv.size()
+		_native_hull_nt[hi] = tr.size()
+		total += 6 + nv3 + nt3
+	_native_buf.resize(total)
+	_native_buf[0] = float(total)
+	_native_buf[47] = float(nh)
+	for hi in nh:
+		var h: Dictionary = hulls[hi]
+		var bv: PackedFloat64Array = h.verts
+		var tr: PackedInt32Array = h.tris
+		var nv := bv.size() / 3
+		var nt := tr.size() / 3
+		var off := _native_hull_offs[hi]
+		_native_buf[off + 4] = float(nv)
+		_native_buf[off + 5] = float(nt)
+		var vo := off + 6
+		for i in nv * 3: _native_buf[vo + i] = bv[i]
+		var to := vo + nv * 3
+		for i in nt * 3: _native_buf[to + i] = float(tr[i])
+	_native_probe_gen = -1
+
+func _loads_native(still: bool) -> PackedFloat64Array:
+	_sync_native_hulls()
+	_native_buf[0] = float(_native_buf.size())
+	if not still and field != null:
+		for h in hulls:
+			if float(h.scale) > 0.0 and (h.verts as PackedFloat64Array).size() >= 3:
+				_refresh_probes()
+				break
+		if _native_probe_gen != _probe_gen:
+			_native_probe_gen = _probe_gen
+			_native_buf[18] = _probe_t[0]; _native_buf[19] = _probe_x0; _native_buf[20] = _probe_z0
+			var ph0 := _probe_h[0]; var ph1 := _probe_h[1]
+			for i in 25:
+				_native_buf[48 + i] = ph0[i]
+				_native_buf[73 + i] = ph1[i]
+			var pd0 := _probe_d[0]; var pd1 := _probe_d[1]
+			for i in 50:
+				_native_buf[98 + i] = pd0[i]
+				_native_buf[148 + i] = pd1[i]
+	_native_buf[9] = 1.0 if still else 0.0
+	_native_buf[10] = 1.0 if field != null else 0.0
+	_native_buf[11] = 1.0 if chute != null else 0.0
+	_native_buf[12] = g; _native_buf[13] = rho; _native_buf[14] = nu; _native_buf[15] = rho_air; _native_buf[16] = radiation_omega
+	_native_buf[17] = t
+	_native_buf[21] = p[0]; _native_buf[22] = p[1]; _native_buf[23] = p[2]
+	_native_buf[24] = v[0]; _native_buf[25] = v[1]; _native_buf[26] = v[2]
+	_native_buf[27] = w[0]; _native_buf[28] = w[1]; _native_buf[29] = w[2]
+	for i in 9: _native_buf[30 + i] = rot[i]
+	_native_buf[39] = wind[0]; _native_buf[40] = wind[1]; _native_buf[41] = wind[2]
+	if chute != null:
+		var at: PackedFloat64Array = chute.at
+		_native_buf[42] = at[0]; _native_buf[43] = at[1]; _native_buf[44] = at[2]
+		_native_buf[45] = float(chute.area); _native_buf[46] = float(chute.cd)
+	for hi in hulls.size():
+		var h: Dictionary = hulls[hi]
+		var off := _native_hull_offs[hi]
+		_native_buf[off] = float(h.scale)
+		_native_buf[off + 1] = float(h.get("ox", 0.0))
+		_native_buf[off + 2] = float(h.get("oy", 0.0))
+		_native_buf[off + 3] = float(h.get("oz", 0.0))
+	var res: PackedFloat64Array = ClassDB.class_call_static(&"NBodyKernel", &"floater_loads", _native_buf)
+	if res.size() < 9 or res[0] != 0.0:
+		return PackedFloat64Array()
+	displaced = res[7]
+	wet = res[8] != 0.0
+	return PackedFloat64Array([res[1], res[2], res[3], res[4], res[5], res[6]])
 
 # The parts of a triangle under the surface, as triangles of [x, y, z, depth] corners (relative to the centre of
 # mass), cut where the depth along each edge is zero.

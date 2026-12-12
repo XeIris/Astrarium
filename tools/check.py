@@ -56,6 +56,8 @@ CHANGED_RULES = (
     (("sim/voyager/*", "ui/voyager_*.gd", "assets/voyager/*", "model_sources/voyager.py",
       "tools/build_voyager.py", "tools/voyagercheck.*", "sim/flight/modelviewer.gd", "ui/hangar.gd"),
      ("voyagercheck", "_soak_check-voyager")),
+    (("sim/flight/modelviewer.gd", "sim/flight/craftassets.gd"),
+     ("_soak_check-model_viewer", "_leak_check", "dockingmissioncheck*")),
     (("sim/flight/docking_session.gd", "tools/dockingmissioncheck.*", "tools/dockingclearance.gd", "ui/hangar.gd", "ui/flight_console.gd",
       "ui/control_bindings.gd", "sim/flight/scenarios.gd", "sim/flight/endurance_craft.gd"), ("dockingmissioncheck*", "dockingscenarios", "dockingflightshots", "_soak_check-docking")),
     (("sim/flight/kerr_circular.gd", "sim/flight/spaceflight.gd", "sim/presets.gd"),
@@ -81,7 +83,8 @@ CHANGED_RULES = (
     (("project.godot", "main.gd", "core/*", "export_presets.cfg"), ("*",)),
     (("sim/physics.gd", "sim/nbody.gd", "sim/world.gd", "native/*"),
      ("galaxycheck", "encountercheck", "invariantcheck", "nbodycheck", "numericalcheck", "secularcheck", "sciencecheck", "savecheck", "sharedflightcheck-*",
-      "missioncheck-*", "accretion*", "sharedtimecheck", "transitioncheck", "realismcheck", "flightphysicscheck")),
+      "missioncheck-*", "accretion*", "sharedtimecheck", "transitioncheck", "realismcheck", "flightphysicscheck",
+      "oceancheck", "seacheck", "oceanlookcheck", "titancheck", "galaxylookcheck", "_shutdown_check")),
     (("sim/neighbours.gd", "sim/suns.gd"), ("neighbourcheck", "secularcheck", "realismcheck", "lookcheck")),
     # neighbourcheck builds one of its scenes from the Solar System preset.
     (("sim/presets.gd", "sim/derive.gd"), ("neighbourcheck",)),
@@ -103,13 +106,13 @@ CHANGED_RULES = (
     (("sim/surface/*", "shaders/surface/*", "shaders/observatory/site_terrain.gdshader", "sim/showcase.gd", "sim/planet_pin.gd", "sim/climate_look.gd",
       "sim/planet_elevation.gd", "assets/planet-relief/*", "sim/flight/localview.gd", "sim/observatory/site_scene.gd"),
      ("surfacecheck", "surfacepixelcheck*", "_soak_check-showcase", "_soak_check-surface", "groundcheck", "groundlookcheck", "seacheck", "traversecheck")),
-    (("shaders/surface/*", "tools/groundlookcheck.*", "sim/surface/surface_shadow.gd"), ("groundlookcheck",)),
+    (("shaders/surface/*", "tools/groundlookcheck.*", "sim/surface/surface_shadow.gd", "sim/surface/surface_shadow_gpu.gd"), ("groundlookcheck",)),
     # Getting about at a pin: the vehicles offered, their keys and the mouse, their clock and camera.
     (("sim/surface/traverse.gd", "sim/surface/surface_visit.gd", "sim/showcase.gd", "sim/surface/rover*.gd", "sim/surface/rotorcraft*.gd",
       "ui/drive_console.gd", "ui/mouse_prefs.gd", "ui/control_bindings.gd", "ui/hud.gd", "tools/traversecheck.*"), ("traversecheck", "hud*")),
     # The sea: its FFT field and liquids, what floats on it, and the GPU's half of it.
     (("sim/surface/ocean_field.gd", "sim/surface/surface_waves.gd", "sim/surface/liquid.gd", "sim/surface/floater.gd",
-      "sim/surface/capsule.gd", "tools/oceancheck.gd"), ("oceancheck", "seacheck", "oceanlookcheck")),
+      "sim/surface/capsule.gd", "tools/oceancheck.gd"), ("oceancheck", "seacheck", "oceanlookcheck", "titancheck")),
     # Titan's seas where they were mapped, and the capsule that floats on them.
     (("sim/stated_seas.gd", "sim/surface/time_capsule.gd"), ("oceancheck", "titancheck", "seacheck", "surfacecheck", "groundcheck")),
     (("sim/surface/ocean_gpu.gd", "shaders/surface/ocean_fft.glsl", "shaders/surface/water.gdshader", "tools/oceanlookcheck.*"),
@@ -164,17 +167,27 @@ CHANGED_RULES = (
      ("assetcheck", "craft-*")),
     (("sim/flight/launchsite.gd", "sim/flight/catchtower.gd", "model_sources/blender/launchpads.py"),
      ("padcheck", "flight-descent-shcatch*")),
+    (("render/lens_pass.gd", "shaders/lens/*"), ("accretioncheck",)),
     (("render/lens_pass.gd", "sim/brightstars.gd", "assets/sky/*", "tools/build_gaia.py"), ("realismcheck",)),
+    (("sim/brightstars.gd",), ("skycachecheck",)),
     # The Observatory: Earth's orientation, ΔT, sites, the date controls and the overlay.
     (("sim/observatory/*", "sim/timescales.gd", "sim/brightstars.gd", "assets/sky/*", "assets/sites/*", "sim/presets.gd",
       "shaders/observatory/*", "ui/site_picker.gd", "model_sources/blender/observatories.py",
       "tools/build_starcat.py", "tools/build_gaia.py", "tools/build_constellations.py", "tools/build_deltat.py",
       "tools/build_nutation.py", "tools/build_site_terrain.py"),
      ("observatorycheck", "observatorycheck-assets", "observatorystagecheck", "observatorylookcheck", "imagingcheck", "hud*", "_soak_check-observatory")),
-    # The Observatory's sky as drawn: the dome it shares with flight, and the markers.
-    (("shaders/flight/sky_dome.gdshader", "sim/marker.gd", "shaders/bodies/marker_point.gdshader", "sim/rocky_visual.gd",
+    # The Observatory's sky as drawn: the dome it shares with flight and surface, its LUT, and the markers.
+    (("shaders/flight/sky_dome.gdshader", "shaders/flight/sky_lut.glsl*", "render/sky_lut_pass.gd",
+      "render/pipeline.gd", "sim/marker.gd", "shaders/bodies/marker_point.gdshader", "sim/rocky_visual.gd",
       "sim/flight/localview.gd"),
      ("observatorylookcheck", "observatorystagecheck")),
+    (("shaders/flight/sky_dome.gdshader", "shaders/flight/sky_lut.glsl*", "render/sky_lut_pass.gd",
+      "shaders/flight/sun_disc.gdshader", "shaders/flight/lens_flare.gdshader", "render/pipeline.gd"),
+     ("flightlightcheck", "surfacepixelcheck*")),
+    # Shared RenderingDevice compute helpers affect every RD compute pass.
+    (("render/rd_util.gd",),
+     ("lenscheck", "skycachecheck", "oceanlookcheck", "groundlookcheck", "flightlightcheck",
+      "galaxylookcheck", "observatorylookcheck", "surfacepixelcheck*", "glowcheck")),
     # Picking and the selection reticle.
     (("core/orrery_camera.gd", "sim/marker.gd", "shaders/bodies/marker_point.gdshader"), ("cameracheck",)),
     (("ui/plate_view.gd", "sim/planetmaps.gd", "assets/planet-maps/*"), ("imagingcheck",)),
@@ -187,7 +200,8 @@ CHANGED_RULES = (
      ("lenscheck", "skycachecheck", "presetcheck", "hud*", "_soak_check-*", "_leak_check", "missioncheck-parity-*")),
     # How large a point source is drawn: the rule, its three users, and the bloom that spreads them.
     (("shaders/common/point_source.gdshaderinc", "shaders/sky/*", "shaders/bodies/marker_point.gdshader", "shaders/post/*",
-      "sim/marker.gd", "sim/brightstars.gd", "sim/sky.gd", "render/postfx.gd"), ("glowcheck",)),
+      "sim/marker.gd", "sim/brightstars.gd", "sim/sky.gd", "render/postfx.gd", "render/pipeline.gd", "render/sky_cache.gd"),
+     ("glowcheck",)),
     # The maps (ui/*, with the buttons it clicks), the Solar System it opens on, the flight it warps.
     (("sim/presets.gd", "sim/showcase.gd", "sim/flight/spaceflight.gd", "sim/flight/scenarios.gd", "tools/mapcheck.*"), ("mapcheck",)),
     (("ui/*",), ("hud*", "editorcheck", "compositioncheck", "structureinputcheck", "transitioncheck", "coursecheck", "_soak_check-*", "mapcheck")),
@@ -199,12 +213,15 @@ CHANGED_RULES = (
     (("sim/galaxy/gal_encounter.gd", "sim/galaxy/gal_live.gd", "sim/galaxy/gal_orbits.gd", "sim/galaxy/gal_eddington.gd",
       "sim/galaxy/gal_models.gd", "native/*", "tools/encounterlivecheck.gd"), ("encounterlivecheck",)),
     (("tools/galaxycheck.gd",), ("galaxycheck",)),
+    # Which libm calls a native twin shares with the engine decides bit-for-bit or a tolerance.
+    (("tools/native_libm.gd",), ("galaxycheck", "oceancheck")),
     (("tools/encountercheck.gd",), ("encountercheck",)),
     # galaxycheck also reads the Solar System sky's catalogues and its galactic frame.
     (("assets/sky/bsc5.bin", "assets/sky/gaia_g8.bin", "sim/brightstars.gd", "sim/sky.gd",
       "tools/build_gaia.py", "tools/build_starcat.py"), ("galaxycheck",)),
     (("tools/galaxylookcheck.gd", "tools/galaxylookcheck.tscn"), ("galaxylookcheck",)),
-    (("render/pipeline.gd", "render/postfx.gd", "shaders/post/compose.glsl", "shaders/post/local_coverage.glsl"),
+    (("render/pipeline.gd", "render/postfx.gd", "shaders/post/compose.glsl", "shaders/post/composite.glsl",
+      "shaders/post/remap.glsl", "shaders/post/local_coverage.glsl"),
      ("galaxylookcheck", "flightlightcheck")),
     (("tools/runtime_checks.gd",), ("_soak_check-*", "_leak_check", "_shutdown_check", "presetcheck")),
     (("tools/check.py",), ("check-selfcheck",)),
@@ -213,7 +230,7 @@ CHANGED_RULES = (
 )
 CHANGED_IGNORED = ("*.md", "docs/*", "web/*", "LICENSE*", ".github/*", "tools/evidence/*")
 # Selected beside CHANGED_RULES without covering the path: an unmapped file still selects `dev`.
-CHANGED_ALSO = ((("sim/*", "ui/*", "core/*", "render/*", "main.gd", "native/*"), ("rulecheck",)),)
+CHANGED_ALSO = ((("sim/*", "ui/*", "core/*", "render/*", "main.gd", "native/*", "shaders/*"), ("rulecheck",)),)
 CA_ERROR = re.compile(r'^ERROR: Condition "ret != noErr" is true\. Returning: ""\n'
                       r'\s+at: get_system_ca_certificates \(platform/macos/os_macos\.mm:\d+\)\n?', re.MULTILINE)
 # The CA diagnostic's first line, read before its `at:` line was written.
@@ -783,7 +800,7 @@ class Watcher:
         """The full logs read the way run_child judges them."""
         for path in self.paths:
             with contextlib.suppress(OSError):
-                text = path.read_text(errors="replace")
+                text = path.read_text(encoding="utf-8", errors="replace")
                 if self.allow_ca:
                     text = CA_ERROR.sub("", CA_PENDING.sub("", text))
                 if ENGINE_ERROR.search(text):
@@ -881,9 +898,9 @@ def run_child(check, output, index, options, guard, live):
         finally:
             restored = guard.remove(process.pid) if guarded else None
             live.pop(index, None)
-    raw = log.read_text(errors="replace")
+    raw = log.read_text(encoding="utf-8", errors="replace")
     text, ignored = CA_ERROR.subn("", raw) if options.allow_macos_ca_error else (raw, 0)
-    engine_text = engine_log.read_text(errors="replace") if engine_log and engine_log.exists() else ""
+    engine_text = engine_log.read_text(encoding="utf-8", errors="replace") if engine_log and engine_log.exists() else ""
     if options.allow_macos_ca_error:
         engine_text, engine_ignored = CA_ERROR.subn("", engine_text)
         ignored = max(ignored, engine_ignored)
@@ -1595,7 +1612,7 @@ def run_command(args, godot, expect, timeout):
 def show_output(path, head=20, tail=100, errors=20):
     """--run: the child's output, its middle left out past head + tail lines (the error
     lines in it are kept)."""
-    lines = Path(path).read_text(errors="replace").splitlines()
+    lines = Path(path).read_text(encoding="utf-8", errors="replace").splitlines()
     print(f"OUTPUT {len(lines)} lines, {path}", flush=True)
     if len(lines) <= head + tail + errors:
         shown = lines
@@ -1828,6 +1845,11 @@ def plan_checks(parser, options, output, report):
 
 
 if __name__ == "__main__":
+    # Godot writes UTF-8; a Windows console or redirected file may not encode it ("ρgV"), and
+    # a check's failing lines must still print rather than end the run.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="backslashreplace")
     try:
         sys.exit(main())
     except Interrupted as stop:

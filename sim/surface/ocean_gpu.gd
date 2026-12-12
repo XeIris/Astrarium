@@ -12,6 +12,7 @@ var field: OceanField
 var disp: Array[Texture2DRD] = []
 var deriv: Array[Texture2DRD] = []
 var ready := false
+var _disposed := false
 var _kernel: RDU.Kernel = null
 var _h0: Array[RID] = []
 var _wk: Array[RID] = []
@@ -19,7 +20,10 @@ var _fa: Array[RID] = []
 var _fb: Array[RID] = []
 var _disp: Array[RID] = []
 var _deriv: Array[RID] = []
+var _sets: Array[RID] = []
 var _read := {}
+var _ready_rt := false
+var _disposed_rt := false
 
 func _init(f: OceanField) -> void:
 	field = f
@@ -31,22 +35,24 @@ func _init(f: OceanField) -> void:
 
 ## Re-upload the amplitudes after OceanField.set_wind.
 func refill() -> void:
-	if not RDU.available(): return
+	if _disposed or not RDU.available(): return
 	RenderingServer.call_on_render_thread(_upload_rt.bind(_spectra()))
 
-## Run the cascades at site time `t`, `dt` since the last frame (for the foam's fading).
+## Run the cascades at site time `t`.
 func run(t: float, dt: float) -> void:
-	if not RDU.available(): return
+	if _disposed or not RDU.available(): return
 	RenderingServer.call_on_render_thread(_run_rt.bind(fmod(t, OceanField.PERIOD), dt))
 
 ## Read one cascade's (Dx, h, Dz, ∂Dx/∂z) back, for the checks: a PackedFloat32Array of N² × 4, or empty.
 func read_back(c: int) -> PackedFloat32Array:
-	if not RDU.available(): return PackedFloat32Array()
+	if _disposed or not RDU.available(): return PackedFloat32Array()
 	RenderingServer.call_on_render_thread(_read_rt.bind(c))
 	RenderingServer.force_sync()
 	return _read.get(c, PackedFloat32Array())
 
 func dispose() -> void:
+	if _disposed: return
+	_disposed = true
 	ready = false
 	if not RDU.available(): return
 	RenderingServer.call_on_render_thread(_free_rt)
@@ -82,51 +88,79 @@ static func _image(nn: int, fmt: int) -> RID:
 	return RDU.rd().texture_create(f, RDTextureView.new())
 
 func _init_rt(spectra: Array) -> void:
+	if _disposed_rt: return
 	_kernel = RDU.Kernel.new(SHADER)
 	if not _kernel.valid(): return
 	var f32 := RenderingDevice.DATA_FORMAT_R32G32B32A32_SFLOAT
 	for c in OceanField.CASCADES:
 		var nn := field.n[c]
-		_h0.append(_image(nn, f32)); _wk.append(_image(nn, f32))
-		_fa.append(_image(nn, f32)); _fb.append(_image(nn, f32))
-		_disp.append(_image(nn, f32)); _deriv.append(_image(nn, RDU.RGBA16F))
-		RDU.rd().texture_clear(_disp[c], Color(0, 0, 0, 0), 0, 1, 0, 1)
-		disp[c].texture_rd_rid = _disp[c]
-		deriv[c].texture_rd_rid = _deriv[c]
+		var r_h0 := _image(nn, f32); var r_wk := _image(nn, f32)
+		var r_fa := _image(nn, f32); var r_fb := _image(nn, f32)
+		var r_disp := _image(nn, f32); var r_deriv := _image(nn, RDU.RGBA16F)
+		_h0.append(r_h0); _wk.append(r_wk)
+		_fa.append(r_fa); _fb.append(r_fb)
+		_disp.append(r_disp); _deriv.append(r_deriv)
+		if not (r_h0.is_valid() and r_wk.is_valid() and r_fa.is_valid() and r_fb.is_valid() and r_disp.is_valid() and r_deriv.is_valid()):
+			_free_rt()
+			return
+		var uniforms: Array[RDUniform] = [RDU.u_image(0, r_h0), RDU.u_image(1, r_wk), RDU.u_image(2, r_fa),
+			RDU.u_image(3, r_fb), RDU.u_image(4, r_disp), RDU.u_image(5, r_deriv)]
+		var uset := RDU.rd().uniform_set_create(uniforms, _kernel.shader, 0)
+		_sets.append(uset)
+		if not uset.is_valid():
+			_free_rt()
+			return
+		RDU.rd().texture_clear(r_disp, Color(0, 0, 0, 0), 0, 1, 0, 1)
+		RDU.rd().texture_clear(r_deriv, Color(0, 0, 0, 0), 0, 1, 0, 1)
+		disp[c].texture_rd_rid = r_disp
+		deriv[c].texture_rd_rid = r_deriv
 	_upload_rt(spectra)
+	_ready_rt = true
 	ready = true
 
 func _upload_rt(spectra: Array) -> void:
-	if _h0.is_empty(): return
+	if _disposed_rt or _h0.is_empty(): return
 	for c in OceanField.CASCADES:
 		RDU.rd().texture_update(_h0[c], 0, spectra[c][0])
 		RDU.rd().texture_update(_wk[c], 0, spectra[c][1])
 
 func _run_rt(t: float, dt: float) -> void:
-	if not ready: return
+	if not _ready_rt or _disposed_rt: return
 	var dev := RDU.rd()
+	# Batch all 4 cascades into one compute list: 4 parallel pass-0 dispatches, 1 barrier, 4 parallel pass-1 dispatches.
+	var cl := dev.compute_list_begin()
+	dev.compute_list_bind_compute_pipeline(cl, _kernel.pipeline)
 	for c in OceanField.CASCADES:
 		var nn := field.n[c]
-		var uniforms: Array[RDUniform] = [RDU.u_image(0, _h0[c]), RDU.u_image(1, _wk[c]), RDU.u_image(2, _fa[c]),
-			RDU.u_image(3, _fb[c]), RDU.u_image(4, _disp[c]), RDU.u_image(5, _deriv[c])]
-		var us := UniformSetCacheRD.get_cache(_kernel.shader, 0, uniforms)
-		for mode in 4:
-			var push := RDU.pack([mode, nn, t, dt, 0.0, 0.0, 0.0, 0.0])
-			var cl := dev.compute_list_begin()
-			dev.compute_list_bind_compute_pipeline(cl, _kernel.pipeline)
-			dev.compute_list_bind_uniform_set(cl, us, 0)
-			dev.compute_list_set_push_constant(cl, push, push.size())
-			dev.compute_list_dispatch(cl, nn, 1, 1)
-			dev.compute_list_end()
+		var push := RDU.pack([0.0, float(nn), t, dt, 0.0, 0.0, 0.0, 0.0])
+		dev.compute_list_bind_uniform_set(cl, _sets[c], 0)
+		dev.compute_list_set_push_constant(cl, push, push.size())
+		dev.compute_list_dispatch(cl, nn, 1, 1)
+	dev.compute_list_add_barrier(cl)
+	for c in OceanField.CASCADES:
+		var nn := field.n[c]
+		var push := RDU.pack([1.0, float(nn), t, dt, 0.0, 0.0, 0.0, 0.0])
+		dev.compute_list_bind_uniform_set(cl, _sets[c], 0)
+		dev.compute_list_set_push_constant(cl, push, push.size())
+		dev.compute_list_dispatch(cl, nn, 1, 1)
+	dev.compute_list_end()
 
 func _read_rt(c: int) -> void:
-	if not ready: return
+	if not _ready_rt or _disposed_rt or c < 0 or c >= _disp.size(): return
 	_read[c] = RDU.rd().texture_get_data(_disp[c], 0).to_float32_array()
 
 func _free_rt() -> void:
+	_disposed_rt = true
+	_ready_rt = false
+	ready = false
+	_read.clear()
 	for c in disp.size():
 		disp[c].texture_rd_rid = RID()
 		deriv[c].texture_rd_rid = RID()
+	var dev := RDU.rd()
+	for r in _sets:
+		if r.is_valid() and dev.uniform_set_is_valid(r): dev.free_rid(r)
+	_sets.clear()
 	for list in [_h0, _wk, _fa, _fb, _disp, _deriv]:
 		for r in list: RDU.free_rid(r)
 		list.clear()

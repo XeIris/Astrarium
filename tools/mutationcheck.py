@@ -73,28 +73,32 @@ GALAXY = {
                            GALAXYCHECK, "the bar's force in the GDScript kernel only (the native one disagrees)"),
     "work-sign": ("sim/galaxy/gal_tracers.gd", "work[i] = w\n", "work[i] = -w\n",
                   GALAXYCHECK, "the work tally's sign"),
-    # Both of the CPU's copies: the fused arm sampler's and _dust_arm's.
+    # Both of the CPU's copies and the native baker's twin.
     "dust-arm-cutoff": ([("sim/galaxy/gal_visual.gd", "\t\tvar cut: float = exp(-pow((R - dust.rm) / dust.ra, 2.0)) if R > dust.rm else 1.0",
                           "\t\tvar cut: float = exp(-pow((R - dust.rm) / dust.ra, 2.0)) if R < dust.rm else 1.0"),
                          ("sim/galaxy/gal_visual.gd", "\n\tvar cut: float = exp(-pow((R - dust.rm) / dust.ra, 2.0)) if R > dust.rm else 1.0",
-                          "\n\tvar cut: float = exp(-pow((R - dust.rm) / dust.ra, 2.0)) if R < dust.rm else 1.0")],
+                          "\n\tvar cut: float = exp(-pow((R - dust.rm) / dust.ra, 2.0)) if R < dust.rm else 1.0"),
+                         ("native/gal_bake.c", "\t\tdouble cut = R > c->dust_rm ? exp(-pow((R - c->dust_rm) / c->dust_ra, 2.0)) : 1.0;",
+                          "\t\tdouble cut = R < c->dust_rm ? exp(-pow((R - c->dust_rm) / c->dust_ra, 2.0)) : 1.0;"),
+                         ("native/gal_bake.c", "\n\tdouble cut = R > c->dust_rm ? exp(-pow((R - c->dust_rm) / c->dust_ra, 2.0)) : 1.0;",
+                          "\n\tdouble cut = R < c->dust_rm ? exp(-pow((R - c->dust_rm) / c->dust_ra, 2.0)) : 1.0;")],
                         [GALAXYCHECK], "the dust arms cut off inside r_m rather than outside"),
     "young-normalisation": ("sim/galaxy/gal_visual.gd", "	young_k = _l_young / float(baked.integral)", "	young_k = _l_young / float(baked.integral) * 2.0",
                             GALAXYCHECK, "the young arms' brightness"),
     "glow-gain": ("shaders/galaxy/galaxy_glow.gdshaderinc", "vec3 col = (disc + sph * uSphereCol) * uGain;",
                   "vec3 col = (disc + sph * uSphereCol) * uGain * 1.1;", GALAXYLOOK, "the glow's brightness by 10 %"),
     "glow-midpoint-attenuation": ("shaders/galaxy/galaxy_glow.gdshaderinc",
-                                  "vec3 a = mix(trans * (vec3(1.0) - 0.5 * kc), (trans - t_next) / max(kc, vec3(1e-6)), step(vec3(1e-4), kc)) * len;",
-                                  "vec3 a = trans * exp(-0.5 * kc) * len;", GALAXYLOOK,
+                                  "vec3 a = mix(trans * (vec3(1.0) - 0.5 * kc), (trans - t_next) * inv_kc, step(vec3(1e-4), kc));",
+                                  "vec3 a = trans * exp(-0.5 * kc);", GALAXYLOOK,
                                   "a step's light attenuated at its midpoint, not by its mean over the step"),
-    "sphere-ignores-dust": ("shaders/galaxy/galaxy_glow.gdshaderinc", "\treturn mix(tv[i], tv[i + 1], x - float(i));",
-                            "\treturn 0.0;", GALAXYLOOK, "the spheroid's light inside the disc box unabsorbed"),
+    "sphere-ignores-dust": ("shaders/galaxy/galaxy_glow.gdshaderinc", "float tau_s = mix(tv[idx], tv[idx + 1], x - float(idx));",
+                            "float tau_s = 0.0;", GALAXYLOOK, "the spheroid's light inside the disc box unabsorbed"),
     "lattice-off-centre": ("sim/galaxy/gal_visual.gd", "var half := (SPAN - 1) / 2", "var half := (SPAN - 1) / 2 - 2",
                            GALAXYLOOK, "the star lattice not centred on the camera"),
     "star-flux-4pi": ("shaders/galaxy/galaxy_stars.gdshader", "float flux = ms.w * Y / (12.566371 * max(d * d, 1e-12));",
                       "float flux = ms.w * Y / (6.2831853 * max(d * d, 1e-12));", GALAXYLOOK, "a star's flux over 2π, not 4π"),
-    "glow-no-handover": ("shaders/galaxy/galaxy_glow.gdshaderinc", "float near = (t < uRes ? faint : 1.0) * step(uInner, t);",
-                         "float near = step(uInner, t);", GALAXYLOOK, "the disc's glow not giving up the drawn stars' light"),
+    "glow-no-handover": ("shaders/galaxy/galaxy_glow.gdshaderinc", "float near = (t < uRes ? faint : 1.0) * in_mask;",
+                         "float near = in_mask;", GALAXYLOOK, "the disc's glow not giving up the drawn stars' light"),
     "join-no-giving-up": ("shaders/galaxy/galaxy_glow.gdshaderinc", "col = max(col - uCatGain * cat_map(uv), vec3(0.0));",
                           "col = max(col - 0.0 * uCatGain * cat_map(uv), vec3(0.0));", GALAXYLOOK,
                           "the glow keeping the real far stars' light, so it is counted twice"),
@@ -128,10 +132,12 @@ GALAXY = {
                           GALAXYLOOK, "the glow's sampling stepping over a 20 pc dust ring"),
     "lanes-downstream": ("sim/galaxy/gal_visual.gd", "var beta := _arm_beta(i, ra)[0] - dtheta", "var beta := _arm_beta(i, ra)[0] + dtheta",
                          GALAXYCHECK, "M51's dust lanes downstream of their arms"),
-    "m51-old-disc-smooth": ("sim/galaxy/gal_visual.gd", "var cc := _contrast(R) - 1.0", "var cc := 0.0",
-                            GALAXYCHECK, "M51's old disc without its measured arm contrast"),
-    "m51-young-share": ("sim/galaxy/gal_visual.gd", "var fy := share * pres if mean > 1e-12 else 0.0", "var fy := pres if mean > 1e-12 else 0.0",
-                        GALAXYCHECK, "all of M51's young light gathered into the arms"),
+    "m51-old-disc-smooth": ([("sim/galaxy/gal_visual.gd", "var cc := _contrast(R) - 1.0", "var cc := 0.0"),
+                             ("native/gal_bake.c", "double cc = gb_contrast(c, R) - 1.0;", "double cc = 0.0;")],
+                            [GALAXYCHECK], "M51's old disc without its measured arm contrast"),
+    "m51-young-share": ([("sim/galaxy/gal_visual.gd", "var fy := share * pres if mean > 1e-12 else 0.0", "var fy := pres if mean > 1e-12 else 0.0"),
+                         ("native/gal_bake.c", "double fy = mean > 1e-12 ? gw->share * pres : 0.0;", "double fy = mean > 1e-12 ? pres : 0.0;")],
+                        [GALAXYCHECK], "all of M51's young light gathered into the arms"),
     "hii-dig-kept": ("sim/galaxy/gal_hii.gd", "var l_regions := l_all * (1.0 - float(spec.dig))", "var l_regions := l_all",
                      GALAXYCHECK, "the diffuse gas's Hα put in M51's H II regions"),
     "hii-unclustered": ("sim/galaxy/gal_hii.gd", "for c in maxi(_poisson(3.0, rng), 1):", "for c in 1:",
@@ -142,8 +148,9 @@ GALAXY = {
                             GALAXYCHECK, "M87's profile left dimmed by the Galaxy's dust"),
     "m87-halo-cut": ("sim/galaxy/gal_models.gd", "	var rmax := 3.0 * R[R.size() - 1]", "	var rmax := R[R.size() - 1]",
                      GALAXYCHECK, "M87's halo cut off at its last measured point"),
-    "lmc-bar-unsolved": ("sim/galaxy/gal_visual.gd", "	var f := 0.5 * (lo + hi)\n	for j in n:", "	var f := 0.0\n	for j in n:",
-                         GALAXYCHECK, "the LMC's bar given no light"),
+    "lmc-bar-unsolved": ([("sim/galaxy/gal_visual.gd", "	var f := 0.5 * (lo + hi)\n	for j in n:", "	var f := 0.0\n	for j in n:"),
+                          ("native/gal_bake.c", "\tdouble f = 0.5 * (lo + hi);\n\tfor (int j = 0; j < n; j++) {", "\tdouble f = 0.0;\n\tfor (int j = 0; j < n; j++) {")],
+                         [GALAXYCHECK], "the LMC's bar given no light"),
     "lmc-bar-sky-angle": ("sim/galaxy/gal_models.gd", "	return fposmod(atan2(-ca, cb), PI)", "	return deg_to_rad(float(spec.pa) - pa_deg)",
                           GALAXYCHECK, "the LMC's bar angle taken from the sky without deprojecting"),
     "ism-mean-kept": ("sim/galaxy/gal_ism.gd", "		ld += -b * n.x * n.x + 0.5 * log(1.0 + 2.0 * b)", "		ld += -b * n.x * n.x",
@@ -175,7 +182,7 @@ GALAXY = {
                             GALAXYCHECK, "the measured dust read mirrored in galactic longitude"),
     "local-dust-units": ("sim/galaxy/gal_local_dust.gd", "const TAU_PER_E := 2.67 / 1.0857 * 1000.0", "const TAU_PER_E := 2.8 / 1.0857 * 1000.0",
                          GALAXYCHECK, "the map's E taken to A_V at 2.8 rather than ZGR23's 2.67"),
-    "local-dust-shell-gpu": ("shaders/galaxy/gal_model.gdshaderinc", "texture(uLD, vec3(uv, float(k))).r", "texture(uLD, vec3(uv, float(k + 1))).r",
+    "local-dust-shell-gpu": ("shaders/galaxy/gal_model.gdshaderinc", "textureLod(uLD, vec3(uv, float(k)), 0.0).r", "textureLod(uLD, vec3(uv, float(k + 1)), 0.0).r",
                              GALAXYLOOK, "the shader reading each shell's density from the next shell out"),
     "local-dust-not-applied": ("sim/galaxy/gal_visual.gd", "			apply_local_dust(GalLocalDust.bake())", "			pass",
                                GALAXYCHECK, "the Milky Way built without the measured dust around the Sun"),
@@ -184,15 +191,16 @@ GALAXY = {
     "local-grid-mirrored": ("sim/galaxy/gal_local_dust.gd", "	var u := (s / (2.0 * half) + Vector3(0.5, 0.5, 0.5)) * Vector3(n) - Vector3(0.5, 0.5, 0.5)",
                             "	var u := (Vector3(s.x, s.y, -s.z) / (2.0 * half) + Vector3(0.5, 0.5, 0.5)) * Vector3(n) - Vector3(0.5, 0.5, 0.5)",
                             GALAXYCHECK, "the measured dust's grid read mirrored across the Galactic centre's line"),
-    "local-grid-point-read": ("shaders/galaxy/galaxy_glow.gdshaderinc", "gal_disc_sample(o + d * t, foot,",
-                              "gal_disc_sample(o + d * t, 0.0,", GALAXYLOOK, "the grid read at a point where a step stands for tens of pc"),
+    "local-grid-point-read": ([("shaders/galaxy/galaxy_glow.gdshaderinc", "float log2_foot = log2(max(foot, 1e-9));", "float log2_foot = -30.0;"),
+                               ("shaders/galaxy/galaxy_glow.gdshaderinc", "float g = gal_ld3(p, foot, wg);", "float g = gal_ld3(p, 0.0, wg);")],
+                              [GALAXYLOOK], "the grid read at a point where a step stands for tens of pc"),
     "local-grid-weight-sharp": ("sim/galaxy/gal_local_dust.gd", "	return 1.0 - smoothstep(BLEND.x - 0.5 * foot, BLEND.y + 0.5 * foot, r)",
                                 "	return 1.0 - smoothstep(BLEND.x, BLEND.y, r)", GALAXYLOOK,
                                 "the CPU's grid weight at a point, not as the glow's jittered steps give it on average"),
     "local-grid-log-read": ("sim/galaxy/gal_local_dust.gd", "		for c in rho.size(): rho[c] = lut[raw[at + c]]",
                             "		for c in rho.size(): rho[c] = lut[raw[at + c]] * 0.94", GALAXYCHECK, "the grid losing 6 % of its dust, as a read in ln ρ does"),
-    "dust-shares-overlap-gpu": ("shaders/galaxy/galaxy_glow.gdshaderinc", "		float kk = max(keep - wg, 0.0) * dk * gal_ism_dust(ism.x) + dg + rate;",
-                                "		float kk = keep * ((1.0 - wg) * dk * gal_ism_dust(ism.x) + dg) + rate;", GALAXYLOOK,
+    "dust-shares-overlap-gpu": ("shaders/galaxy/galaxy_glow.gdshaderinc", "		float kk = max(keep - wg, 0.0) * dk * ism_d + dg + rate;",
+                                "		float kk = keep * ((1.0 - wg) * dk * ism_d + dg) + rate;", GALAXYLOOK,
                                 "the shells' share taken from the grid's as well as the model's, as the fade lets the model back in"),
     "dust-shares-overlap": ("sim/galaxy/gal_local_dust.gd", "	return Vector3(maxf(1.0 - w_shell - w_grid, 0.0), w_shell, w_grid)",
                             "	return Vector3((1.0 - w_shell) * (1.0 - w_grid), w_shell, (1.0 - w_shell) * w_grid)", GALAXYCHECK,
@@ -203,8 +211,14 @@ GALAXY = {
     "ism-not-seen": ("sim/galaxy/gal_visual.gd", "	if pix > 0.0 and ism_ready and ism_enabled and t1 > t0 and outside:",
                      "	if pix > 0.0 and ism_ready and ism_enabled and t1 > t0 and outside and false:", GALAXYCHECK,
                      "the medium never applied to the CPU's march, as its check could not see"),
-    "m33-arms-smooth": ("sim/galaxy/gal_visual.gd", "	if thin_map.has(\"a2\"): share = _share_for_a2(img, sum, cnt, px)", "	if thin_map.has(\"a2\"): share = 0.0",
-                        GALAXYCHECK, "M33's young light not gathered into its arms"),
+    "m33-arms-smooth": ([("sim/galaxy/gal_visual.gd", "	if thin_map.has(\"a2\"): share = _share_for_a2(img, sum, cnt, px)", "	if thin_map.has(\"a2\"): share = 0.0"),
+                         ("native/gal_bake.c", "\t\tshare = kernel_clampd(c->thin_a2 / (acc / (double)denom_m), 0.0, 1.0);", "\t\tshare = 0.0;")],
+                        [GALAXYCHECK], "M33's young light not gathered into its arms"),
+    "ism-bandpass-slope": ([("sim/galaxy/gal_ism.gd", "var g := pow(k, -4.0 / 3.0) if k >= BAND.x and k < BAND.y else 0.0",
+                             "var g := pow(k, 4.0 / 3.0) if k >= BAND.x and k < BAND.y else 0.0"),
+                            ("native/gal_ism_fft.c", "double g = (k >= lo_b && k < hi_b) ? pow(k, -4.0 / 3.0) : 0.0;",
+                             "double g = (k >= lo_b && k < hi_b) ? pow(k, 4.0 / 3.0) : 0.0;")],
+                           [GALAXYCHECK], "the ISM bandpass tilted blue (+4/3) instead of Kolmogorov (-4/3) in both kernels"),
     "orbits-no-friction": ("sim/galaxy/gal_orbits.gd", "	if friction: _friction(p, v, acc)", "	pass",
                            ENCOUNTERCHECK, "galaxies passing without dynamical friction"),
     "orbits-lnL-power": ("sim/galaxy/gal_orbits.gd", "float(lam[0]) * log(r / (float(lam[1]) * a[j]))", "pow(maxf(log(r / (float(lam[1]) * a[j])), 0.0), float(lam[0]))",
@@ -217,6 +231,8 @@ GALAXY = {
                           ENCOUNTERCHECK, "a halo's speeds set without the disc's pull"),
     "live-open-wide": ("sim/galaxy/gal_live.gd", "	var ropen := 2.0 * half / _theta + sqrt(dx * dx + dy * dy + dz * dz)", "	var ropen := 2.0 * half / _theta",
                        ENCOUNTERCHECK, "the GDScript tree opening cells without the centre-of-mass offset"),
+    "live-native-open-wide": ("native/galaxy_live.c", "	double ropen = 2.0 * half / theta + LV_SQRT(dx * dx + dy * dy + dz * dz);", "	double ropen = 2.0 * half / theta;",
+                              ENCOUNTERCHECK, "the native tree opening cells without the centre-of-mass offset"),
     "live-kick-whole": ("sim/galaxy/gal_live.gd", "	var h := 0.5 * step_dt\n", "	var h := step_dt\n",
                         ENCOUNTERCHECK, "the GDScript live kernel kicking a whole step each half"),
     "disc-no-drift": ("sim/galaxy/gal_encounter.gd", "	var vphi2 := v2 - sp * sp + sr * sr + drift", "	var vphi2 := v2",
@@ -286,9 +302,13 @@ CORE = {
                               ["force antisymmetry", "PSR B1913+16 periastron", "PSR B1913+16 native 1PN energy"]),
     "pn-potential-coefficient": (COEF, ["invariantcheck"], "the 1PN 4Φ term weighted 3, GDScript kernel",
                                  ["force antisymmetry", "PSR B1913+16 gd 1PN energy"]),
-    "pn-potential-coefficient-twin": (twin(COEF, [(NBODY, "double coef = -4.0 * pn_phi[i]", "double coef = -3.0 * pn_phi[i]")]),
+    "pn-potential-coefficient-twin": (twin(COEF, [(NBODY, "double coef = -4.0 * S[i].pn_phi", "double coef = -3.0 * S[i].pn_phi")]),
                                       ["invariantcheck", "sciencecheck"], "the 1PN 4Φ term weighted 3 in both kernels",
                                       ["Mercury's perihelion advances", "PSR B1913+16 periastron", "edu_mercury over 300 yr with 1PN on"]),
+    "energy-1pn-sign-twin": ([("native/nbody.c", "e1 += 0.375 * mass[i] * vi2 * vi2 + 0.5 * mass[i] * phi[i] * phi[i];",
+                               "e1 += -0.375 * mass[i] * vi2 * vi2 + 0.5 * mass[i] * phi[i] * phi[i];")],
+                             ["nbodycheck"], "the 1PN kinetic energy term reversed in the native energy kernel",
+                             ["energy_native"]),
     "yoshida-weight": (YOSHIDA, ["numericalcheck"], "a Yoshida weight rounded to 1.35, so the step falls to second order, GDScript kernel",
                        ["phase converges with halved step"]),
     "yoshida-weight-twin": (twin(YOSHIDA, [(NBODY, "static const double YOSHIDA_W1 = 1.3512071919596578;", "static const double YOSHIDA_W1 = 1.35;"),
@@ -340,9 +360,12 @@ CORE = {
     "ground-sun-unshadowed": ([("shaders/surface/ground.gdshader", "float vis = dot(LIGHT, vSunView) > 0.9999 ? vSunVis : 1.0;",
                                 "float vis = 1.0;")], ["groundlookcheck"],
                               "the ground's own shadows marched and then not applied to the Sun", ["darker than the lit ground beside it"]),
-    "ground-shadow-east-west": ([("shaders/surface/ground.gdshader", "vec2 horiz = vec2(-sun.x, sun.z);", "vec2 horiz = vec2(sun.x, sun.z);")],
+    "ground-shadow-east-west": ([("shaders/surface/surface_shadow.gdshaderinc", "vec2 horiz = vec2(-sun.x, sun.z);", "vec2 horiz = vec2(sun.x, sun.z);")],
                                 ["groundlookcheck"], "the ground's shadow march heading west where the Sun is east, its x running west",
-                                ["darker than the lit ground beside it"]),
+                                ["shadow map matches SurfaceShadow.visibility"]),
+    "binet-critical-barrier": ([("shaders/lens/lens_common.gdshaderinc", "#define LENS_CRIT_INVB2 (4.0 / 27.0)", "#define LENS_CRIT_INVB2 (5.0 / 27.0)")],
+                               ["lenscheck"], "Schwarzschild Binet photon-sphere barrier shifted off 4/27",
+                               ["outward escape cone"]),
     "rover-sinkage-exponent": ([("sim/surface/rover.gd", "2.0 / (2.0 * n + 1.0))", "1.0 / (2.0 * n + 1.0))")], ["rovercheck"],
                                "Bekker's rigid-wheel sinkage raised to 1/(2n+1), not 2/(2n+1)", ["they sink"]),
     "rover-traction-sign": ([("sim/surface/rover.gd", "return [signf(sl) * tau * shear_fraction(absf(sl) * L), sl]", "return [-signf(sl) * tau * shear_fraction(absf(sl) * L), sl]")],
@@ -352,18 +375,26 @@ CORE = {
     "rover-arm-elbow-sign": ([("sim/surface/rover_arm.gd", "var lift := atan2(d.y, horiz) + atan2(FOREARM * sin(elbow), UPPER + FOREARM * cos(elbow))",
                                "var lift := atan2(d.y, horiz) - atan2(FOREARM * sin(elbow), UPPER + FOREARM * cos(elbow))")], ["rovercheck"],
                              "the shoulder lifted for the elbow-down solution while the elbow bends up", ["the arm puts its turret where it is sent"]),
-    "ocean-choppy-sign": ([("sim/surface/ocean_field.gd", "ar[i] = -ux * Hi - uz * Hr", "ar[i] = ux * Hi + uz * Hr"),
-                           ("sim/surface/ocean_field.gd", "ai[i] = ux * Hr - uz * Hi", "ai[i] = -ux * Hr + uz * Hi")], ["oceancheck"],
+    "ocean-choppy-sign": (twin([("sim/surface/ocean_field.gd", "ar[i] = -ux * Hi - uz * Hr", "ar[i] = ux * Hi + uz * Hr"),
+                                ("sim/surface/ocean_field.gd", "ai[i] = ux * Hr - uz * Hi", "ai[i] = -ux * Hr + uz * Hi")],
+                               [("native/ocean_fft.c", "ar[i] = -ux * Hi - uz * Hr;", "ar[i] = ux * Hi + uz * Hr;"),
+                                ("native/ocean_fft.c", "ai[i] = ux * Hr - uz * Hi;", "ai[i] = -ux * Hr + uz * Hi;")]),
+                          ["oceancheck"],
                           "the water moved away from the crests, not towards them", ["one wave's crest is narrower"]),
-    "ocean-partner-mode": ([("sim/surface/ocean_field.gd", "var j := mz * nn + (nn - ix) % nn", "var j := iz * nn + (nn - ix) % nn")], ["oceancheck"],
+    "ocean-partner-mode": (twin([("sim/surface/ocean_field.gd", "var j := mz * nn + (nn - ix) % nn", "var j := iz * nn + (nn - ix) % nn")],
+                                [("native/ocean_fft.c", "int j = mz * nn + (nn - ix) % nn;", "int j = iz * nn + (nn - ix) % nn;")]),
+                           ["oceancheck"],
                            "a mode paired with the wrong −k, so the sea is not real", ["the FFT is the direct sum"]),
     "ocean-spreading-norm": ([("sim/surface/ocean_field.gd", "return beta / (2.0 * tanh(beta * PI)) / (c * c)", "return beta / tanh(beta * PI) / (c * c)")],
                              ["oceancheck"], "the directional spreading not normalised over a turn", ["the lattices hold the spectrum"]),
-    "floater-pressure-sign": ([("sim/surface/floater.gd", "var fmag := area * psum / 3.0", "var fmag := -area * psum / 3.0")], ["oceancheck"],
-                              "the water's pressure pulling a hull in rather than pushing it out", ["Archimedes on a box"]),
-    "floater-moment-sign": ([("sim/surface/floater.gd", "out[5] -= mx * uy - my * ux", "out[5] += mx * uy - my * ux")], ["oceancheck"],
-                            "the pressure's moment turned the wrong way", ["a box's righting moment"]),
-    "floater-radiation-sign": ([("sim/surface/floater.gd", "fd -= rho * g / radiation_omega * area * un", "fd += rho * g / radiation_omega * area * un")],
+    "floater-pressure-sign": (twin([("sim/surface/floater.gd", "var fmag := area * psum / 3.0", "var fmag := -area * psum / 3.0")],
+                                   [("native/floater_hydro.c", "double fmag = area * psum / 3.0;", "double fmag = -area * psum / 3.0;")]),
+                              ["oceancheck"], "the water's pressure pulling a hull in rather than pushing it out", ["Archimedes on a box"]),
+    "floater-moment-sign": (twin([("sim/surface/floater.gd", "out[5] -= mx * uy - my * ux", "out[5] += mx * uy - my * ux")],
+                                 [("native/floater_hydro.c", "out[5] -= mx * uy - my * ux;", "out[5] += mx * uy - my * ux;")]),
+                            ["oceancheck"], "the pressure's moment turned the wrong way", ["a box's righting moment"]),
+    "floater-radiation-sign": (twin([("sim/surface/floater.gd", "fd -= rho * g / radiation_omega * area * un", "fd += rho * g / radiation_omega * area * un")],
+                                    [("native/floater_hydro.c", "fd -= rho * g / rad_omega * area * un", "fd += rho * g / rad_omega * area * un")]),
                                ["oceancheck"], "waves a body makes feeding its motion instead of carrying it off", ["it comes to rest afloat"]),
     "rotor-inflow-factor": ([("sim/surface/rotorcraft.gd", "var f := lam - lc - ct / (2.0 * sqrt(s2))", "var f := lam - lc - ct / sqrt(s2)"),
                              ("sim/surface/rotorcraft.gd", "var df := 1.0 + ct * lam / (2.0 * pow(s2, 1.5))", "var df := 1.0 + ct * lam / pow(s2, 1.5)")],
@@ -498,20 +529,31 @@ def restore(saved, native):
     assert all((ROOT / p).read_bytes() == data for p, (data, _) in saved.items())
 
 
-def write_journal(saved, native):
+def write_journal(saved, native, glsl=()):
     JOURNAL.parent.mkdir(parents=True, exist_ok=True)
-    body = {"native": native, "files": {p: [base64.b64encode(data).decode(), mode] for p, (data, mode) in saved.items()}}
+    body = {"native": native, "glsl": list(glsl),
+            "files": {p: [base64.b64encode(data).decode(), mode] for p, (data, mode) in saved.items()}}
     tmp = JOURNAL.with_suffix(".tmp")
     tmp.write_text(json.dumps(body))
     os.replace(tmp, JOURNAL)
 
 
-def recover():
-    """Put back what a run killed mid-mutation left behind."""
+def recover(godot=None):
+    """Put back what a run killed mid-mutation left behind, including reimporting compute shaders."""
     if not JOURNAL.exists():
         return
     body = json.loads(JOURNAL.read_text())
     restore({p: (base64.b64decode(data), mode) for p, (data, mode) in body["files"].items()}, body["native"])
+    glsl = body.get("glsl") or _glsl_dependents(body["files"].keys())
+    if glsl:
+        if godot is None:
+            try:
+                godot = runner.godot_path(None)
+            except ValueError:
+                sys.exit(f"MUTATIONCHECK FAIL: interrupted run modified {', '.join(glsl)}; pass --godot to reimport")
+        err = _reimport_glsl(godot, glsl)
+        if err:
+            sys.exit(f"MUTATIONCHECK FAIL: recovery reimport failed: {err}")
     JOURNAL.unlink()
     print(f"MUTATIONCHECK RESTORED {', '.join(body['files'])}, left mutated by an interrupted run", flush=True)
 
@@ -552,11 +594,49 @@ def run_raw(godot, args):
     return r.returncode != 0 or not passed, [l.strip() for l in out.splitlines() if l.startswith("FAIL") or "ERROR" in l]
 
 
+def _glsl_dependents(paths):
+    """Every shaders/**/*.glsl in `paths` or transitively #including a path in `paths`."""
+    touched = set(paths)
+    if not any(p.endswith((".glsl", ".gdshaderinc")) for p in touched):
+        return []
+    inc_rx = re.compile(r'^\s*#include\s+"res://([^"]+)"', re.MULTILINE)
+    all_shaders = list((ROOT / "shaders").rglob("*.gdshaderinc")) + list((ROOT / "shaders").rglob("*.glsl"))
+    incs = {str(f.relative_to(ROOT)): set(inc_rx.findall(f.read_text(errors="replace"))) for f in all_shaders}
+    changed = set(touched)
+    grew = True
+    while grew:
+        grew = False
+        for rel, deps in incs.items():
+            if rel not in changed and deps & changed:
+                changed.add(rel)
+                grew = True
+    return sorted(p for p in changed if p.endswith(".glsl"))
+
+
+def _reimport_glsl(godot, glsl_paths):
+    if not glsl_paths:
+        return ""
+    imp = ROOT / ".godot/imported"
+    for p in glsl_paths:
+        name = Path(p).name
+        for cached in imp.glob(f"{name}-*"):
+            cached.unlink(missing_ok=True)
+    r = subprocess.run([godot, "--headless", "--path", str(ROOT), "--import", "--quit"],
+                       cwd=ROOT, capture_output=True, text=True, timeout=180)
+    out = r.stdout + r.stderr
+    bad = [l.strip() for l in out.splitlines() if "SHADER ERROR" in l or "ERROR:" in l]
+    if r.returncode != 0 or bad:
+        return bad[0] if bad else f"godot --import exited {r.returncode}"
+    return ""
+
+
 def trial(edits, checks, folder, godot, named, native=False):
-    """Apply `edits`, rebuild native/ if they touch it (or `native`), run `checks` and
-    restore. Returns [(check, rejected, failing lines)], or why nothing could run."""
+    """Apply `edits`, rebuild native/ if they touch it (or `native`), reimport affected
+    compute .glsl shaders, run `checks` and restore. Returns [(check, rejected, failing lines)],
+    or why nothing could run."""
     paths = list(dict.fromkeys(p for p, _, _ in edits))
     native = native or any(p.startswith("native/") for p in paths)
+    glsl = _glsl_dependents(paths)
     saved = snapshot(paths, native)
     texts = {p: saved[p][0].decode() for p in paths}
     for p, old, new in edits:
@@ -564,7 +644,7 @@ def trial(edits, checks, folder, godot, named, native=False):
             return f"STALE: the text to break is not in {p} exactly once"
         texts[p] = texts[p].replace(old, new)
     folder.mkdir(parents=True, exist_ok=True)
-    write_journal(saved, native)
+    write_journal(saved, native, glsl)
     try:
         for p in paths:
             put(ROOT / p, texts[p].encode())
@@ -573,10 +653,28 @@ def trial(edits, checks, folder, godot, named, native=False):
             if build.returncode != 0:
                 said = (build.stdout + build.stderr).strip().splitlines() or [f"exit {build.returncode}"]
                 return "BUILD FAILED: " + next((l for l in said if "error" in l), said[-1])
+        if glsl:
+            err = _reimport_glsl(godot, glsl)
+            if err:
+                return "BUILD FAILED: " + err
         return [(c, *(run_named(named[c], folder, i) if isinstance(c, str) else run_raw(godot, c))) for i, c in enumerate(checks)]
     finally:
-        restore(saved, native)
-        JOURNAL.unlink()
+        # Defer SIGTERM/SIGINT until restore and compute-shader reimport finish so .godot/imported stays clean.
+        pending = []
+        old_int = signal.signal(signal.SIGINT, lambda s, f: pending.append(s))
+        old_term = signal.signal(signal.SIGTERM, lambda s, f: pending.append(s))
+        try:
+            restore(saved, native)
+            if glsl:
+                err = _reimport_glsl(godot, glsl)
+                if err:
+                    raise RuntimeError(f"failed to reimport restored shaders ({', '.join(glsl)}): {err}")
+            JOURNAL.unlink()
+        finally:
+            signal.signal(signal.SIGINT, old_int)
+            signal.signal(signal.SIGTERM, old_term)
+        if pending:
+            raise KeyboardInterrupt
 
 
 def quoted(line):
@@ -597,18 +695,19 @@ def main():
     ap.add_argument("--list", action="store_true")
     a = ap.parse_args()
     signal.signal(signal.SIGTERM, interrupted)
-    recover()
     names = [n for part in (a.only.split(",") if a.only else list(GROUPS)) for n in GROUPS.get(part, [part])]
     unknown = [n for n in names if n not in TABLE]
     if unknown:
         sys.exit(f"MUTATIONCHECK FAIL: unknown mutation {', '.join(unknown)}")
     if a.list:
+        recover()
         for n in names: print(n, "-", normal(TABLE[n])[2], "(known miss)" if n in KNOWN_MISSES else "")
         return 0
     try:
         godot = runner.godot_path(a.godot)
     except ValueError:
         sys.exit("MUTATIONCHECK FAIL: no Godot; pass --godot")
+    recover(godot)
     OPTIONS.godot = godot
     output = a.log_dir.resolve() if a.log_dir else Path(tempfile.mkdtemp(prefix="astrarium-mutation-"))
     named = {}

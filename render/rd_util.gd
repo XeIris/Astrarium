@@ -74,6 +74,8 @@ class Kernel:
 	func release() -> void:
 		RDU.free_rid(pipeline)
 		RDU.free_rid(shader)
+		pipeline = RID()
+		shader = RID()
 
 static func u_image(binding: int, tex: RID) -> RDUniform:
 	var u := RDUniform.new()
@@ -107,22 +109,24 @@ static func pack(vals: Array) -> PackedByteArray:
 		f.append(0.0)
 	return f.to_byte_array()
 
-## Dispatch `k` over a w×h grid in 8×8 groups (every kernel here declares
-## local_size 8×8). `specialized` is an optional pipeline for the same shader.
-## Godot invalidates cached uniform sets when their dependent RIDs are freed.
+## Dispatch `k` over a w×h grid in `lx`×`ly` groups (default 8×8). `specialized`
+## is an optional pipeline for the same shader. Godot invalidates cached uniform
+## sets when their dependent RIDs are freed.
 static func dispatch(k: Kernel, uniforms: Array[RDUniform], w: int, h: int,
-		push := PackedByteArray(), specialized := RID()) -> void:
+		push := PackedByteArray(), specialized := RID(), lx := 8, ly := 8) -> void:
 	if not k.valid():
 		return
 	var dev := rd()
-	if profiling: dev.capture_timestamp("astrarium:start:" + k.path)
 	var us := UniformSetCacheRD.get_cache(k.shader, 0, uniforms) if cache_uniforms else dev.uniform_set_create(uniforms, k.shader, 0)
+	if not us.is_valid():
+		return
+	if profiling: dev.capture_timestamp("astrarium:start:" + k.path)
 	var cl := dev.compute_list_begin()
 	dev.compute_list_bind_compute_pipeline(cl, specialized if specialized.is_valid() else k.pipeline)
 	dev.compute_list_bind_uniform_set(cl, us, 0)
 	if push.size() > 0:
 		dev.compute_list_set_push_constant(cl, push, push.size())
-	dev.compute_list_dispatch(cl, (w + 7) / 8, (h + 7) / 8, 1)
+	dev.compute_list_dispatch(cl, (w + lx - 1) / lx, (h + ly - 1) / ly, 1)
 	dev.compute_list_end()
 	if not cache_uniforms: dev.free_rid(us)
 	if profiling: dev.capture_timestamp("astrarium:end:" + k.path)

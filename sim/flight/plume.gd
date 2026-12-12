@@ -136,6 +136,25 @@ static func smoke_noise() -> NoiseTexture3D:
 		_smoke_noise = LocalView._noise3d(64, 1187, FastNoiseLite.TYPE_PERLIN, 1.0 / 16.0, 3, false)
 	return _smoke_noise
 
+## 64³ repeating R8 lattice noise for plume.gdshader's Hermite trilinear value noise.
+static var _plume_noise: ImageTexture3D = null
+static func plume_noise() -> ImageTexture3D:
+	if _plume_noise == null:
+		const N := 64
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 314159
+		var imgs: Array[Image] = []
+		imgs.resize(N)
+		var slice := PackedByteArray()
+		slice.resize(N * N)
+		for z in N:
+			for i in N * N:
+				slice[i] = rng.randi() & 0xff
+			imgs[z] = Image.create_from_data(N, N, false, Image.FORMAT_R8, slice)
+		_plume_noise = ImageTexture3D.new()
+		_plume_noise.create(Image.FORMAT_R8, N, N, N, false, imgs)
+	return _plume_noise
+
 static func apply_smoke_light(m: ShaderMaterial) -> void:
 	m.set_shader_parameter("uSmokeNoise", smoke_noise())
 	m.set_shader_parameter("uSunDir", sun_local)
@@ -427,6 +446,7 @@ static func create_plume(propellant, exit_d: float, length_scale: float = 18.0,
 	fx.isp = float(engine.get("ispVac", 300.0)) if engine is Dictionary else 300.0
 	var m := ShaderMaterial.new()
 	m.shader = shader("plume")
+	m.set_shader_parameter("uNoise3D", plume_noise())
 	m.set_shader_parameter("uRe", exit_d * 0.5)
 	m.set_shader_parameter("uMach", float(look.get("mach", 3.6)))
 	m.set_shader_parameter("uSeed", seed * 13.7)
@@ -556,6 +576,7 @@ class EntryUnit extends RefCounted:
 	var s_mesh: Array[MeshInstance3D] = []
 	var s_pos := PackedVector3Array()
 	var s_nrm := PackedVector3Array()
+	var sampled := false
 	## This frame's stagnation flux, W/m², and the world direction it moves through the air.
 	var q := 0.0
 	var motion := Vector3.ZERO
@@ -639,14 +660,21 @@ class EntryGlow extends RefCounted:
 		n.root = root
 		n.size = maxf(size, 1.0)
 		n.nose_r = n.size * 0.25
+		var took_any := false
+		var all_donors_sampled := true
 		for u in units:
+			var donated := false
 			var keep: Array[MeshInstance3D] = []
 			for mi in u.meshes:
 				if mi == root or root.is_ancestor_of(mi):
 					n.meshes.append(mi)
+					donated = true
 					if mi.material_overlay == u.mats[0]: mi.material_overlay = null
 				else: keep.append(mi)
 			u.meshes = keep
+			if donated:
+				took_any = true
+				if not u.sampled: all_donors_sampled = false
 			var i := 0
 			while i < u.s_mesh.size():
 				var mi := u.s_mesh[i]
@@ -655,6 +683,7 @@ class EntryGlow extends RefCounted:
 					u.s_mesh.remove_at(i); u.s_pos.remove_at(i); u.s_nrm.remove_at(i)
 				else: i += 1
 			u.edge_t = 0.0
+		n.sampled = took_any and all_donors_sampled and not n.s_mesh.is_empty()
 		Plume._entry_unit_build(n, false)
 		units.append(n)
 
@@ -719,6 +748,9 @@ class EntryGlow extends RefCounted:
 	## direction the gas runs over it: a trailing edge or a heat shield's shoulder, not
 	## a leading edge, mid-belly or anything in the body's lee. Weighted by the flux.
 	func _find_edges(u: EntryUnit, m: Vector3) -> void:
+		if not u.sampled:
+			Plume._entry_sample(u)
+			u.sampled = true
 		u.edge_p.clear(); u.edge_cdf.clear()
 		u.shelter_img.fill(Color(NO_SHELTER, 0.0, 0.0))
 		var n := u.s_mesh.size()
@@ -883,7 +915,8 @@ static func _entry_unit_build(u: EntryUnit, collect: bool) -> void:
 		u.mats.append(m)
 	if collect:
 		_entry_skin(u.root, u.meshes)
-		_entry_sample(u)
+		# Defer triangle-CDF skin sampling until the unit actually experiences re-entry heating.
+		u.sampled = false
 	var n := EntryGlow.STREAKS
 	u.wake_mat = ShaderMaterial.new()
 	u.wake_mat.shader = shader("entry_wake")
@@ -929,6 +962,7 @@ static func _entry_sample(u: EntryUnit) -> void:
 	var surf: Array = []
 	var total := 0.0
 	for mi in u.meshes:
+		if not is_instance_valid(mi) or mi.mesh == null: continue
 		# Areas in the root's frame: the mesh's own times its scale squared.
 		var k2 := pow(absf(_rel(u.root, mi).basis.determinant()), 2.0 / 3.0)
 		for s in mi.mesh.get_surface_count():

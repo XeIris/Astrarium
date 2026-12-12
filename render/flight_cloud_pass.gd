@@ -16,6 +16,7 @@ const UNIFORM_BYTES := (28 + 2 + 4) * 16
 
 var color := Texture2DRD.new()
 var clip := Texture2DRD.new()
+var failed := false
 
 var _input := Vector2i.ZERO
 var _target := Vector2i.ZERO
@@ -28,6 +29,8 @@ var _march: RDU.Kernel
 var _values := PackedFloat32Array()
 var _noise: Array[Texture3D] = []
 var _planes := Vector2.ZERO
+var _set := RID()
+var _set_key: Array = []
 
 static func available() -> bool:
 	return RDU.available() and RenderingServer.get_current_rendering_method() == "forward_plus"
@@ -41,16 +44,24 @@ func prepare(mat: ShaderMaterial, viewport: SubViewport, camera: Camera3D) -> vo
 	var input := RenderPipeline.render_extent(viewport)
 	mat.set_shader_parameter("uCloudInputSize", input)
 	var values := PackedFloat32Array()
+	values.resize(34 * 4)
+	var idx := 0
 	for param in PARAMS:
 		var value: Variant = mat.get_shader_parameter(param)
-		if value is Basis:
+		if param == &"uLocalToPlanet":
+			# Always reserve 3 vec4 columns even if uLocalToPlanet has not been bound yet.
+			var b: Basis = value if value is Basis else Basis.IDENTITY
 			for i in 3:
-				var column: Vector3 = value[i]
-				values.append_array([column.x, column.y, column.z, 0.0])
+				var column: Vector3 = b[i]
+				values[idx] = column.x; values[idx + 1] = column.y; values[idx + 2] = column.z
+				idx += 4
 		elif value is Vector3:
-			values.append_array([value.x, value.y, value.z, 0.0])
+			var v := value as Vector3
+			values[idx] = v.x; values[idx + 1] = v.y; values[idx + 2] = v.z
+			idx += 4
 		else:
-			values.append_array([float(value), 0.0, 0.0, 0.0])
+			values[idx] = float(value) if value != null else 0.0
+			idx += 4
 	var noise: Array[Texture3D] = []
 	for param in NOISE:
 		noise.append(mat.get_shader_parameter(param))
@@ -58,23 +69,30 @@ func prepare(mat: ShaderMaterial, viewport: SubViewport, camera: Camera3D) -> vo
 		_prepare_rt.bind(input, values, noise, Vector2(camera.near, camera.far)))
 
 func _prepare_rt(input: Vector2i, values: PackedFloat32Array, noise: Array[Texture3D], planes: Vector2) -> void:
+	if failed: return
 	_input = input
 	_values = values
 	_noise = noise
 	_planes = planes
 	if _march == null:
 		_march = RDU.Kernel.new(SHADER)
-		if not _march.valid(): return
+		if not _march.valid():
+			failed = true
+			return
 		var sampler := RDSamplerState.new()
 		_depth_sampler = RDU.rd().sampler_create(sampler)
 		sampler.mag_filter = RenderingDevice.SAMPLER_FILTER_LINEAR
 		sampler.min_filter = RenderingDevice.SAMPLER_FILTER_LINEAR
-		sampler.mip_filter = RenderingDevice.SAMPLER_FILTER_LINEAR
+		sampler.mip_filter = RenderingDevice.SAMPLER_FILTER_NEAREST
 		sampler.repeat_u = RenderingDevice.SAMPLER_REPEAT_MODE_REPEAT
 		sampler.repeat_v = RenderingDevice.SAMPLER_REPEAT_MODE_REPEAT
 		sampler.repeat_w = RenderingDevice.SAMPLER_REPEAT_MODE_REPEAT
 		_noise_sampler = RDU.rd().sampler_create(sampler)
 		_ubo = RDU.rd().uniform_buffer_create(UNIFORM_BYTES)
+		if not (_depth_sampler.is_valid() and _noise_sampler.is_valid() and _ubo.is_valid()):
+			release_rt()
+			failed = true
+			return
 	if not _march.valid(): return
 	var target := (input + Vector2i.ONE) / 2
 	if target == _target: return
@@ -94,6 +112,7 @@ func _prepare_rt(input: Vector2i, values: PackedFloat32Array, noise: Array[Textu
 		return
 	color.texture_rd_rid = next_color
 	clip.texture_rd_rid = next_clip
+	_free_set()
 	RDU.free_rid(_color)
 	RDU.free_rid(_clip)
 	_color = next_color
@@ -110,28 +129,54 @@ func _render_callback(_type: int, data: RenderData) -> void:
 	if not depth.is_valid():
 		_invalidate_rt()
 		return
-	var uniforms: Array[RDUniform] = [RDU.u_sampled(0, _depth_sampler, depth)]
+	var key := [depth, _color, _clip]
 	for i in _noise.size():
 		var source := RenderingServer.texture_get_rd_texture(_noise[i].get_rid()) if _noise[i] != null else RID()
 		if not source.is_valid():
 			_invalidate_rt()
 			return
-		uniforms.append(RDU.u_sampled(i + 1, _noise_sampler, source))
-	uniforms.append(RDU.u_image(4, _color))
-	uniforms.append(RDU.u_image(5, _clip))
-	uniforms.append(RDU.u_ubo(6, _ubo))
+		key.append(source)
+	if key != _set_key or not RDU.rd().uniform_set_is_valid(_set):
+		_free_set()
+		var uniforms: Array[RDUniform] = [RDU.u_sampled(0, _depth_sampler, depth)]
+		for i in _noise.size():
+			uniforms.append(RDU.u_sampled(i + 1, _noise_sampler, key[3 + i]))
+		uniforms.append(RDU.u_image(4, _color))
+		uniforms.append(RDU.u_image(5, _clip))
+		uniforms.append(RDU.u_ubo(6, _ubo))
+		_set = RDU.rd().uniform_set_create(uniforms, _march.shader, 0)
+		_set_key = key
+		if not _set.is_valid():
+			_invalidate_rt()
+			return
 
 	var scene := data.get_render_scene_data()
 	var view := scene.get_cam_projection()
 	var basis := scene.get_cam_transform().basis
-	var values := _values.duplicate()
-	values.append_array([absf(view.x.x), absf(view.y.y), _planes.x, _planes.y])
+	var o := 30 * 4
+	_values[o] = absf(view.x.x); _values[o + 1] = absf(view.y.y); _values[o + 2] = _planes.x; _values[o + 3] = _planes.y
 	for i in 3:
 		var column: Vector3 = basis[i]
-		values.append_array([column.x, column.y, column.z, 0.0])
-	var bytes := values.to_byte_array()
+		var k := (31 + i) * 4
+		_values[k] = column.x; _values[k + 1] = column.y; _values[k + 2] = column.z; _values[k + 3] = 0.0
+	var bytes := _values.to_byte_array()
 	RDU.rd().buffer_update(_ubo, 0, bytes.size(), bytes)
-	RDU.dispatch(_march, uniforms, _target.x, _target.y)
+	var dev := RDU.rd()
+	if RDU.profiling: dev.capture_timestamp("astrarium:start:" + _march.path)
+	var cl := dev.compute_list_begin()
+	dev.compute_list_bind_compute_pipeline(cl, _march.pipeline)
+	dev.compute_list_bind_uniform_set(cl, _set, 0)
+	dev.compute_list_dispatch(cl, ceili(float(_target.x) / 8.0), ceili(float(_target.y) / 4.0), 1)
+	dev.compute_list_end()
+	if RDU.profiling: dev.capture_timestamp("astrarium:end:" + _march.path)
+
+# Godot frees a uniform set with any texture it names (the depth buffer on a reconfigure,
+# a rebuilt noise volume), so the cached set may already be gone.
+func _free_set() -> void:
+	if _set.is_valid() and RDU.available() and RDU.rd().uniform_set_is_valid(_set):
+		RDU.rd().free_rid(_set)
+	_set = RID()
+	_set_key.clear()
 
 func _invalidate_rt() -> void:
 	# A skipped dispatch must never composite a previous camera's cloud layer.
@@ -140,8 +185,16 @@ func _invalidate_rt() -> void:
 func release_rt() -> void:
 	color.texture_rd_rid = RID()
 	clip.texture_rd_rid = RID()
+	_free_set()
 	for rid in [_color, _clip, _ubo, _depth_sampler, _noise_sampler]:
 		RDU.free_rid(rid)
 	if _march != null: _march.release()
+	_march = null
 	_color = RID()
 	_clip = RID()
+	_ubo = RID()
+	_depth_sampler = RID()
+	_noise_sampler = RID()
+	_noise.clear()
+	_input = Vector2i.ZERO
+	_target = Vector2i.ZERO

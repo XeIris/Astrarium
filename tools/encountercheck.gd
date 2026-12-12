@@ -216,6 +216,14 @@ func parity() -> void:
 	var worst := 0.0
 	for i in a.pos.size(): worst = maxf(worst, absf(a.pos[i] - b.pos[i]))
 	ok(same, "the native encounter kernel matches GDScript bit for bit over 200 Myr (worst %s kpc)" % U.expo(worst, 1))
+	# Multithreaded + odd-tail path (n >= 512): also verifies draw_bytes bit parity.
+	var ma := GalModels.vdm_encounter(0.03, 9)
+	var mb := GalModels.vdm_encounter(0.03, 9)
+	mb.use_native = false
+	ma.step(20)
+	mb.step(20)
+	ok(ma.n >= 512 and ma.pos == mb.pos and ma.vel == mb.vel and ma.draw_bytes == mb.draw_bytes,
+		"the multithreaded native encounter kernel (n=%d) matches GDScript bit for bit including draw_bytes" % ma.n)
 
 func _centre(o: GalOrbits) -> Vector3:
 	var c := Vector3.ZERO
@@ -338,6 +346,51 @@ func live_parity() -> void:
 	var body := func(L: GalLive) -> PackedFloat64Array: return L.buf.slice(GalLive.HDR, GalLive.HDR + GalLive.STRIDE * L.n)
 	ok(body.call(a) == body.call(b) and a.draw_bytes == b.draw_bytes, "the native live kernel matches GDScript bit for bit over 3 steps")
 	ok(body.call(a) == body.call(c) and int(a.buf[GalLive.H_THREADS]) > 1, "it gives the same bits on one thread as on %d" % int(a.buf[GalLive.H_THREADS]))
+	# Large odd-count system (n = 4101, nl = 4097 >= 4096) exercises the parallel depth-4 tree build,
+	# parallel drift/kick/pack_draw, and potential (want_phi = true) bit-for-bit against GDScript.
+	var n_big := 4101
+	var nl_big := 4097
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 42
+	var la := GalLive.new(n_big, nl_big, 0.5, 0.7)
+	var lb := GalLive.new(n_big, nl_big, 0.5, 0.7)
+	var lc := GalLive.new(n_big, nl_big, 0.5, 0.7)
+	lb.use_native = false
+	lc.threads = 1
+	for i in n_big:
+		var p := [rng.randf_range(-20.0, 20.0), rng.randf_range(-5.0, 5.0), rng.randf_range(-20.0, 20.0)]
+		var v := [rng.randf_range(-0.2, 0.2), rng.randf_range(-0.1, 0.1), rng.randf_range(-0.2, 0.2)]
+		var m := rng.randf_range(0.5, 2.0) / float(n_big)
+		var eps := 0.05 if (i & 1) == 0 else 0.12
+		la.set_particle(i, p, v, m, eps)
+		lb.set_particle(i, p, v, m, eps)
+		lc.set_particle(i, p, v, m, eps)
+	la.step(2)
+	lb.step(2)
+	lc.step(2)
+	var ea := la.energy()
+	var eb := lb.energy()
+	var ec := lc.energy()
+	ok(body.call(la) == body.call(lb) and la.draw_bytes == lb.draw_bytes and ea == eb,
+		"the parallel live tree + potential (n=%d) matches GDScript bit for bit" % n_big)
+	ok(body.call(la) == body.call(lc) and ea == ec,
+		"the parallel live tree + potential (n=%d) is thread-count invariant" % n_big)
+	# Degenerate coincident-particle leaf (depth >= 48) stays finite and bit-identical.
+	var da := GalLive.new(48, 0, 0.5, 0.7)
+	var db := GalLive.new(48, 0, 0.5, 0.7)
+	db.use_native = false
+	for i in 48:
+		var p := [0.0, 0.0, 0.0] if i < 24 else [float(i - 23), 0.1 * float(i), -0.2 * float(i)]
+		da.set_particle(i, p, [0.0, 0.0, 0.0], 0.01, 0.05)
+		db.set_particle(i, p, [0.0, 0.0, 0.0], 0.01, 0.05)
+	da.accelerate()
+	db.accelerate()
+	var dea := da.energy()
+	var deb := db.energy()
+	var finite := true
+	for v in body.call(da):
+		if not is_finite(v): finite = false; break
+	ok(finite and dea == deb and body.call(da) == body.call(db), "coincident-particle depth-48 leaf stays finite and bit-identical")
 
 func _small_live(seed: int) -> GalLive:
 	var e := GalModels.vdm_encounter(0.01, seed)

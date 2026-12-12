@@ -20,18 +20,33 @@ const ORDER := 15
 ## corner, `r` the body radius below it, `theta` the turn the flow makes, rad.
 var shoulders: Array = []
 var group: Node3D
+# Plain-data shoulder descriptors cached per craft geometry signature so repeat launches skip mesh scanning.
+static var _shoulder_cache := {}
+
+static func _craft_key(craft: CraftModel.Craft) -> String:
+	var parts := PackedStringArray([str(craft.group.name), str(craft.authored), "%.3f" % craft.height])
+	for st: CraftModel.CraftStage in craft.stages:
+		parts.append("%s:%d:%.3f" % [str(st.key), st.group.get_child_count(), st.base_y])
+	return "|".join(parts)
 
 ## Measure the stack's shoulders from its meshes and hang a collar on each. Returns
 ## null for a vehicle without one.
 static func create(craft: CraftModel.Craft) -> Vapour:
-	var prof := radius_profile(craft, 96)
-	var found := find_shoulders(prof.r, prof.dy, prof.stage)
+	var ckey := _craft_key(craft)
+	var found: Array
+	if _shoulder_cache.has(ckey):
+		found = _shoulder_cache[ckey]
+	else:
+		var prof := radius_profile(craft, 96)
+		found = find_shoulders(prof.r, prof.dy, prof.stage)
+		_shoulder_cache[ckey] = found
 	if found.is_empty(): return null
 	var v := Vapour.new()
 	v.group = Node3D.new()
 	v.group.name = "vapour"
 	craft.group.add_child(v.group)
-	for s in found:
+	for base_s in found:
+		var s: Dictionary = (base_s as Dictionary).duplicate()
 		var m := ShaderMaterial.new()
 		m.shader = Plume.shader("vapour")
 		m.render_priority = ORDER
@@ -63,39 +78,49 @@ static func radius_profile(craft: CraftModel.Craft, n: int) -> Dictionary:
 		sect.append(row)
 		var o := []; o.resize(n)
 		who.append(o)
+	var inv_dy := 1.0 / dy
 	for st: CraftModel.CraftStage in craft.stages:
 		for mi in _meshes(st.group):
 			var xf := _to(mi, craft.group)
-			# This mesh alone, per sector; -1 where it has no vertex.
-			var own := []
-			for k in NS:
-				var row := PackedFloat64Array(); row.resize(n); row.fill(-1.0)
-				own.append(row)
+			# This mesh alone, flattened NS × n to avoid PackedFloat64Array COW detach; -1 where empty.
+			var own := PackedFloat64Array(); own.resize(NS * n); own.fill(-1.0)
 			for si in mi.mesh.get_surface_count():
 				var verts: PackedVector3Array = mi.mesh.surface_get_arrays(si)[Mesh.ARRAY_VERTEX]
 				var stride := maxi(1, verts.size() / 30000)
 				for k in range(0, verts.size(), stride):
 					var p := xf * verts[k]
-					var bi := int(p.y / dy)
+					var bi := int(p.y * inv_dy)
 					if bi < 0 or bi >= n: continue
-					var sk := posmod(int(floor(atan2(p.z, p.x) / TAU * NS)), NS)
-					var row: PackedFloat64Array = own[sk]
-					row[bi] = maxf(row[bi], Vector2(p.x, p.z).length())
+					var px := p.x; var pz := p.z
+					var sk: int
+					if pz >= 0.0:
+						if px > 0.0: sk = 0 if pz < px else 1
+						elif px == 0.0: sk = 0 if pz == 0.0 else 2
+						elif pz == 0.0: sk = 4
+						else: sk = 2 if pz > -px else 3
+					else:
+						if px < 0.0: sk = 4 if -pz < -px else 5
+						else: sk = 6 if -pz > px else 7
+					var r2 := px * px + pz * pz
+					var idx := sk * n + bi
+					if r2 > own[idx]: own[idx] = r2
 			# A cylinder's vertices are only at its ends: interpolate between them, which
 			# is exact for a cylinder or a cone.
 			for k in NS:
-				var row: PackedFloat64Array = own[k]
+				var base := k * n
+				for bi in n:
+					if own[base + bi] > 0.0: own[base + bi] = sqrt(own[base + bi])
 				var last := -1
 				for bi in n:
-					if row[bi] < 0.0: continue
+					if own[base + bi] < 0.0: continue
 					if last >= 0 and bi - last > 1:
 						for j in range(last + 1, bi):
-							row[j] = lerpf(row[last], row[bi], float(j - last) / float(bi - last))
+							own[base + j] = lerpf(own[base + last], own[base + bi], float(j - last) / float(bi - last))
 					last = bi
 				var g: PackedFloat64Array = sect[k]
 				for bi in n:
-					if row[bi] > g[bi]:
-						g[bi] = row[bi]
+					if own[base + bi] > g[bi]:
+						g[bi] = own[base + bi]
 						who[k][bi] = st.key
 				sect[k] = g
 	var r := PackedFloat64Array(); r.resize(n)

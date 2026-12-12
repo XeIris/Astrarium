@@ -56,7 +56,32 @@ func _parity(case: Array) -> void:
 	# Float32 against double: ω·t at a minute of phase and 64-point sums, a few parts in a million of Hs.
 	check("%s: the GPU's long cascades are the CPU's at t = %s s (worst %s m, %s of Hs %s m)" % [case[0], U.fixed(t, 1),
 		U.expo(worst, 2), U.expo(worst / scale, 1), U.fixed(scale, 2)], worst < 1e-4 * scale + 1e-6)
+	# Re-uploading spectra via refill() after a wind change keeps GPU/CPU parity intact.
+	f.set_wind(case[3] * 1.25, 0.7)
+	gpu.refill()
+	t += 0.5
+	gpu.run(t, 0.5)
+	RenderingServer.force_draw(false)
+	f.snapshot(t)
+	var worst_refill := 0.0
+	var scale_refill := maxf(f.hs(OceanField.PHYSICS), 1e-6)
+	for c in OceanField.PHYSICS:
+		var got := gpu.read_back(c)
+		var nn := f.n[c]
+		if got.size() != nn * nn * 4:
+			check("%s: refill() cascade %d read back (%d floats)" % [case[0], c, got.size()], false)
+			gpu.dispose()
+			return
+		for i in nn * nn:
+			worst_refill = maxf(worst_refill, absf(got[i * 4] - f.dx[c][i]))
+			worst_refill = maxf(worst_refill, absf(got[i * 4 + 1] - f.hy[c][i]))
+			worst_refill = maxf(worst_refill, absf(got[i * 4 + 2] - f.dz[c][i]))
+	check("%s: refill() preserves GPU/CPU parity (worst %s m)" % [case[0], U.expo(worst_refill, 2)],
+		worst_refill < 1e-4 * scale_refill + 1e-6)
+	# Double dispose must be a safe no-op and read_back after dispose must return empty.
 	gpu.dispose()
+	gpu.dispose()
+	check("%s: read_back after dispose is empty" % case[0], gpu.read_back(0).is_empty())
 	await get_tree().process_frame
 
 func _draw_once() -> void:

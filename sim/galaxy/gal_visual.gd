@@ -8,6 +8,10 @@ extends RefCounted
 # places `group` at the galaxy's centre relative to the camera (floating origin).
 
 const GLOW_SHADER := preload("res://shaders/galaxy/galaxy_glow.gdshader")
+const GLOW_MAP_SHADER := preload("res://shaders/galaxy/galaxy_glow_map.gdshader")
+const GLOW_GRID_SHADER := preload("res://shaders/galaxy/galaxy_glow_grid.gdshader")
+const GLOW_INSIDE_SHADER := preload("res://shaders/galaxy/galaxy_glow_inside.gdshader")
+const GLOW_SUN_SHADER := preload("res://shaders/galaxy/galaxy_glow_sun.gdshader")
 ## The Milky Way's, with the measured dust around the Sun compiled in.
 const GLOW_LOCAL_SHADER := preload("res://shaders/galaxy/galaxy_glow_local.gdshader")
 const STAR_SHADER := preload("res://shaders/galaxy/galaxy_stars.gdshader")
@@ -29,6 +33,7 @@ const TRACER_COLORS := {"gas": Color(0.25, 0.75, 1.0), "disc": Color(1.0, 0.62, 
 var group: Node3D
 var glow: MeshInstance3D
 var glow_mat: ShaderMaterial
+var _glow_box := Vector3(30.0, 4.0, 30.0)
 var stars: MeshInstance3D
 var star_mat: ShaderMaterial
 var tracers: MeshInstance3D = null
@@ -48,8 +53,8 @@ var disc_col := Color(1, 1, 1)
 var sphere_col := Color(1, 1, 1)
 var young_col0 := Color(1, 1, 1)
 var patterns: Array = []
-## The arms (uArmA, uArmB as gal_model.gdshaderinc reads them), the young stars'
-## luminosity-density scale and layer height, the bulge's light axes, and the dust.
+## Arm parameters baked into uArmMap, the young stars' luminosity-density scale and layer height,
+## the bulge's light axes, and the dust.
 var arm_a := PackedVector4Array()
 var arm_b := PackedVector4Array()
 var young_k := 0.0
@@ -117,10 +122,18 @@ static var _arm_cache := {}
 ## ism_norms() per model, as bake_arms() caches the maps.
 static var _norm_cache := {}
 static var _cache_mutex := Mutex.new()
+static var _native_bake_state := -1
+var use_native_bake := true
+
+static func native_bake_available() -> bool:
+	if _native_bake_state < 0:
+		_native_bake_state = 1 if (ClassDB.class_exists(&"NBodyKernel") and ClassDB.class_has_method(&"NBodyKernel", &"gal_bake_arms")) else 0
+	return _native_bake_state == 1
 var _l_young := 0.0
 var _model_key := ""
 var arm_img: Image = null
 var arm_tex: ImageTexture = null
+var _arm_scale := Vector3.ONE
 var bar_angle := 0.0
 var arm_turn := 0.0
 var spiral := {}
@@ -345,6 +358,9 @@ var _sphere_tex: ImageTexture = null
 ## The core scale the glow samples a measured spheroid about (kpc).
 const SPHERE_CORE := 0.5
 
+func _is_map_galaxy() -> bool:
+	return not disc_map.is_empty() and rings.is_empty() and dust.is_empty() and sphere_tab.is_empty() and spiral.is_empty()
+
 func _build_glow(model: Dictionary) -> void:
 	var ext: float = model.get("extent", 30.0)
 	sphere_r = GalModels.sphere_reach(model)
@@ -353,9 +369,10 @@ func _build_glow(model: Dictionary) -> void:
 	box.size = Vector3(ext, h, ext) * 2.0
 	glow_mat = ShaderMaterial.new()
 	var local := String(model.key) == "milky_way" and GalNeighbourhood.available() and GalLocalDust.available()
-	glow_mat.shader = GLOW_LOCAL_SHADER if local else GLOW_SHADER
+	glow_mat.shader = GLOW_LOCAL_SHADER if local else (GLOW_MAP_SHADER if _is_map_galaxy() else GLOW_SHADER)
 	_light_uniforms(model, glow_mat)
-	glow_mat.set_shader_parameter("uBox", Vector3(ext, h, ext))
+	_glow_box = Vector3(ext, h, ext)
+	glow_mat.set_shader_parameter("uBox", _glow_box)
 	glow_mat.set_shader_parameter("uSphereR", sphere_r)
 	glow_mat.set_shader_parameter("uSphereCore", SPHERE_CORE)
 	glow_mat.set_shader_parameter("uDiscCol", Vector3(disc_col.r, disc_col.g, disc_col.b))
@@ -476,6 +493,7 @@ func update(cam_local: DVec3, t_myr: float, tr: GalTracers, ahead: float, fov_ra
 	if show_stars and res > 0.0: _place_lattice(cam_local, t_myr, gain, pix_sr)
 	stars.visible = show_stars and res > 0.0
 	if has_sun: _place_neighbourhood(cam_local, t_myr, gain, pix_sr)
+	_sync_glow_shader(cl)
 	if tracers != null:
 		var fade := clampf((view_r - 0.5) / 1.5, 0.0, 1.0)
 		tracers.visible = show_tracers and fade > 0.0
@@ -690,7 +708,7 @@ func _turn_patterns(t_myr: float) -> void:
 	var bar := Vector4(cos(bar_angle), sin(bar_angle), bulge_axes.x, bulge_axes.y)
 	for mat in [glow_mat, star_mat]:
 		mat.set_shader_parameter("uBar", bar)
-		mat.set_shader_parameter("uYoung", Vector4(young_k, young_h, arm_turn, 1.0 if arm_tex != null else 0.0))
+		mat.set_shader_parameter("uYoung", Vector4(young_k * _arm_scale.x, young_h, arm_turn, 1.0 if arm_tex != null else 0.0))
 		mat.set_shader_parameter("uArmRot", Vector2(cos(arm_turn), sin(arm_turn)))
 
 # ---- the CPU's copy of gal_model.gdshaderinc, in double
@@ -768,32 +786,228 @@ func bake_arms(stop := [false]) -> Dictionary:
 	var hit: Dictionary = _arm_cache.get(_model_key, {})
 	_cache_mutex.unlock()
 	if not hit.is_empty(): return hit
-	var img := Image.create_empty(ARM_N, ARM_N, false, Image.FORMAT_RGBF)
-	var px := 2.0 * ARM_HALF / float(ARM_N)
-	var shared_dust := not arm_mirror and dust_map.is_empty() and not dust.is_empty()
-	# Where both profiles use the same azimuth convention, share their plane distances.
-	var aligned_dust: Array[float] = []
-	if shared_dust: aligned_dust.append(0.0)
-	for j in ARM_N:
-		# Stopped (its scene left), a half-drawn map is neither returned nor cached.
-		if j % 16 == 0 and stop[0]: return {}
-		for i in ARM_N:
-			var x := -ARM_HALF + (float(i) + 0.5) * px
-			var z := -ARM_HALF + (float(j) + 0.5) * px
-			var R := sqrt(x * x + z * z)
-			var phi := atan2(z, x)
-			var young := _arms(R, phi, 0.0, aligned_dust)
-			var g := aligned_dust[0] if shared_dust else (_dust_surface(R, phi) if not dust_map.is_empty() else _dust_arm(R, phi))
-			var b := _disc_surface(R) if not disc_map.is_empty() else _spiral_plane(R, phi)
-			img.set_pixel(i, j, Color(young, g, b))
-	if not thin_map.is_empty(): _gather_light(img)
-	var share := _add_bar(img) if disc_map.has("bar") else 0.0
-	var out := {"img": img, "integral": _arm_integral(img), "disc": _map_integral(img, 2), "bar": share}
-	if not hii_spec.is_empty(): out.hii = GalHII.build(hii_spec, hii_d, img, ARM_HALF, _l_young, young_h, 51)
+	var out := _bake_arms_uncached(stop)
+	if out.is_empty(): return {}
 	_cache_mutex.lock()
 	_arm_cache[_model_key] = out
 	_cache_mutex.unlock()
 	return out
+
+func _bake_arms_uncached(stop := [false]) -> Dictionary:
+	if stop[0]: return {}
+	var img: Image = null
+	var pre_int := 0.0
+	var pre_disc := 0.0
+	var pre_mx := Vector3(-1.0, 0.0, 0.0)
+	var share := 0.0
+	var have_pre := false
+	if use_native_bake and native_bake_available():
+		var nat := _bake_arms_native()
+		if not nat.is_empty():
+			img = nat.img
+			pre_int = nat.integral
+			pre_disc = nat.disc
+			pre_mx = nat.mx
+			if not thin_map.is_empty(): young_share = nat.young_share
+			share = nat.bar
+			have_pre = true
+	if img == null:
+		img = Image.create_empty(ARM_N, ARM_N, false, Image.FORMAT_RGBF)
+		var px := 2.0 * ARM_HALF / float(ARM_N)
+		var shared_dust := not arm_mirror and dust_map.is_empty() and not dust.is_empty()
+		# Where both profiles use the same azimuth convention, share their plane distances.
+		var aligned_dust: Array[float] = []
+		if shared_dust: aligned_dust.append(0.0)
+		for j in ARM_N:
+			# Stopped (its scene left), a half-drawn map is neither returned nor cached.
+			if j % 16 == 0 and stop[0]: return {}
+			for i in ARM_N:
+				var x := -ARM_HALF + (float(i) + 0.5) * px
+				var z := -ARM_HALF + (float(j) + 0.5) * px
+				var R := sqrt(x * x + z * z)
+				var phi := atan2(z, x)
+				var young := _arms(R, phi, 0.0, aligned_dust)
+				var g := aligned_dust[0] if shared_dust else (_dust_surface(R, phi) if not dust_map.is_empty() else _dust_arm(R, phi))
+				var b := _disc_surface(R) if not disc_map.is_empty() else _spiral_plane(R, phi)
+				img.set_pixel(i, j, Color(young, g, b))
+		if not thin_map.is_empty(): _gather_light(img)
+		share = _add_bar(img) if disc_map.has("bar") else 0.0
+	if stop[0]: return {}
+	var half := _pack_arm_half(img, pre_mx)
+	var out := {"img": img, "gpu_img": half[0], "gpu_scale": half[1],
+		"integral": pre_int if have_pre else _arm_integral(img),
+		"disc": pre_disc if have_pre else _map_integral(img, 2), "bar": share}
+	if not hii_spec.is_empty(): out.hii = GalHII.build(hii_spec, hii_d, img, ARM_HALF, _l_young, young_h, 51)
+	return out
+
+func _bake_arms_native() -> Dictionary:
+	var shared_dust := not arm_mirror and dust_map.is_empty() and not dust.is_empty()
+	var g_mode := 0
+	if shared_dust: g_mode = 1
+	elif not dust_map.is_empty(): g_mode = 2
+	elif not dust.is_empty(): g_mode = 3
+	var b_mode := 0
+	if not disc_map.is_empty(): b_mode = 1 if disc_map.has("exp") else 2
+	elif not spiral.is_empty(): b_mode = 3
+	var thin_mode := 0
+	if not thin_map.is_empty(): thin_mode = 1 if thin_map.has("exp") else 2
+	var has_bar := disc_map.has("bar")
+	var dust_discs: Array = dust_map.discs if g_mode == 2 else []
+	var disc_discs: Array = disc_map.discs if b_mode == 2 else []
+	var thin_discs: Array = thin_map.discs if thin_mode == 2 else []
+	var contrast: Array = disc_map.contrast if (thin_mode > 0 and disc_map.has("contrast")) else []
+	var n_arms := arm_a.size()
+	var n_decay := arm_decay.size()
+	var n_dust_discs := dust_discs.size()
+	var n_lanes := lanes.size() if g_mode == 2 else 0
+	var n_disc_discs := disc_discs.size()
+	var n_thin_discs := thin_discs.size()
+	var n_contrast := contrast.size()
+	var pix_off := 54 + n_arms * 8 + n_decay + n_dust_discs * 6 + n_lanes * 4 + n_disc_discs * 6 + n_thin_discs * 6 + n_contrast * 2
+	var pix_doubles := (ARM_N * ARM_N * 3 + 1) / 2
+	var total := pix_off + pix_doubles
+	var st := PackedFloat64Array()
+	st.resize(total)
+	st[0] = float(total)
+	st[8] = float(ARM_N)
+	st[9] = ARM_HALF
+	st[10] = 1.0 if arm_mirror else 0.0
+	st[11] = arm_growth
+	st[12] = arm_rmin
+	st[13] = arm_rmax
+	st[14] = float(arm_turns)
+	st[15] = arm_fade
+	st[16] = float(arm_rise.x)
+	st[17] = float(arm_rise.y)
+	st[18] = env_hr
+	st[19] = env_hole
+	st[20] = float(g_mode)
+	st[21] = float(b_mode)
+	if g_mode == 1 or g_mode == 3:
+		st[22] = float(dust.ca)
+		st[23] = float(dust.rm)
+		st[24] = float(dust.ra)
+	elif g_mode == 2:
+		st[22] = float(dust_map.rBreak)
+		st[23] = deg_to_rad(float(dust_map.fwhmIn)) / 2.3548
+		st[24] = deg_to_rad(float(dust_map.fwhmOut)) / 2.3548
+		st[25] = float(dust_map.share)
+		st[26] = float(dust_map.outerH)
+	if b_mode == 1:
+		st[27] = float(disc_map.exp)
+		st[28] = float(disc_map.bol)
+	elif b_mode == 2:
+		st[27] = float(disc_map.outerH)
+		st[28] = float(disc_map.bol)
+	elif b_mode == 3:
+		st[27] = float(spiral.n)
+		st[28] = float(spiral.angle0)
+		st[29] = float(spiral.r0)
+		st[30] = float(spiral.pitch)
+		st[31] = float(spiral.rs)
+	st[32] = float(thin_mode)
+	if thin_mode > 0:
+		st[33] = 1.0 if thin_map.has("a2") else 0.0
+		st[34] = float(thin_map.get("share", 1.0))
+		if thin_map.has("a2"):
+			st[35] = float(thin_map.a2)
+			st[36] = float(thin_map.a2R[0])
+			st[37] = float(thin_map.a2R[1])
+		st[38] = float(thin_map.exp) if thin_mode == 1 else float(thin_map.outerH)
+		st[39] = float(thin_map.bol)
+	st[40] = 1.0 if has_bar else 0.0
+	if has_bar:
+		var bar: Array = disc_map.bar
+		st[41] = float(bar[0])
+		st[42] = float(bar[1])
+		st[43] = float(bar[3])
+		st[52] = cos(float(bar[2]))
+		st[53] = sin(float(bar[2]))
+	st[44] = float(n_arms)
+	st[45] = float(n_decay)
+	st[46] = float(n_dust_discs)
+	st[47] = float(n_lanes)
+	st[48] = float(n_disc_discs)
+	st[49] = float(n_thin_discs)
+	st[50] = float(n_contrast)
+	st[51] = float(pix_off)
+	var o := 54
+	for i in n_arms:
+		var a := arm_a[i]
+		st[o] = float(a.x); st[o + 1] = float(a.y); st[o + 2] = float(a.z); st[o + 3] = float(a.w)
+		o += 4
+	for i in n_arms:
+		var b := arm_b[i]
+		st[o] = float(b.x); st[o + 1] = float(b.y); st[o + 2] = float(b.z); st[o + 3] = float(b.w)
+		o += 4
+	for i in n_decay:
+		st[o] = arm_decay[i]
+		o += 1
+	if g_mode == 2:
+		var inv_k := float(dust_map.kappa)
+		for k in n_dust_discs:
+			var c: Array = dust_discs[k]
+			st[o] = float(c[0]); st[o + 1] = float(c[1]); st[o + 2] = float(c[2])
+			st[o + 3] = float(c[3]); st[o + 4] = float(c[4])
+			st[o + 5] = float(c[5]) / GalModels.A_B_PER_A_V / inv_k
+			o += 6
+		for i in n_lanes:
+			var ln: Array = lanes[i]
+			st[o] = float(ln[0]); st[o + 1] = float(ln[1]); st[o + 2] = float(ln[2]); st[o + 3] = float(ln[3])
+			o += 4
+	if b_mode == 2:
+		for k in n_disc_discs:
+			var d: Array = disc_discs[k]
+			st[o] = float(d[0]); st[o + 1] = float(d[1]); st[o + 2] = float(d[2])
+			st[o + 3] = float(d[3]); st[o + 4] = float(d[4]); st[o + 5] = float(d[7])
+			o += 6
+	if thin_mode == 2:
+		for k in n_thin_discs:
+			var d: Array = thin_discs[k]
+			st[o] = float(d[0]); st[o + 1] = float(d[1]); st[o + 2] = float(d[2])
+			st[o + 3] = float(d[3]); st[o + 4] = float(d[4]); st[o + 5] = float(d[7])
+			o += 6
+	for k in n_contrast:
+		var ct: Array = contrast[k]
+		st[o] = float(ct[0]); st[o + 1] = float(ct[1])
+		o += 2
+	var res: PackedFloat64Array = ClassDB.class_call_static(&"NBodyKernel", &"gal_bake_arms", st)
+	if res.size() != total or res[0] != 0.0:
+		return {}
+	var raw := res.to_byte_array().slice(pix_off * 8, pix_off * 8 + ARM_N * ARM_N * 12)
+	var img := Image.create_from_data(ARM_N, ARM_N, false, Image.FORMAT_RGBF, raw)
+	return {"img": img, "integral": res[1], "disc": res[2], "mx": Vector3(res[3], res[4], res[5]),
+		"young_share": res[6], "bar": res[7]}
+
+# Pack uArmMap into RGBA16F (half the L1/L2 cache footprint of RGBA32F on Metal), prescaling
+# channels whose peak exceeds 1000 into [0, 1024] so map-based galaxies keep full FP16 precision.
+static func _pack_arm_half(img: Image, known_mx := Vector3(-1.0, 0.0, 0.0)) -> Array:
+	var w := img.get_width()
+	var h := img.get_height()
+	var mx := known_mx
+	if mx.x < 0.0:
+		mx = Vector3.ZERO
+		for j in h:
+			for i in w:
+				var c := img.get_pixel(i, j)
+				mx.x = maxf(mx.x, absf(c.r))
+				mx.y = maxf(mx.y, absf(c.g))
+				mx.z = maxf(mx.z, absf(c.b))
+	var sc := Vector3(
+		mx.x / 1024.0 if mx.x > 1000.0 else 1.0,
+		mx.y / 1024.0 if mx.y > 1000.0 else 1.0,
+		mx.z / 1024.0 if mx.z > 1000.0 else 1.0)
+	if sc == Vector3.ONE:
+		var h_img := img.duplicate()
+		h_img.convert(Image.FORMAT_RGBAH)
+		return [h_img, sc]
+	var inv := Vector3(1.0 / sc.x, 1.0 / sc.y, 1.0 / sc.z)
+	var dst := Image.create_empty(w, h, false, Image.FORMAT_RGBAH)
+	for j in h:
+		for i in w:
+			var c := img.get_pixel(i, j)
+			dst.set_pixel(i, j, Color(c.r * inv.x, c.g * inv.y, c.b * inv.z, 1.0))
+	return [dst, sc]
 
 ## On the main thread: the real stars as points and their far light as the glow's map.
 func apply_neighbourhood(baked: Dictionary) -> void:
@@ -878,9 +1092,6 @@ func local_dust_fade(cam: Vector3) -> float:
 func _place_local_dust() -> void:
 	var on := not local_dust.is_empty() and local_dust_enabled
 	var f := GalLocalDust.fade(sun_dist) if on else 0.0
-	# Where the map has faded out the glow drops its code too: it costs registers even unused.
-	var want: Shader = GLOW_LOCAL_SHADER if f > 0.0 else GLOW_SHADER
-	if glow_mat.shader != want: glow_mat.shader = want
 	var levels: Array = (local_dust.get("grid", {}) as Dictionary).get("levels", []) if on else []
 	var half: Vector3 = levels[0].half if levels.size() > 0 else Vector3.ONE
 	var half_in: Vector3 = levels[1].half if levels.size() > 1 else Vector3.ZERO
@@ -891,6 +1102,30 @@ func _place_local_dust() -> void:
 		mat.set_shader_parameter("uLD3P", Vector4(half.x, half.y, half.z, 0.0 if levels.is_empty() else 1.0 - f))
 		mat.set_shader_parameter("uLD3IP", Vector4(half_in.x, half_in.y, half_in.z, GalLocalDust.GRID_MARGIN if levels.size() > 1 else 0.0))
 		mat.set_shader_parameter("uLD3Sun", sun_pos)
+
+func _sync_glow_shader(cam_local: Vector3) -> void:
+	var on := not local_dust.is_empty() and local_dust_enabled
+	var f := GalLocalDust.fade(sun_dist) if on else 0.0
+	var has_grid := on and not (local_dust.get("grid", {}) as Dictionary).is_empty() and f < 1.0
+	var cat_on := has_sun and join_enabled and catalogue != null and show_stars and far_w > 0.0
+	var outside := absf(cam_local.y) > GalISM.OUTSIDE or absf(cam_local.x) > _glow_box.x \
+		or absf(cam_local.y) > _glow_box.y or absf(cam_local.z) > _glow_box.z
+	var analytic := disc_map.is_empty() and dust_map.is_empty() and rings.is_empty() and sphere_tab.is_empty()
+	var is_map := _is_map_galaxy()
+	# Drop unused dust/ISM/catalogue/disc-model code per regime: dead branches still cost registers.
+	var want: Shader
+	if analytic and f >= 1.0 and not outside:
+		want = GLOW_SUN_SHADER
+	elif analytic and (f > 0.0 or cat_on) and not outside:
+		want = GLOW_LOCAL_SHADER
+	elif analytic and has_grid:
+		want = GLOW_GRID_SHADER if outside else GLOW_INSIDE_SHADER
+	elif is_map:
+		want = GLOW_MAP_SHADER
+	else:
+		want = GLOW_SHADER
+	if glow_mat.shader != want:
+		glow_mat.shader = want
 
 ## The Sun and the real stars this frame: where they are, the lattice's hole, and how much
 ## of the far set (and its light in the glow) is shown.
@@ -1037,20 +1272,34 @@ func set_ism(on: bool) -> void:
 func apply_arms(baked: Dictionary) -> void:
 	if baked.is_empty(): return
 	arm_img = baked.img
+	_arm_scale = baked.get("gpu_scale", Vector3.ONE)
 	bar_share = float(baked.get("bar", 0.0))
 	if ism_ready: set_ism(ism_enabled)
-	arm_tex = ImageTexture.create_from_image(arm_img)
+	arm_tex = ImageTexture.create_from_image(baked.get("gpu_img", arm_img))
 	if baked.has("hii") and hii == null: _apply_hii(baked.hii)
 	young_k = _l_young / float(baked.integral) if float(baked.integral) > 0.0 else 0.0
 	if not disc_map.is_empty():
 		disc_k = _l_disc / float(baked.disc)
 		for mat in [glow_mat, star_mat]:
-			mat.set_shader_parameter("uDiscMap", Vector2(disc_k, float(disc_map.z)))
+			mat.set_shader_parameter("uDiscMap", Vector2(disc_k * _arm_scale.z, float(disc_map.z)))
+	if not dust_map.is_empty():
+		for mat in [glow_mat, star_mat, hii_mat]:
+			if mat == null: continue
+			mat.set_shader_parameter("uDustMap", Vector2(float(dust_map.kappa) * _arm_scale.y, float(dust_map.z)))
+	if not spiral.is_empty() and _arm_scale.z != 1.0:
+		for mat in [glow_mat, star_mat]:
+			mat.set_shader_parameter("uSpiral", Vector4(spiral_k * _arm_scale.z, spiral.r0, spiral.rs, spiral.h))
+	if not dust.is_empty() and _arm_scale.y != 1.0:
+		var k: float = dust.kappa
+		# The HII regions' dust_to_camera reads the same scaled green channel.
+		for mat in [glow_mat, star_mat, hii_mat]:
+			if mat == null: continue
+			mat.set_shader_parameter("uDustArm", Vector4(k * dust.rhoArm * _arm_scale.y, dust.rm, dust.ra, dust.ca))
 	for mat in [glow_mat, star_mat, hii_mat]:
 		if mat == null: continue
 		mat.set_shader_parameter("uArmMap", arm_tex)
 		mat.set_shader_parameter("uArmHalf", ARM_HALF)
-		mat.set_shader_parameter("uYoung", Vector4(young_k, young_h, arm_turn, 1.0))
+		mat.set_shader_parameter("uYoung", Vector4(young_k * _arm_scale.x, young_h, arm_turn, 1.0))
 		mat.set_shader_parameter("uArmRot", Vector2(cos(arm_turn), sin(arm_turn)))
 
 ## The map at a point, as the GPU samples it: turned into the arms' frame, bilinear

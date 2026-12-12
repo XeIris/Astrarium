@@ -107,12 +107,16 @@ vec3 mapped(vec3 p, float lat) {
 	float fw = length(fwidth(p));
 	float k1 = 1.0 - sstep(0.002, 0.006, fw);
 	float k2 = 1.0 - sstep(0.0008, 0.0024, fw);
-	float d = (fbm(q * 260.0 + vec3(uSeed), 3) - 0.5) * 0.16 * k1
-	        + (ridged(q * 720.0 + vec3(uSeed + 3.0), 2) - 0.5) * 0.10 * k2;
+	float d = 0.0;
+	if (k1 > 0.0) d += (fbm(q * 260.0 + vec3(uSeed), 3) - 0.5) * 0.16 * k1;
+	if (k2 > 0.0) d += (ridged(q * 720.0 + vec3(uSeed + 3.0), 2) - 0.5) * 0.10 * k2;
 	return c * (1.0 + d);
 }
 
 void fragment() {
+	if (is_temp_pass(CAMERA_VISIBLE_LAYERS)) {
+		ALBEDO = vec3(temp_code(uTeff), 0.0, 0.0);
+	} else {
 	vec3 p = normalize(vObj);
 	float lat = asin(clamp(p.y, -1.0, 1.0));
 	float a = abs(lat);
@@ -181,8 +185,10 @@ void fragment() {
 	// Poleward of about 60 degrees the banded regime is gone and the flow
 	// is a crowd of cyclones instead.
 	float polar = sstep(0.90, 1.25, a);
-	float chaos = mix(ridged(qb * 4.5 + vec3(uSeed + 9.0), 3), ridged(qa * 4.5 + vec3(uSeed + 9.0), 3), wx);
-	band = mix(band, (chaos - 0.55) * 2.0, polar);
+	if (polar > 0.0) {
+		float chaos = mix(ridged(qb * 4.5 + vec3(uSeed + 9.0), 3), ridged(qa * 4.5 + vec3(uSeed + 9.0), 3), wx);
+		band = mix(band, (chaos - 0.55) * 2.0, polar);
+	}
 
 	col = mix(uBelt, uZone, band * 0.5 + 0.5);
 
@@ -248,10 +254,6 @@ void fragment() {
 	// Starlight only: the night side must stay as black as the sky it hides.
 	lit += col * vec3(0.0015, 0.0017, 0.0022);
 
-	// Internal heat (Jupiter emits 1.67× what it absorbs), so the IR band images it.
-	if (is_temp_pass(CAMERA_VISIBLE_LAYERS)) {
-		ALBEDO = vec3(temp_code(uTeff), 0.0, 0.0);
-	} else {
-		ALBEDO = lit;
+	ALBEDO = lit;
 	}
 }

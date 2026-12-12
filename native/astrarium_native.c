@@ -3,6 +3,8 @@
 #include <string.h>
 #include "gdextension_interface.h"
 #include "kernels.h"
+#define ASTRARIUM_WORKERS_IMPL
+#include "workers.h"
 
 static GDExtensionInterfaceGetProcAddress gp;
 static GDExtensionClassLibraryPtr lib;
@@ -34,10 +36,10 @@ static void step_into(GDExtensionConstTypePtr in, GDExtensionUninitializedTypePt
 	if (dst) fn(dst);
 }
 
-/* The library's own libm on probe arguments, for galaxycheck: the tracer kernel can be
- * bit-identical to GDScript only where both call the same libm (MinGW's differs from
+/* The library's own libm on probe arguments, for the checks' NativeLibm: a native twin can
+ * be bit-identical to GDScript only where both call the same libm (MinGW's differs from
  * the engine's on Windows). Records of (function, a, b, result) after A[0] = length:
- * 0 sin, 1 cos, 2 tan, 3 exp, 4 log, 5 atan2(a, b), 6 tanh, 7 pow(a, b), 8 sqrt. */
+ * 0 sin, 1 cos, 2 tan, 3 exp, 4 log, 5 atan2(a, b), 6 tanh, 7 pow(a, b), 8 sqrt, 9 atan. */
 static void run_libm(double *A) {
 	int len = (int)A[0];
 	for (int i = 1; i + 3 < len; i += 4) {
@@ -52,6 +54,7 @@ static void run_libm(double *A) {
 		case 6: r = tanh(a); break;
 		case 7: r = pow(a, b); break;
 		case 8: r = sqrt(a); break;
+		case 9: r = atan(a); break;
 		default: r = 0.0; break;
 		}
 		A[i + 3] = r;
@@ -64,6 +67,11 @@ static int encounter_tag = 3;
 static int live_tag = 4;
 static int flight_zonal_tag = 5;
 static int eddington_tag = 6;
+static int nbody_energy_tag = 7;
+static int ocean_snapshot_tag = 8;
+static int ism_bandpass_tag = 9;
+static int floater_loads_tag = 10;
+static int gal_bake_arms_tag = 11;
 
 /* Method userdata selects the kernel. NULL is step2. */
 static void dispatch(void *ud, GDExtensionConstTypePtr in, GDExtensionUninitializedTypePtr out) {
@@ -72,6 +80,11 @@ static void dispatch(void *ud, GDExtensionConstTypePtr in, GDExtensionUninitiali
 	else if (ud == &encounter_tag) step_into(in, out, astrarium_galaxy_encounter, EN_HDR);
 	else if (ud == &live_tag) step_into(in, out, astrarium_galaxy_live, LV_HDR);
 	else if (ud == &eddington_tag) step_into(in, out, astrarium_galaxy_eddington, EDD_HDR);
+	else if (ud == &nbody_energy_tag) step_into(in, out, astrarium_nbody_energy, NB_EN_HDR);
+	else if (ud == &ocean_snapshot_tag) step_into(in, out, astrarium_ocean_snapshot, OC_HDR);
+	else if (ud == &ism_bandpass_tag) step_into(in, out, astrarium_ism_bandpass, ISM_HDR);
+	else if (ud == &floater_loads_tag) step_into(in, out, astrarium_floater_loads, FL_HDR);
+	else if (ud == &gal_bake_arms_tag) step_into(in, out, astrarium_gal_bake_arms, GB_HDR);
 	else if (ud == &flight_zonal_tag) {
 		if (pf64_idx_c(in, FZ_SIZE - 1)) step_into(in, out, astrarium_flight_zonal, FZ_SIZE);
 		else { const GDExtensionConstTypePtr args[1] = { in }; pf64_copy(out, args); }
@@ -100,11 +113,13 @@ static void m_call(void *ud, GDExtensionClassInstancePtr inst, const GDExtension
 
 static void free_instance(void *ud, GDExtensionClassInstancePtr inst) { (void)ud; (void)inst; }
 
-static SName sn_class, sn_parent, sn_method, sn_tracers, sn_libm, sn_encounter, sn_live, sn_flight_zonal, sn_eddington, sn_arg, sn_empty;
+static SName sn_class, sn_parent, sn_method, sn_tracers, sn_libm, sn_encounter, sn_live, sn_flight_zonal, sn_eddington, sn_nbody_energy, sn_ocean_snapshot, sn_ism_bandpass, sn_floater_loads, sn_gal_bake_arms, sn_arg, sn_empty;
 
 static void initialize(void *ud, GDExtensionInitializationLevel level) {
 	(void)ud;
 	if (level != GDEXTENSION_INITIALIZATION_SCENE) return;
+	worker_pool_init();
+	astrarium_galaxy_live_init();
 	GDExtensionInterfaceStringNameNewWithLatin1Chars sn_new = (GDExtensionInterfaceStringNameNewWithLatin1Chars)gp("string_name_new_with_latin1_chars");
 	GDExtensionInterfaceVariantGetPtrConstructor get_ctor = (GDExtensionInterfaceVariantGetPtrConstructor)gp("variant_get_ptr_constructor");
 	GDExtensionInterfaceVariantGetPtrDestructor get_dtor = (GDExtensionInterfaceVariantGetPtrDestructor)gp("variant_get_ptr_destructor");
@@ -129,6 +144,11 @@ static void initialize(void *ud, GDExtensionInitializationLevel level) {
 	sn_new(&sn_live, "live", 1);
 	sn_new(&sn_flight_zonal, "flight_zonal", 1);
 	sn_new(&sn_eddington, "galaxy_eddington", 1);
+	sn_new(&sn_nbody_energy, "nbody_energy", 1);
+	sn_new(&sn_ocean_snapshot, "ocean_snapshot", 1);
+	sn_new(&sn_ism_bandpass, "ism_bandpass", 1);
+	sn_new(&sn_floater_loads, "floater_loads", 1);
+	sn_new(&sn_gal_bake_arms, "gal_bake_arms", 1);
 	sn_new(&sn_arg, "state", 1);
 	sn_new(&sn_empty, "", 1);
 
@@ -176,9 +196,30 @@ static void initialize(void *ud, GDExtensionInitializationLevel level) {
 	mi.name = &sn_eddington;
 	mi.method_userdata = &eddington_tag;
 	reg_method(lib, &sn_class, &mi);
+	mi.name = &sn_nbody_energy;
+	mi.method_userdata = &nbody_energy_tag;
+	reg_method(lib, &sn_class, &mi);
+	mi.name = &sn_ocean_snapshot;
+	mi.method_userdata = &ocean_snapshot_tag;
+	reg_method(lib, &sn_class, &mi);
+	mi.name = &sn_ism_bandpass;
+	mi.method_userdata = &ism_bandpass_tag;
+	reg_method(lib, &sn_class, &mi);
+	mi.name = &sn_floater_loads;
+	mi.method_userdata = &floater_loads_tag;
+	reg_method(lib, &sn_class, &mi);
+	mi.name = &sn_gal_bake_arms;
+	mi.method_userdata = &gal_bake_arms_tag;
+	reg_method(lib, &sn_class, &mi);
 }
 
-static void deinitialize(void *ud, GDExtensionInitializationLevel level) { (void)ud; (void)level; }
+static void deinitialize(void *ud, GDExtensionInitializationLevel level) {
+	(void)ud;
+	if (level == GDEXTENSION_INITIALIZATION_SCENE) {
+		worker_pool_shutdown();
+		astrarium_galaxy_live_shutdown();
+	}
+}
 
 #ifdef _WIN32
 __declspec(dllexport)

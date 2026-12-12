@@ -43,6 +43,7 @@ func _init() -> void:
 		landmarks()
 		neighbours()
 		types()
+		bake_arms_parity()
 	_done()
 
 func _done() -> void:
@@ -119,51 +120,6 @@ func consistency(p: GalPotential) -> void:
 		worst_rho = maxf(worst_rho, er)
 	ok(worst_f < 1e-5, "acceleration = −∇Φ at 64 points (worst %s)" % U.expo(worst_f, 2))
 	ok(worst_rho < 1e-3, "density = ∇²Φ/4πG at 64 points (worst %s)" % U.expo(worst_rho, 2))
-
-## The libm functions the tracer kernel calls whose results the native library and the
-## engine disagree on, at 64 fixed arguments each in the ranges the kernel uses.
-func libm_differences() -> PackedStringArray:
-	var names := ["sin", "cos", "tan", "exp", "log", "atan2", "tanh", "pow", "sqrt"]
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 2026
-	var buf := PackedFloat64Array([0.0])
-	var want := PackedFloat64Array()
-	for f in names.size():
-		for k in 64:
-			var x := rng.randf_range(-10.0, 10.0)
-			var y := rng.randf_range(-10.0, 10.0)
-			var r := 0.0
-			match f:
-				0: r = sin(x)
-				1: r = cos(x)
-				2: r = tan(x)
-				3:
-					x = rng.randf_range(-50.0, 5.0)
-					r = exp(x)
-				4:
-					x = rng.randf_range(1e-6, 100.0)
-					r = log(x)
-				5: r = atan2(x, y)
-				6: r = tanh(x)
-				7:
-					x = rng.randf_range(1e-3, 10.0)
-					y = rng.randf_range(-6.0, 6.0)
-					r = pow(x, y)
-				8:
-					x = absf(x) * 10.0
-					r = sqrt(x)
-			buf.append_array([float(f), x, y, 0.0])
-			want.append(r)
-	buf[0] = float(buf.size())
-	var got: PackedFloat64Array = ClassDB.class_call_static("NBodyKernel", "libm", buf)
-	var out := PackedStringArray()
-	for f in names.size():
-		for k in 64:
-			var j := f * 64 + k
-			if got.size() != buf.size() or got[1 + 4 * j + 3] != want[j]:
-				out.append(names[f])
-				break
-	return out
 
 # The Milky Way's light: the disc's and bulge's populations weighted by their visible
 # luminosity give an integrated colour to set beside the measured one, Licquia,
@@ -419,7 +375,7 @@ func patterns() -> void:
 		# Compared every step: an ulp in the work tally can round away again later. Bit
 		# identity needs the library and the engine to share a libm; where they do not
 		# (MinGW's on Windows), they must agree to PARITY_TOL instead.
-		var differ := libm_differences()
+		var differ := NativeLibm.differences()
 		var first := -1
 		var worst := 0.0
 		for s in 300:
@@ -1582,6 +1538,34 @@ func ism() -> void:
 	var cross := 0.0
 	for i in n: cross += f[2 * i] * f[2 * i + 1]
 	ok(worst < 2e-3 and absf(cross / n) < 0.1, "the medium's field: two unit Gaussian channels (worst %s), uncorrelated (%s)" % [U.expo(worst, 1), String.num(cross / n, 3)])
+	# Kolmogorov k^(-4/3) power puts k_rms ≈ 22.9 inside BAND=[16, 32); flat sits at 25.3 and blue at 27.2.
+	var grad2 := 0.0
+	for y in GalISM.N:
+		var yn := (y + 1) % GalISM.N
+		for x in GalISM.N:
+			var xn := (x + 1) % GalISM.N
+			var a := f[2 * (y * GalISM.N + x)]
+			var dx := f[2 * (y * GalISM.N + xn)] - a
+			var dy := f[2 * (yn * GalISM.N + x)] - a
+			grad2 += dx * dx + dy * dy
+	var k_rms := (float(GalISM.N) / TAU) * sqrt(grad2 / float(n))
+	var k_flat := sqrt(0.5 * (float(GalISM.BAND.x * GalISM.BAND.x) + float(GalISM.BAND.y * GalISM.BAND.y)))
+	ok(k_rms > float(GalISM.BAND.x) and k_rms < k_flat - 1.0,
+		"the medium's bandpass is Kolmogorov-red (k_rms %s < %s)" % [String.num(k_rms, 2), String.num(k_flat - 1.0, 2)])
+	if GalISM.native_available():
+		GalISM.use_native = true
+		var c_nat := GalISM._channel(70707)
+		GalISM.use_native = false
+		var c_gd := GalISM._channel(70707)
+		GalISM.use_native = true
+		var exact_ism := c_nat.to_byte_array() == c_gd.to_byte_array()
+		var off := NativeLibm.field_diff(c_nat, c_gd)
+		var differ := NativeLibm.differences(["sin", "cos", "pow"])
+		if differ.is_empty():
+			ok(exact_ism, "the medium's native FFT bandpass matches GDScript bit-for-bit (worst %s of its largest value)" % U.expo(off, 1))
+		else:
+			ok(off < NativeLibm.TOL, "the medium's native FFT bandpass agrees with GDScript to %s of its largest value (< %s); not bit for bit, as the library's libm differs from the engine's in %s" % [
+				U.expo(off, 1), U.expo(NativeLibm.TOL, 0), ", ".join(differ)])
 	var m := GalModels.type_galaxy("m51")
 	var vis := GalaxyVisual.new(m)
 	# Every octave's turn back grows by at most SHEAR_MAX per e-fold of radius.
@@ -1641,3 +1625,32 @@ func ism() -> void:
 	ok(shift < -ISM_SEEN_MIN and shift > -ISM_SEEN_TOL, "M51 through its dust with the medium: %s mag from the smooth model's, brighter (between −%s and −%s)" % [
 		String.num(shift, 5), ISM_SEEN_TOL, ISM_SEEN_MIN])
 	vis.dispose()
+
+func bake_arms_parity() -> void:
+	if not GalaxyVisual.native_bake_available(): return
+	for pair in [["milky_way", GalModels.build("milky_way", 1)], ["m51", GalModels.type_galaxy("m51")],
+			["m33", GalModels.neighbour("m33")], ["lmc", GalModels.neighbour("lmc")]]:
+		var key: String = pair[0]
+		var vis := GalaxyVisual.new(pair[1], true)
+		vis.use_native_bake = false
+		var gd: Dictionary = vis._bake_arms_uncached()
+		var gd_young: float = vis.young_share
+		vis.use_native_bake = true
+		var nat: Dictionary = vis._bake_arms_uncached()
+		var nat_young: float = vis.young_share
+		var gd_px := (gd.img as Image).get_data()
+		var nat_px := (nat.img as Image).get_data()
+		var gd_sc := PackedFloat64Array([float(gd.integral), float(gd.disc), float(gd.bar), gd_young])
+		var nat_sc := PackedFloat64Array([float(nat.integral), float(nat.disc), float(nat.bar), nat_young])
+		var differ := NativeLibm.differences(["sin", "cos", "tan", "exp", "log", "pow", "atan", "atan2"])
+		if differ.is_empty():
+			ok(gd_px == nat_px and gd_sc.to_byte_array() == nat_sc.to_byte_array(), "%s: native bake_arms matches GDScript bit-for-bit" % key)
+		else:
+			# The map is RGBF, so a channel is compared against its own largest value. The
+			# integrals are sums and the shares 60-step bisections of smooth functions, so
+			# an ulp in their inputs moves them by about as much.
+			var px_off := NativeLibm.field_diff(gd_px.to_float32_array(), nat_px.to_float32_array(), 3)
+			var sc_off := NativeLibm.field_diff(gd_sc, nat_sc, gd_sc.size())
+			ok(px_off < NativeLibm.TOL_F32 and sc_off < 1e-9, "%s: native bake_arms agrees with GDScript, map to %s (< %s), integrals and shares to %s (< 1e-9); not bit for bit, as the library's libm differs from the engine's in %s" % [
+				key, U.expo(px_off, 1), U.expo(NativeLibm.TOL_F32, 0), U.expo(sc_off, 1), ", ".join(differ)])
+		vis.dispose()

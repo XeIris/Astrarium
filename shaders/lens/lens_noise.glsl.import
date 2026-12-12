@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://ygay0dk3idi7"
+path="res://.godot/imported/lens_noise.glsl-2c4f8e18a8c93e4e7d12595da51ca40a.res"
+
+[deps]
+
+source_file="res://shaders/lens/lens_noise.glsl"
+dest_files=["res://.godot/imported/lens_noise.glsl-2c4f8e18a8c93e4e7d12595da51ca40a.res"]
+
+[params]
+

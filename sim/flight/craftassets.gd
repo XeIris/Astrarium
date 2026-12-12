@@ -237,6 +237,10 @@ static func preload_craft(id: String) -> bool:
 	if path == "" or not ResourceLoader.exists(path):
 		_fallback(id, "no imported " + (path if path != "" else "model"), FileAccess.file_exists(path))
 		return false
+	# DummyRenderer's mesh RID allocator races when headless workers load in parallel.
+	if DisplayServer.get_name() == "headless":
+		_settle(id, ResourceLoader.load(path, "PackedScene"))
+		return CACHE.get(id) != null
 	var err := ResourceLoader.load_threaded_request(path, "PackedScene")
 	if err != OK:
 		_fallback(id, "load request failed (%d)" % err, true)
@@ -265,6 +269,10 @@ static func poll(id: String) -> bool:
 ## True when this vehicle's authored model is in the cache.
 static func has_model(id: String) -> bool:
 	return CACHE.get(id) != null
+
+## True while this vehicle's threaded .glb load is still in flight.
+static func is_pending(id: String) -> bool:
+	return PENDING.has(id)
 
 ## Settle the models for these ids (all if none), blocking until each has loaded or
 ## fallen back. Call before building, or audit() measures the fallback.

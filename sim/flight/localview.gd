@@ -105,7 +105,7 @@ const CLOUD_LOD_HI := 45000.0
 var _cloud_steps := 28
 var _cloud_light := 3
 var _cloud_detail := 0.0
-## [coverage, Terrain.cloud_global_z(coverage)], recomputed only when the coverage changes.
+## [coverage, Terrain.cloud_z_table(coverage)], recomputed only when the coverage changes.
 var _cloud_cover_z := [-1.0, 0.0]
 var render_quality := "medium"
 var _reflection_body := ""
@@ -482,6 +482,7 @@ func apply_origin(basis: Basis) -> void:
 		if pn[0] == ground: gy = float((pn[1] as DVec3).y)
 	var eye := maxf(float(cam_pos.y) - gy, 1.0)
 	sky_mat.set_shader_parameter("uEye", eye)
+	pipe.prepare_sky_lut(sky_mat, sky.visible, ground.visible)
 	ground_mat.set_shader_parameter("uEye", eye)
 	# The sun is at infinity: a fixed distance from the camera, whatever the
 	# camera's position — which, here, is always the origin.
@@ -822,7 +823,7 @@ func _update_clouds(o: Dictionary, env: Dictionary, atm, h: float, sh: float, su
 		var spec: Dictionary = env.body.spec if env.get("body") != null else {}
 		cover = clampf(float(U.nz(o.get("cloudCover"), U.nz(spec.get("cloudCover"), 0.5))), 0.0, 1.0)
 	if cover != _cloud_cover_z[0]:
-		_cloud_cover_z = [cover, Terrain.cloud_global_z(cover)]
+		_cloud_cover_z = [cover, Terrain.cloud_z_table(cover)]
 	# Past a few hundred kilometres the orrery's planet (with its own cloud
 	# deck) is the picture; the local layer only exists over the ground patch.
 	clouds.visible = cover > 0.0 and h < 4.0e5

@@ -72,10 +72,12 @@ void fragment() {
 	               fbm(qa * 5.5 + vec3(uSeed) + vec3(0.0, ta * 0.012, 0.0), 7), wx) - 0.497) / spread;
 	// Cyclones: ridged noise is all creases, which is what a frontal band is. Five octaves
 	// have mean 0.684 and sd 0.120; added in sd units and the sum renormalised.
-	float st = (mix(ridged(qb * 7.0 - tb * 0.03, 5), ridged(qa * 7.0 - ta * 0.03, 5), wx) - 0.684)
-		/ (0.120 * sqrt(wx * wx + (1.0 - wx) * (1.0 - wx)));
-	float ks = 2.4 * uStorm;
-	d = (d + ks * st) / sqrt(1.0 + ks * ks);
+	if (uStorm > 0.0) {
+		float st = (mix(ridged(qb * 7.0 - tb * 0.03, 5), ridged(qa * 7.0 - ta * 0.03, 5), wx) - 0.684)
+			/ (0.120 * sqrt(wx * wx + (1.0 - wx) * (1.0 - wx)));
+		float ks = 2.4 * uStorm;
+		d = (d + ks * st) / sqrt(1.0 + ks * ks);
+	}
 
 	// Opaque where d beats −z, so Φ(z) of the sky is cloud. The ramp is symmetric about
 	// the threshold (±0.7 sd), so the thin edges don't shift the mean cover.
@@ -96,19 +98,18 @@ void fragment() {
 	}
 	float al = sstep(-z - 0.7, -z + 0.7, d);
 	if (al < 0.01) discard;
-
-	vec3 N = normalize(vWN);
-	vec3 lit = vec3(0.0);
-	for (int i = 0; i < 4; i++) {
-		if (i >= uSunCount) break;
-		float diff = sstep(-0.12, 0.28, dot(N, normalize(uSunDir[i])));
-		lit += uSunColor[i] * uSunInt[i] * diff * eclipse(i, N);
-	}
-	// Night-side cloud is lit only by moon and airglow; a trace keeps the limb readable.
-	lit += vec3(0.012, 0.018, 0.030);
 	if (is_temp_pass(CAMERA_VISIBLE_LAYERS)) {
 		ALBEDO = vec3(1.0, 0.0, 0.0);
 	} else {
+		vec3 N = normalize(vWN);
+		vec3 lit = vec3(0.0);
+		for (int i = 0; i < 4; i++) {
+			if (i >= uSunCount) break;
+			float diff = sstep(-0.12, 0.28, dot(N, normalize(uSunDir[i])));
+			lit += uSunColor[i] * uSunInt[i] * diff * eclipse(i, N);
+		}
+		// Night-side cloud is lit only by moon and airglow; a trace keeps the limb readable.
+		lit += vec3(0.012, 0.018, 0.030);
 		ALBEDO = lit * uTint * mix(1.0, 0.78, uStorm);
 	}
 	ALPHA = al * 0.93;

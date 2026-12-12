@@ -24,6 +24,9 @@ const OUTER_D := 0.6
 const D_MAX := 4.0
 const MAX := 14000
 const SHOWN_M := 700.0
+# Past this range (> REFRESH_M + 50 m so moving cannot bring a far-LOD cell close before rebuild),
+# rocks use the 80-face LOD mesh without shadow casting.
+const NEAR_LOD_M := 95.0
 
 ## The model's cumulative count per square metre from `d_min` up, on a log grid of diameters to D_MAX:
 ## [diameters, counts], each count the rocks between d_min and that diameter, −dF/dD over a rock's area πD²/4.
@@ -56,6 +59,7 @@ const REFRESH_M := 40.0
 const KEPT := 4000
 
 var node: MultiMeshInstance3D
+var far_node: MultiMeshInstance3D
 var material: ShaderMaterial
 var _relief: SurfaceRelief
 var _patch_y := 0.0
@@ -76,7 +80,7 @@ static func build(b: Body, relief: SurfaceRelief, patch_y: float, colour: Vector
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = true
 	mm.use_custom_data = true
-	mm.mesh = _rock_mesh()
+	mm.mesh = _rock_mesh(2)
 	r.node = MultiMeshInstance3D.new()
 	r.node.name = "rocks"
 	r.node.multimesh = mm
@@ -88,6 +92,18 @@ static func build(b: Body, relief: SurfaceRelief, patch_y: float, colour: Vector
 	r.node.material_override = r.material
 	r.node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	r.node.visibility_range_end = SHOWN_M
+	var mm_far := MultiMesh.new()
+	mm_far.transform_format = MultiMesh.TRANSFORM_3D
+	mm_far.use_colors = true
+	mm_far.use_custom_data = true
+	mm_far.mesh = _rock_mesh(1)
+	r.far_node = MultiMeshInstance3D.new()
+	r.far_node.name = "rocks_far"
+	r.far_node.multimesh = mm_far
+	r.far_node.material_override = r.material
+	r.far_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	r.far_node.visibility_range_end = SHOWN_M
+	r.node.add_child(r.far_node)
 	r.follow(0.0, 0.0, 0.0)
 	return r
 
@@ -144,7 +160,8 @@ func follow(e: float, n: float, over: float) -> void:
 	if over > SHOWN_M or at.distance_to(_centre) < REFRESH_M: return
 	_centre = at
 	if _laid.size() > KEPT: _laid.clear()
-	var buf := PackedFloat32Array()
+	var buf_near := PackedFloat32Array()
+	var buf_far := PackedFloat32Array()
 	var reach := int(ceil(OUTER_M / CELL_M))
 	var ci := int(floor(e / CELL_M)); var cj := int(floor(n / CELL_M))
 	for dj in range(-reach, reach + 1):
@@ -153,6 +170,7 @@ func follow(e: float, n: float, over: float) -> void:
 			var dist := mid.distance_to(at)
 			if dist > OUTER_M: continue
 			var keep := 1.0 - smoothstep(OUTER_M * 0.65, OUTER_M, dist)
+			var is_near := dist <= NEAR_LOD_M
 			# The nearer the eye, the smaller the classes drawn with the larger.
 			for which in range(mini(int(dist / OUTER_M * BANDS), BANDS - 1), BANDS):
 				var key := Vector3i(ci + di, cj + dj, which)
@@ -160,15 +178,22 @@ func follow(e: float, n: float, over: float) -> void:
 				var made: Array = _laid[key]
 				var rows: PackedFloat32Array = made[0]
 				var rolls: PackedFloat32Array = made[1]
-				if buf.size() + rows.size() > MAX * ROW: continue
+				if buf_near.size() + buf_far.size() + rows.size() > MAX * ROW: continue
 				if keep >= 1.0:
-					buf.append_array(rows)
+					if is_near: buf_near.append_array(rows)
+					else: buf_far.append_array(rows)
 					continue
 				for i in rolls.size():
-					if rolls[i] <= keep: buf.append_array(rows.slice(i * ROW, (i + 1) * ROW))
+					if rolls[i] <= keep:
+						var sl := rows.slice(i * ROW, (i + 1) * ROW)
+						if is_near: buf_near.append_array(sl)
+						else: buf_far.append_array(sl)
 	var mm := node.multimesh
-	mm.instance_count = buf.size() / ROW
-	if not buf.is_empty(): mm.buffer = buf
+	mm.instance_count = buf_near.size() / ROW
+	if not buf_near.is_empty(): mm.buffer = buf_near
+	var mm_far := far_node.multimesh
+	mm_far.instance_count = buf_far.size() / ROW
+	if not buf_far.is_empty(): mm_far.buffer = buf_far
 
 ## An instance's row in a MultiMesh's buffer: 12 floats transform + 4 colour + 4 custom data.
 const ROW := 20
@@ -208,21 +233,21 @@ func _lay(key: Vector3i) -> Array:
 		idx += 1
 	return [rows, rolls]
 
-# A fractured angular planetary boulder (162 vertices / 320 faces): twice-subdivided icosahedron carved by
-# natural cleavage planes and multi-frequency crags so it reads as broken basalt/sedimentary rock rather than
-# a smooth rounded pebble. UV.x stores geometric ridge convexity (for edge wear), UV.y stores normalized
-# height above the buried base (for sand-burial collar & contact AO).
-static var _cached_mesh: ArrayMesh = null
-static func _rock_mesh() -> ArrayMesh:
-	if _cached_mesh != null: return _cached_mesh
+# Fractured angular planetary boulder carved by natural cleavage planes and multi-frequency crags:
+# subdiv=2 (162 verts / 320 faces) near the camera, subdiv=1 (42 verts / 80 faces) for distant LOD.
+# UV.x stores geometric ridge convexity (for edge wear), UV.y stores normalized height above the
+# buried base (for sand-burial collar & contact AO).
+static var _cached_meshes := {}
+static func _rock_mesh(subdiv := 2) -> ArrayMesh:
+	if _cached_meshes.has(subdiv): return _cached_meshes[subdiv]
 	var t := (1.0 + sqrt(5.0)) / 2.0
 	var v: Array[Vector3] = [Vector3(-1, t, 0), Vector3(1, t, 0), Vector3(-1, -t, 0), Vector3(1, -t, 0), Vector3(0, -1, t),
 		Vector3(0, 1, t), Vector3(0, -1, -t), Vector3(0, 1, -t), Vector3(t, 0, -1), Vector3(t, 0, 1), Vector3(-t, 0, -1), Vector3(-t, 0, 1)]
 	var faces := [[0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11], [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8],
 		[3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9], [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1]]
 	for i in v.size(): v[i] = v[i].normalized()
-	# Two subdivision passes -> 162 vertices, 320 faces: enough resolution for crisp angular fracture facets.
-	for _sub in 2:
+	# subdiv=2: 162 verts / 320 faces (near); subdiv=1: 42 verts / 80 faces (far LOD).
+	for _sub in subdiv:
 		var mids := {}
 		var next_f := []
 		for tri: Array in faces:
@@ -295,5 +320,6 @@ static func _rock_mesh() -> ArrayMesh:
 		else:
 			st.add_index(tri[0]); st.add_index(tri[2]); st.add_index(tri[1])
 	st.generate_normals()
-	_cached_mesh = st.commit()
-	return _cached_mesh
+	var built := st.commit()
+	_cached_meshes[subdiv] = built
+	return built

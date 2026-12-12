@@ -59,6 +59,10 @@ var hangar: Hangar = null           # spaceflight's craft selection (ui/hangar.g
 var voyager_replay: VoyagerReplay
 var _voyager_saved_grain := 0.0
 var hangar_open := false
+var _hangar_launching := false
+var _hangar_info_cache := {}
+var _hangar_info_epoch := ""
+var _world_rev := 0
 var space_map: SpaceMap = null      # the M map (ui/space_map.gd)
 var explore_map: ExploreMap = null  # planetary exploration's world picker (ui/explore_map.gd)
 var saves_ui: SaveBrowser = null    # the save slots and the exit prompt (ui/save_browser.gd)
@@ -200,6 +204,7 @@ func _ready() -> void:
 	hangar.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	hud.add_child(hangar)
 	hangar.pick.connect(_select_hangar)
+	hangar.hover.connect(_on_craft_hover)
 	hangar.start.connect(hangar_start)
 	hangar.back.connect(quit_to_start)
 	hangar.stage_moved.connect(_hangar_stage)
@@ -469,6 +474,7 @@ func spawn_body(spec: Dictionary) -> Body:
 	state.bodies.append(b)
 	if not _climates_deferred: _sync_climate(b)
 	_preset_clean = false
+	_invalidate_hangar_cache()
 	return b
 
 # A preset's worlds draw from the light they start in, so they wait for all its stars.
@@ -506,6 +512,7 @@ func remove_body(id, refresh := true) -> void:
 		b.trail.node.queue_free()
 		b.trail = null
 	state.bodies.remove_at(idx)
+	_invalidate_hangar_cache()
 	if state.focus_id == id:
 		state.focus_id = null
 		state.follow_id = null
@@ -520,6 +527,7 @@ func clear_bodies() -> void:
 	flashes.clear()
 	painter.clear()
 	state.consumed = 0
+	_invalidate_hangar_cache()
 	refresh_ui()
 
 # add a body orbiting the dominant mass (used by Spawn buttons)
@@ -659,6 +667,7 @@ func edit_body(b: Body, patch: Dictionary):
 	check_structural_limits(b)
 	if moved or accelerated or b.mass != old_mass:
 		Mission.invalidate_transfers()
+	_invalidate_hangar_cache()
 	if moved or accelerated or b.mass != old_mass or b.softening != old_softening or b.type != old_type:
 		# Reclassification can change the pair potential.
 		state.energy0 = null
@@ -677,6 +686,8 @@ func transmute(b: Body, new_type: String, why, remnant_spec: Dictionary = {}) ->
 		b.radius_sun = null; b.teff = null; b.luminosity = null; b.spectral = null
 		b.rs = 0.0
 	b.type = new_type
+	Mission.invalidate_transfers()
+	_invalidate_hangar_cache()
 	# spinFrac rides in the spec because derive_body reads it from there.
 	b.spec = U.merged(b.spec, {"type": new_type, "mass": b.mass, "spinFrac": b.spin_frac})
 	b.spec.merge(remnant_spec, true)
@@ -1506,6 +1517,8 @@ func _preset_specs(key: String, p: Dictionary) -> Variant:
 
 func _preset_begin(key: String, p: Dictionary) -> void:
 	_cancel_scenario_load()
+	Mission.invalidate_transfers()
+	_invalidate_hangar_cache()
 	# The Observatory is the solar preset on a date: another scenario ends the mode, so its
 	# clock and observer never outlive the bodies they read.
 	if observatory.active or showcase.active: set_app_mode("sandbox")
@@ -1977,6 +1990,9 @@ func quit_to_start() -> void:
 ## Back to an empty universe with the default camera and sky.
 func reset_stage() -> void:
 	_cancel_scenario_load()
+	Mission.invalidate_transfers()
+	_invalidate_hangar_cache()
+	close_hangar()
 	if showcase.active: showcase.leave()
 	if galaxy.active: leave_galaxy()
 	close_map()
@@ -2786,7 +2802,7 @@ func _on_climate_reset() -> void:
 	if world != null: world.climate.reset(288.0)
 
 func _on_craft_hover(k: String) -> void:
-	CraftAssets.preload_craft(k)
+	if CraftAssets.CRAFT_ASSETS.has(k): CraftAssets.preload_craft(k)
 
 func _on_flight_cam_cycle() -> void:
 	var modes: Array = flight.camera_modes()
@@ -2856,27 +2872,46 @@ func close_hangar() -> void:
 	if not hangar_open: return
 	_close_voyager()
 	model_view.release_voyager()
+	model_view.clear_cache()
 	hangar_open = false
+	_hangar_launching = false
+	_hangar_info_cache.clear()
+	_hangar_info_epoch = ""
+	hangar.set_loading("")
 	hangar.visible = false
 	model_open = false
 	model_view.frame_offset = 0.0
 	hud.set_model_open(false)
 	pipe.set_mode(RenderPipeline.Mode.FLIGHT if (flight and flight.active) else RenderPipeline.Mode.ORRERY)
 
+func _invalidate_hangar_cache() -> void:
+	_world_rev += 1
+	_hangar_info_cache.clear()
+	_hangar_info_epoch = ""
+
+func _hangar_epoch() -> String:
+	return "%s|%d|%d|%d" % [state.preset_key, _world_rev, state.bodies.size(), roundi(state.sim_years * 1000.0)]
+
 func _select_hangar(key: String) -> void:
 	hangar.select(key)
 	if VoyagerMissions.PROBES.has(key):
+		hangar.set_loading("")
 		model_view.load_voyager()
 		last_craft = key
 		model_open = true
 		hangar.set_info(key, VoyagerMissions.hangar_info(key))
 		return
-	await CraftAssets.craft_models_ready([key])
-	if not hangar_open or hangar.selected != key: return
 	model_view.load_vehicle(key)
 	model_open = true
 	last_craft = key
-	hangar.set_info(key, _hangar_info(key))
+	hangar.set_loading("Loading 3D model…" if model_view.is_loading_model() else "")
+	var ep := _hangar_epoch()
+	if ep != _hangar_info_epoch:
+		_hangar_info_cache.clear()
+		_hangar_info_epoch = ep
+	if not _hangar_info_cache.has(key):
+		_hangar_info_cache[key] = _hangar_info(key)
+	hangar.set_info(key, _hangar_info_cache[key])
 
 ## A craft's numbers and the hangar's missions, each priced from its launch site by
 ## the same planner the map uses.
@@ -2904,6 +2939,8 @@ func _hangar_info(key: String) -> Dictionary:
 	var v = null
 	if home != null:
 		v = Vessel.new({"vehicle": veh, "parent": home, "bodies": flight.bodies(), "payload": pay})
+		v.coord = state.sim_years * Rocketry.YR_S
+		v.set_meta(&"transfer_cache_key", "hangar:%d" % home.id)
 		if veh.role == "launch": v.place_on_pad(28.5, 0.0)
 		else: v.place_in_orbit(15000.0 if veh.role == "lander" else 250000.0)
 	for sc: Dictionary in FlightScenarios.list(key):
@@ -2918,7 +2955,8 @@ func _hangar_info(key: String) -> Dictionary:
 		if v == null or b == null:
 			missions.append({"label": m[0], "dest": m[1], "goal": m[2], "ok": false, "why": "Not in this scenario", "dv": 0.0})
 			continue
-		var p := Mission.plan_route(v, b, m[2])
+		# Skip aerobraking duration integration here; the hangar card shows Δv and flyability only.
+		var p := Mission.plan_route(v, b, m[2], null, true, false)
 		var why: String = str(p.why) if p.why != "" else ("" if p.flyable else "Needs %s; %s on board" % [FlightUI.fmt_speed(float(p.dv)), FlightUI.fmt_speed(float(p.dv_avail))])
 		missions.append({"label": m[0], "dest": m[1], "goal": m[2], "ok": p.flyable, "why": why, "dv": float(p.dv)})
 	return {"name": veh.name, "role": {"launch": "Launch vehicle", "lander": "Lander", "cruiser": "Ion cruiser", "interstellar": "Interstellar ship"}.get(veh.role, str(veh.role)),
@@ -2929,11 +2967,21 @@ func hangar_start(key: String, dest: String, goal: String) -> void:
 	if VoyagerMissions.PROBES.has(key):
 		if goal == "voyager" and hangar_open and hangar.selected == key: _open_voyager(key)
 		return
+	if _hangar_launching: return
+	var launch_rev := _world_rev
+	var want_mission := hangar.mission
 	if goal == "dock":
 		var sc = FlightScenarios.find(key, dest)
 		if sc == null or sc.base.kind != "dock" or not sc.has("brief"): return
-		await CraftAssets.craft_models_ready([key, sc.base.carrier])
-		if not hangar_open or hangar.selected != key: return
+		_hangar_launching = true
+		hangar.set_loading("Preparing mission…")
+		await get_tree().process_frame
+		if not hangar_open or hud.settings_open or hangar.selected != key \
+				or hangar.mission != want_mission or _world_rev != launch_rev:
+			_hangar_launching = false
+			if hangar_open: hangar.set_loading("")
+			return
+		CraftAssets.craft_models_ready([key, sc.base.carrier])
 		close_hangar()
 		scenario_world()
 		var error := FlightScenarios.build(self, sc)
@@ -2950,8 +2998,19 @@ func hangar_start(key: String, dest: String, goal: String) -> void:
 		hud.set_shown("flightRow", true)
 		sync_warp_label()
 		return
+	var veh = Vehicles.VEHICLES.get(key)
+	var prep_msg := "Preparing launch pad…" if veh != null and veh.role == "launch" else "Preparing vehicle…"
+	_hangar_launching = true
+	hangar.set_loading(prep_msg)
+	await get_tree().process_frame
+	if not hangar_open or hud.settings_open or hangar.selected != key \
+			or hangar.mission != want_mission or _world_rev != launch_rev:
+		_hangar_launching = false
+		if hangar_open: hangar.set_loading("")
+		return
+	CraftAssets.craft_models_ready([key])
 	close_hangar()
-	await launch_craft(key)
+	launch_craft(key)
 	if dest != "" and flight.active: flight.start_mission(dest, goal)
 
 func _open_voyager(key: String) -> void:
@@ -3119,7 +3178,7 @@ func launch_craft(key: String) -> void:
 	if veh == null: return
 	# The authored models are a cache build_craft reads synchronously, so THIS
 	# vehicle's mesh has to be in it before the first build. One vehicle, not nine.
-	await CraftAssets.craft_models_ready([key])
+	CraftAssets.craft_models_ready([key])
 	last_craft = key
 	# A launcher needs a body with a surface to leave; everything else is put in
 	# orbit around whatever dominates the scenario.
@@ -3183,6 +3242,7 @@ func open_model_world() -> void:
 
 func close_model_viewer() -> void:
 	model_open = false
+	if model_view != null and not hangar_open: model_view.clear_cache()
 	hud.set_model_open(false)
 	hud.set_shown("modelPanel", false)
 	# Put back what the studio borrowed — and only what it borrowed.
@@ -3954,6 +4014,8 @@ func animate(dt: float) -> void:
 	# ---- model viewer: a studio, not a view of the universe — the whole frame
 	if model_open:
 		model_view.update(dt)
+		if hangar_open and not _hangar_launching and hangar.is_loading() and not model_view.is_loading_model():
+			hangar.set_loading("")
 		pipe.set_mode(RenderPipeline.Mode.MODEL)
 		pipe.prepare_frame(null, state.time)
 		update_hud(dt)

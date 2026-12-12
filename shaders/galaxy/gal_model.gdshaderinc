@@ -53,7 +53,7 @@ vec3 gal_arm_map3(vec3 p) {
 	if (uYoung.w < 0.5) return vec3(0.0);
 	vec2 q = vec2(p.x * uArmRot.x + p.z * uArmRot.y, p.z * uArmRot.x - p.x * uArmRot.y) / (2.0 * uArmHalf) + 0.5;
 	if (q.x <= 0.0 || q.y <= 0.0 || q.x >= 1.0 || q.y >= 1.0) return vec3(0.0);
-	return texture(uArmMap, q).rgb;
+	return textureLod(uArmMap, q, 0.0).rgb;
 }
 
 vec2 gal_arm_map(vec3 p) {
@@ -95,27 +95,34 @@ float gal_disc_j(vec3 p) {
 	return max(j, 0.0) * smoothstep(uEdge, 0.8 * uEdge, sqrt(R2));
 }
 
-float gal_sphere_j(vec3 p) {
-	// In the bar's frame, stretched to its axis ratios.
-	float u = p.x * uBar.x + p.z * uBar.y;
-	float v = -p.x * uBar.y + p.z * uBar.x;
-	// The cusp is clamped at 1 pc, inside any pixel at the scales it is drawn from.
-	float r = max(length(vec3(u, p.y / uBar.w, v / uBar.z)), 1e-3);
-	float k = 1.0 / (uBar.z * uBar.w);
+// Spheroid emissivity from squared bar-frame radius r2 (clamped at 1 pc²). Avoids sqrt
+// for power-law and tabulated profiles where only ln r = 0.5·ln r2 and r² appear.
+float gal_sphere_j_r2(float r2, float k) {
 	if (uSphere.x < 0.5) {
-		return k * uSphere.y * pow(r, -uSphere.z) * exp(-r * r / (uSphere.w * uSphere.w));
+		return k * uSphere.y * exp((-0.5 * uSphere.z) * log(r2) - r2 / (uSphere.w * uSphere.w));
 	}
 	if (uSphere.x > 1.5) {
 		int n = textureSize(uSphereTab, 0).x;
-		float x = max((log(r) - uSphere.z) / uSphere.w, 0.0);
+		float x = max((0.5 * log(r2) - uSphere.z) / uSphere.w, 0.0);
 		if (x >= float(n - 1)) return 0.0;
 		int i = int(x);
 		float f = x - float(i);
 		float lj = mix(texelFetch(uSphereTab, ivec2(i, 0), 0).r, texelFetch(uSphereTab, ivec2(i + 1, 0), 0).r, f);
 		return k * uSphere.y * exp(lj);
 	}
+	float r = sqrt(r2);
 	float a = uSphere.z;
-	return k * uSphere.y * a / (6.2831853 * r * pow(r + a, 3.0));
+	float ra = r + a;
+	return k * uSphere.y * a / (6.2831853 * r * ra * ra * ra);
+}
+
+float gal_sphere_j(vec3 p) {
+	// In the bar's frame, stretched to its axis ratios.
+	float u = p.x * uBar.x + p.z * uBar.y;
+	float v = -p.x * uBar.y + p.z * uBar.x;
+	vec3 q = vec3(u, p.y / uBar.w, v / uBar.z);
+	// The cusp is clamped at 1 pc, inside any pixel at the scales it is drawn from.
+	return gal_sphere_j_r2(max(dot(q, q), 1e-6), 1.0 / (uBar.z * uBar.w));
 }
 
 // The dust disc's radial shape with its central hole, also the star-forming envelope.
@@ -123,7 +130,7 @@ float gal_envelope(float R) {
 	float rh = uEnvelope.y;
 	if (R >= rh) return exp(-R / uEnvelope.x);
 	float x = R / (2.0 * rh) - 0.5;
-	return exp(-rh / uEnvelope.x) * exp(-x * x / 0.0625);
+	return exp(-rh / uEnvelope.x - x * x * 16.0);
 }
 
 float gal_young_j(vec3 p) {
@@ -173,9 +180,10 @@ vec2 gal_ld_uv(vec3 dir) {
 
 // Shell k's density (τ_V kpc⁻¹) at texel coordinates uv, filtered in l and sin b only.
 float gal_ld_at(vec2 uv, int k) {
-	return exp(uLDEnc.x + uLDEnc.y * texture(uLD, vec3(uv, float(k))).r);
+	return exp(uLDEnc.x + uLDEnc.y * textureLod(uLD, vec3(uv, float(k)), 0.0).r);
 }
 
+#ifndef NO_LOCAL_GRID
 // The same map on a 3D grid in the Sun's galactic frame, for cameras away from the Sun, as linear
 // τ_V kpc⁻¹: uLD3P its half extents (kpc) and its share (1 − uLDFade; 0 for none), uLD3Sun the
 // Sun (galaxy-local), uLD3Blend the radii over which it gives way to the model's dust, as the
@@ -196,9 +204,12 @@ uniform vec2 uLD3Cell = vec2(1.0);
 float gal_ld3(vec3 p, float foot, out float w) {
 	w = 0.0;
 	if (uLD3P.w <= 0.0) return 0.0;
-	vec3 s = (p - uLD3Sun) * uLDBasis;
-	float r = length(s);
-	if (r >= uLD3Blend.y) return 0.0;
+	// uLDBasis is orthonormal, so reject outside the solar dust sphere before transforming.
+	vec3 dp = p - uLD3Sun;
+	float r2 = dot(dp, dp);
+	if (r2 >= uLD3Blend.y * uLD3Blend.y) return 0.0;
+	vec3 s = dp * uLDBasis;
+	float r = sqrt(r2);
 	w = uLD3P.w * (1.0 - smoothstep(uLD3Blend.x, uLD3Blend.y, r));
 	vec3 uvw = s / (2.0 * uLD3P.xyz) + 0.5;
 	if (any(lessThan(uvw, vec3(0.0))) || any(greaterThan(uvw, vec3(1.0)))) return 0.0;
@@ -208,10 +219,17 @@ float gal_ld3(vec3 p, float foot, out float w) {
 		vec3 e = uLD3IP.xyz - abs(s);
 		t = clamp(min(min(e.x, e.y), e.z) / uLD3IP.w, 0.0, 1.0);
 	}
-	float rho_in = t > 0.0 ? textureLod(uLD3In, s / (2.0 * uLD3IP.xyz) + 0.5, max(log2(foot / uLD3Cell.y), 0.0)).r : 0.0;
+	float foot_safe = max(foot, 1e-9);
+	float rho_in = t > 0.0 ? textureLod(uLD3In, s / (2.0 * uLD3IP.xyz) + 0.5, max(log2(foot_safe / uLD3Cell.y), 0.0)).r : 0.0;
 	if (t >= 1.0) return rho_in;
-	return mix(textureLod(uLD3, uvw, max(log2(foot / uLD3Cell.x), 0.0)).r, rho_in, t);
+	return mix(textureLod(uLD3, uvw, max(log2(foot_safe / uLD3Cell.x), 0.0)).r, rho_in, t);
 }
+#else
+float gal_ld3(vec3 p, float foot, out float w) {
+	w = 0.0;
+	return 0.0;
+}
+#endif
 
 // The model's dust and the measured dust along a sight line of length `dist` from the camera in
 // the unit direction `dir` (galaxy-local), as a mean density: the map's shells as seen from the
@@ -234,6 +252,7 @@ float gal_dust_joined(vec3 mid, vec3 dir, float dist, float foot) {
 	return (tau + max(dist - r0, 0.0) * ((1.0 - w3) * m + w3 * g)) / dist;
 }
 
+#ifndef NO_ISM
 // The interstellar medium below the map (sim/galaxy/gal_ism.gd): octaves of a periodic
 // Gaussian field in the plane, each sheared by the rotation curve over its eddy's lifetime;
 // the dust gathered into sheets at the field's zeros, the young light log-normal. uISMOct[o] is octave o's
@@ -300,15 +319,16 @@ float gal_feather(vec2 q, float foot) {
 	if (sig >= 0.35) return 1.0;
 	int n0 = int(floor(chi));
 	float g = 0.0;
+	float inv_2sig2 = -0.5 / (sig * sig);
 	for (int m = n0 - 1; m < n0 + 3; m++) {
 		uint h = uint(m * 1973 + 26699);
 		h = (h ^ (h >> 16u)) * 2246822519u;
 		h = (h ^ (h >> 13u)) * 3266489917u;
 		h ^= h >> 16u;
-		float jx = float(h & 65535u) / 65536.0;
-		float jy = float(h >> 16u) / 65536.0;
+		float jx = float(h & 65535u) * (1.0 / 65536.0);
+		float jy = float(h >> 16u) * (1.0 / 65536.0);
 		float x = chi - float(m) - 0.3 * (2.0 * jx - 1.0);
-		g += -log(1.0 - 0.999 * jy) * exp(-0.5 * x * x / (sig * sig));
+		g += -log(1.0 - 0.999 * jy) * exp(x * x * inv_2sig2);
 	}
 	g /= sig * 2.50662827;
 	return 1.0 + a * smoothstep(0.35, 0.21, sig) * (g - 1.0);
@@ -319,17 +339,15 @@ float gal_feather(vec2 q, float foot) {
 // contrast with them.
 vec2 gal_ism(vec3 p, float foot) {
 	if (uISMOct[0] <= 0.0) return vec2(1.0);
-	float c = cos(uYoung.z);
-	float sn = sin(uYoung.z);
-	vec3 q = vec3(p.x * c + p.z * sn, p.y, p.z * c - p.x * sn);
+	vec3 q = vec3(p.x * uArmRot.x + p.z * uArmRot.y, p.y, p.z * uArmRot.x - p.x * uArmRot.y);
 	float x = clamp(length(q.xz) / uISMTurnR, 0.0, 1.0) * 63.0;
 	int i = min(int(x), 62);
 	float f = x - float(i);
 	float ld = 0.0;
 	float ly = 0.0;
+	float foot8 = 8.0 * foot;
 	for (int o = 0; o < uISMCount; o++) {
-		float l = uISMLam[o];
-		float w = clamp((0.25 * l - foot) / (0.125 * l), 0.0, 1.0);
+		float w = clamp(2.0 - foot8 / uISMLam[o], 0.0, 1.0);
 		if (w <= 0.0) break;
 		float b = uISMOct[o] * w;
 		float a = uISMYoung[o] * w;
@@ -338,12 +356,12 @@ vec2 gal_ism(vec3 p, float foot) {
 		float ca = cos(ang);
 		float sa = sin(ang);
 		vec2 h = vec2(q.x * ca - q.z * sa, q.x * sa + q.z * ca);
-		vec2 n = texture(uISM, mat2(uISMM[2 * o], uISMM[2 * o + 1]) * h + uISMOff[o]).rg;
+		vec2 n = textureLod(uISM, mat2(uISMM[2 * o], uISMM[2 * o + 1]) * h + uISMOff[o], 0.0).rg;
 		// A sheet where the field crosses zero, exp(−βn²) over its mean (1 + 2β)^(−1/2).
 		ld += -b * n.x * n.x + 0.5 * log(1.0 + 2.0 * b);
 		ly += a * n.y - 0.5 * a * a;
 	}
-	float xn = clamp(log2(foot / 0.0125), 0.0, 4.0 - 1e-6);
+	float xn = clamp(log2(max(foot * 80.0, 1e-9)), 0.0, 4.0 - 1e-6);
 	int in_ = int(xn);
 	return vec2(exp(ld) * gal_feather(q.xz, foot), exp(ly)) / mix(uISMNorm[in_], uISMNorm[in_ + 1], xn - float(in_));
 }
@@ -352,44 +370,4 @@ vec2 gal_ism(vec3 p, float foot) {
 float gal_ism_dust(float m) {
 	return 1.0 + uISMLayer.x * (m - 1.0);
 }
-
-
-// Disc light, young light and V optical depth per kpc at p, from one map lookup (the
-// glow's march; gal_disc_j, gal_young_j and gal_dust give the same apart). With `dust` false the
-// optical depth is left at zero, for a step whose dust is the measured map's alone. dtau is the
-// model's dust, whole; dgrid the measured grid's, read over the step's length `foot` and already
-// times its weight wgrid, which the caller takes from the model's share.
-void gal_disc_sample(vec3 p, float foot, out float jd, out float jy, out float dtau, out float dgrid, out float wgrid, bool dust) {
-	vec3 m = gal_arm_map3(p);
-	float R2 = p.x * p.x + p.z * p.z;
-	float R = sqrt(R2);
-	if (uDiscMap.x > 0.0) {
-		jd = uDiscMap.x * m.b * exp(-abs(p.y) / uDiscMap.y) / (2.0 * uDiscMap.y);
-	} else {
-		float a = uDisc.y;
-		float zb = sqrt(p.y * p.y + uDisc.z * uDisc.z);
-		float s = a + zb;
-		float q = R2 + s * s;
-		jd = uDisc.x * (a * R2 + (a + 3.0 * zb) * s * s) / (q * q * sqrt(q) * zb * zb * zb);
-	}
-	if (uSpiral.x > 0.0) jd += uSpiral.x * m.b * gal_sech2(p.y / uSpiral.w);
-	jd = max(jd, 0.0) * smoothstep(uEdge, 0.8 * uEdge, R);
-	float env = gal_envelope(R);
-	jy = uYoung.x > 0.0 ? uYoung.x * env * m.r * exp(-abs(p.y) / uYoung.y) / (2.0 * uYoung.y) : 0.0;
-	dtau = 0.0;
-	dgrid = 0.0;
-	wgrid = 0.0;
-	if (!dust) return;
-	if (uDustMap.x > 0.0) dtau = uDustMap.x * m.g * exp(-abs(p.y) / uDustMap.y) / (2.0 * uDustMap.y);
-	if (uDust.x > 0.0) {
-		float hd = uDust.z + (R > uDustB.x ? uDust.w * (R - uDustB.x) : 0.0);
-		dtau = uDust.x * env * gal_sech2(p.y / hd);
-		if (uDustArm.x > 0.0) {
-			float ha = uDustB.y + (R > uDustB.z ? uDustB.w * (R - uDustB.z) * (R - uDustB.z) : 0.0);
-			dtau += uDustArm.x * m.g * exp(-p.y * p.y / (ha * ha));
-		}
-	}
-	dtau += gal_rings(R, p.y);
-	float g = gal_ld3(p, foot, wgrid);
-	dgrid = g * wgrid;
-}
+#endif

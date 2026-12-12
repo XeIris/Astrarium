@@ -69,6 +69,10 @@ uniform vec3 uBeta = vec3(0.0);
 // render/sky_cache.gd. Face size in texels; 0 evaluates them live.
 uniform sampler2D uSkyCache : filter_linear, repeat_disable;
 uniform float uSkyCacheFace = 0.0;
+// Static spatial overlap indices built once at startup (shaders/sky/sky_accel_build.glsl).
+uniform sampler2D uSkyCellMask : filter_nearest, repeat_disable;
+uniform sampler2D uSkyClusterTex : filter_nearest, repeat_disable;
+uniform bool uSkyMaskReady = false;
 // Checks keep the neighbour walk and stellar spectrum exhaustive.
 uniform bool uSkyExhaustive = false;
 
@@ -199,7 +203,7 @@ const vec3 SKY_BB_LUT[48] = vec3[48](
 vec3 sky_blackbody(float T_in, float D){
 	// A blackbody at T seen through D is a blackbody at T·D.
 	float T = clamp(T_in * D, 800.0, 42000.0);
-	float u = log(T / 800.0) / log(42000.0 / 800.0) * 47.0;
+	float u = log(T * (1.0 / 800.0)) * (47.0 / 3.9608131695987696);
 	int i = min(int(u), 46);
 	return mix(SKY_BB_LUT[i], SKY_BB_LUT[i + 1], u - float(i));
 }
@@ -215,13 +219,17 @@ float sky_lnExpm1(float u){
 // A star's flux in this band relative to the visible:
 //     F_nu / F_vis = (nu/nu_vis)^3 · (exp(theta_vis/T) − 1) / (exp(theta/T) − 1)
 // The ν³ prefactor doesn't cancel for a point source; it removes stars from the radio.
+float sky_starBandLog(float T_in, float logNuRatio3){
+	if (uVisibleBand > 0.5) return 1.0;
+	float invT = 1.0 / max(T_in, 1.0);
+	float ln = logNuRatio3
+	         + sky_lnExpm1(uThetaVis * invT)
+	         - sky_lnExpm1(uTheta * invT);
+	return exp(clamp(ln, -80.0, 12.0));
+}
 float sky_starBand(float T_in){
 	if (uVisibleBand > 0.5) return 1.0;
-	float T = max(T_in, 1.0);
-	float ln = log(uNuRatio3)
-	         + sky_lnExpm1(uThetaVis / T)
-	         - sky_lnExpm1(uTheta / T);
-	return exp(clamp(ln, -80.0, 12.0));
+	return sky_starBandLog(T_in, log(uNuRatio3));
 }
 
 // Emission helper: in the visible a component contributes its true colour, in
@@ -356,11 +364,11 @@ float sky_starTemp(float u_in, float tier){
 // rises as μ and a lensed star stays a point (docs/physics/sky.md). Core plus a
 // faint halo, area-normalised together.
 float sky_psf(vec2 p){
-	float s2 = uPsfPx * uPsfPx;
-	float r2 = dot(p, p);
-	float core = exp(-0.5 * r2 / s2) / (6.2831853 * s2);
-	float halo = exp(-0.5 * r2 / (9.0 * s2)) / (6.2831853 * 9.0 * s2);
-	return 0.86 * core + 0.14 * halo;
+	float invS2 = 1.0 / (uPsfPx * uPsfPx);
+	float r2s = dot(p, p) * invS2;
+	float core = exp(-0.5 * r2s);
+	float halo = exp((-0.5 / 9.0) * r2s) * (1.0 / 9.0);
+	return (0.86 * core + 0.14 * halo) * (invS2 * (1.0 / 6.2831853));
 }
 
 // Four diffraction spikes on the brightest stars: an instrument signature, straight
@@ -368,9 +376,48 @@ float sky_psf(vec2 p){
 float sky_spike(vec2 p){
 	if (uSpikes < 0.01) return 0.0;
 	float s = uPsfPx * 1.3;
-	float arm = exp(-0.5 * p.y * p.y / (s * s)) * exp(-abs(p.x) / (s * 13.0))
-	          + exp(-0.5 * p.x * p.x / (s * s)) * exp(-abs(p.y) / (s * 13.0));
-	return arm * uSpikes * 0.016 / (6.2831853 * uPsfPx * uPsfPx);
+	float invS2 = 1.0 / (s * s);
+	float inv13S = 1.0 / (s * 13.0);
+	float arm = exp(-0.5 * p.y * p.y * invS2 - abs(p.x) * inv13S)
+	          + exp(-0.5 * p.x * p.x * invS2 - abs(p.y) * inv13S);
+	return arm * uSpikes * (0.016 / 6.2831853) / (uPsfPx * uPsfPx);
+}
+
+// Squared grid-coordinate distance upper bound for a given chord-distance bound.
+// Each cube face on the unit sphere is geodesically convex with singular value >= pi/6
+// rad/grid-unit, so |dg| <= (6/pi) * theta; 0.82 covers chord-to-arc and projection slack.
+const float SKY_GRID_BOUND2 = (6.0 / SKY_PI) * (6.0 / SKY_PI) / (0.82 * 0.82);
+
+// Fine and coarse grid-coordinate radii covered by uSkyCellMask (must match sky_accel_build.glsl).
+const float SKY_MASK_R = 0.010;
+const float SKY_MASK_R2 = SKY_MASK_R * SKY_MASK_R;
+const float SKY_MASK_R_COARSE = 0.12;
+const float SKY_MASK_R2_COARSE = SKY_MASK_R_COARSE * SKY_MASK_R_COARSE;
+
+void sky_clusterCell(vec3 dir, float face, vec2 g, vec2 cell, vec2 cc,
+                     bool isOpen, float invCells, float baseRad, float seed,
+                     inout float boost, inout float bias){
+	if (!uSkyExhaustive && (abs(cc.x - cell.x) > 1.0 || abs(cc.y - cell.y) > 1.0)) return;
+	vec3 h = sky_hash33(vec3(cc + 0.5, seed));
+	if (h.x > 0.16) return;
+
+	float rad = baseRad * (0.5 + h.x * 3.0);
+	float rad2 = rad * rad;
+	vec2 sg = (cc + h.yz) * invCells * 2.0 - 1.0;
+	vec2 dg = sg - g;
+	if (!uSkyExhaustive && dot(dg, dg) > 50.0 * rad2 * SKY_GRID_BOUND2) return;
+	vec3 cdir = sky_uncube(face, sky_fromGrid(sg));
+	vec3 dd = dir - cdir;
+	float d2 = dot(dd, dd);
+	// Beyond 50 rad^2, 14*exp(-25) < 2e-10, below fp32 ulp of (1.0 + boost).
+	if (!uSkyExhaustive && d2 > 50.0 * rad2) return;
+	// open clusters live in the disc; globulars deliberately do not
+	float gate = isOpen ? sky_bandProfile(cdir) : 1.0;
+	float w = exp(-0.5 * d2 / rad2) * gate;
+	boost += w * (isOpen ? 7.0 : 14.0);
+	// globulars are metal-poor and old: push the temperature draw toward
+	// the K/M end. Open clusters are the reverse, and much more so.
+	bias += w * (isOpen ? -0.34 : 0.28);
 }
 
 // ---- clusters: open (young, blue, loose, in the plane) and globular (old, red,
@@ -378,28 +425,85 @@ float sky_spike(vec2 p){
 vec2 sky_clusterField(vec3 dir, float face, vec2 g){
 	float boost = 0.0;
 	float bias = 0.0;
+	if (!uSkyExhaustive && uSkyMaskReady) {
+		ivec2 tile = ivec2(clamp(floor((g * 0.5 + 0.5) * 128.0), vec2(0.0), vec2(127.0)));
+		ivec2 fOff = ivec2(int(mod(face, 3.0)), int(floor(face / 3.0))) * 128;
+		ivec2 basePx = ivec2((fOff.x + tile.x) * 2, fOff.y + tile.y);
+		uvec4 cg = uvec4(round(texelFetch(uSkyClusterTex, basePx, 0) * 255.0));
+		uvec4 co = uvec4(round(texelFetch(uSkyClusterTex, basePx + ivec2(1, 0), 0) * 255.0));
+		if (cg.x == 0u && co.x == 0u) return vec2(0.0);
+		if (cg.x > 0u) {
+			float seed = face * 31.0;
+			vec2 cell = floor((g * 0.5 + 0.5) * 7.0);
+			if (cg.x == 255u) {
+				for (int oy = -1; oy <= 1; oy++) {
+					for (int ox = -1; ox <= 1; ox++) {
+						vec2 cc = cell + vec2(float(ox), float(oy));
+						if (cc.x < 0.0 || cc.y < 0.0 || cc.x >= 7.0 || cc.y >= 7.0) continue;
+						sky_clusterCell(dir, face, g, cell, cc, false, 1.0 / 7.0, 0.020, seed, boost, bias);
+					}
+				}
+			} else {
+				uint k0 = cg.x - 1u;
+				sky_clusterCell(dir, face, g, cell, vec2(float(k0 % 7u), float(k0 / 7u)), false, 1.0 / 7.0, 0.020, seed, boost, bias);
+				if (cg.y > 0u) {
+					uint k1 = cg.y - 1u;
+					sky_clusterCell(dir, face, g, cell, vec2(float(k1 % 7u), float(k1 / 7u)), false, 1.0 / 7.0, 0.020, seed, boost, bias);
+					if (cg.z > 0u) {
+						uint k2 = cg.z - 1u;
+						sky_clusterCell(dir, face, g, cell, vec2(float(k2 % 7u), float(k2 / 7u)), false, 1.0 / 7.0, 0.020, seed, boost, bias);
+						if (cg.w > 0u) {
+							uint k3 = cg.w - 1u;
+							sky_clusterCell(dir, face, g, cell, vec2(float(k3 % 7u), float(k3 / 7u)), false, 1.0 / 7.0, 0.020, seed, boost, bias);
+						}
+					}
+				}
+			}
+		}
+		if (co.x > 0u) {
+			float seed = face * 31.0 + 91.7;
+			vec2 cell = floor((g * 0.5 + 0.5) * 11.0);
+			if (co.x == 255u) {
+				for (int oy = -1; oy <= 1; oy++) {
+					for (int ox = -1; ox <= 1; ox++) {
+						vec2 cc = cell + vec2(float(ox), float(oy));
+						if (cc.x < 0.0 || cc.y < 0.0 || cc.x >= 11.0 || cc.y >= 11.0) continue;
+						sky_clusterCell(dir, face, g, cell, cc, true, 1.0 / 11.0, 0.035, seed, boost, bias);
+					}
+				}
+			} else {
+				uint k0 = co.x - 1u;
+				sky_clusterCell(dir, face, g, cell, vec2(float(k0 % 11u), float(k0 / 11u)), true, 1.0 / 11.0, 0.035, seed, boost, bias);
+				if (co.y > 0u) {
+					uint k1 = co.y - 1u;
+					sky_clusterCell(dir, face, g, cell, vec2(float(k1 % 11u), float(k1 / 11u)), true, 1.0 / 11.0, 0.035, seed, boost, bias);
+					if (co.z > 0u) {
+						uint k2 = co.z - 1u;
+						sky_clusterCell(dir, face, g, cell, vec2(float(k2 % 11u), float(k2 / 11u)), true, 1.0 / 11.0, 0.035, seed, boost, bias);
+						if (co.w > 0u) {
+							uint k3 = co.w - 1u;
+							sky_clusterCell(dir, face, g, cell, vec2(float(k3 % 11u), float(k3 / 11u)), true, 1.0 / 11.0, 0.035, seed, boost, bias);
+						}
+					}
+				}
+			}
+		}
+		return vec2(boost, bias);
+	}
 	for (int i = 0; i < 2; i++) {
-		float open = float(i);                    // 0 = globular, 1 = open
-		float cells = mix(7.0, 11.0, open);
+		bool isOpen = i == 1;                     // 0 = globular, 1 = open
+		float open = float(i);
+		float cells = isOpen ? 11.0 : 7.0;
+		float invCells = isOpen ? (1.0 / 11.0) : (1.0 / 7.0);
+		float baseRad = isOpen ? 0.035 : 0.020;
+		float seed = face * 31.0 + open * 91.7;
 		vec2 cell = floor((g * 0.5 + 0.5) * cells);
 
 		for (int oy = -1; oy <= 1; oy++) {
 			for (int ox = -1; ox <= 1; ox++) {
 				vec2 cc = cell + vec2(float(ox), float(oy));
 				if (cc.x < 0.0 || cc.y < 0.0 || cc.x >= cells || cc.y >= cells) continue;
-				vec3 h = sky_hash33(vec3(cc + 0.5, face * 31.0 + open * 91.7));
-				if (h.x > 0.16) continue;
-
-				vec3 cdir = sky_uncube(face, sky_fromGrid((cc + h.yz) / cells * 2.0 - 1.0));
-				// open clusters live in the disc; globulars deliberately do not
-				float gate = mix(1.0, sky_bandProfile(cdir), open);
-				float rad = mix(0.020, 0.035, open) * (0.5 + h.x * 3.0);
-				float d = length(dir - cdir);
-				float w = exp(-0.5 * d * d / (rad * rad)) * gate;
-				boost += w * mix(14.0, 7.0, open);
-				// globulars are metal-poor and old: push the temperature draw toward
-				// the K/M end. Open clusters are the reverse, and much more so.
-				bias += w * mix(0.28, -0.34, open);
+				sky_clusterCell(dir, face, g, cell, cc, isOpen, invCells, baseRad, seed, boost, bias);
 			}
 		}
 	}
@@ -410,31 +514,39 @@ vec2 sky_clusterField(vec3 dir, float face, vec2 g){
 // the whole dust column (the zone of avoidance, and its absence in the IR).
 // Extended, so evaluated in source angle; the width clamp to the pixel filter
 // makes an unresolved one behave as a point.
-float sky_galaxies(vec3 dir, float face, vec2 g, float w2){
+float sky_galaxies(vec3 dir, float face, vec2 fc, vec2 g, float w2){
 	float acc = 0.0;
 	float cells = 9.0;
+	float pixSig = uPsfPx * sqrt(w2);
 	vec2 cellPos = (g * 0.5 + 0.5) * cells;
 	vec2 cell = floor(cellPos);
 	// The widest galaxy (2.82e-3 rad) bounds the r2 > 30 sig2 reject below.
-	ivec4 nb = sky_neighbours(cellPos - cell, cells, sqrt(30.0) * max(2.82e-3, uPsfPx * sqrt(w2)));
+	float maxRad = sqrt(30.0) * max(2.82e-3, pixSig);
+	ivec4 nb = sky_neighbours(cellPos - cell, cells, maxRad);
+	float gridMax2 = maxRad * maxRad * SKY_GRID_BOUND2;
+	float acceptLim = 0.30 * uGalaxies;
 
 	for (int oy = nb.y; oy <= nb.w; oy++) {
 		for (int ox = nb.x; ox <= nb.z; ox++) {
 			vec2 cc = cell + vec2(float(ox), float(oy));
 			if (cc.x < 0.0 || cc.y < 0.0 || cc.x >= cells || cc.y >= cells) continue;
 			vec3 h  = sky_hash33(vec3(cc + 0.5, face * 17.0 + 3.7));
+			if (h.x > acceptLim) continue;
+			vec2 sg = (cc + h.yz) * (2.0 / 9.0) - 1.0;
+			vec2 dg = sg - g;
+			if (!uSkyExhaustive && dot(dg, dg) > gridMax2) continue;
 			vec3 h2 = sky_hash33(vec3(cc + 0.5, face * 17.0 + 57.1));
-			if (h.x > 0.30 * uGalaxies) continue;
 
-			vec3 gdir = sky_uncube(face, sky_fromGrid((cc + h.yz) / cells * 2.0 - 1.0));
+			vec3 gdir = sky_uncube(face, sky_fromGrid(sg));
 			// a few big ones, many small
-			float ang = (2.2e-4 + 2.6e-3 * pow(h2.x, 3.0));
-			float sig = max(ang, uPsfPx * sqrt(w2));
+			float ang = 2.2e-4 + 2.6e-3 * (h2.x * h2.x * h2.x);
+			float sig = max(ang, pixSig);
+			float sig2 = sig * sig;
 			vec3 dd = dir - gdir;
 			float r2 = dot(dd, dd);
-			if (r2 > 30.0 * sig * sig) continue;
+			if (r2 > 30.0 * sig2) continue;
 			float flux = uStarFlux * 0.15 * (0.25 + h2.y);
-			acc += flux * exp(-0.5 * r2 / (sig * sig)) / (6.2831853 * sig * sig);
+			acc += flux * exp(-0.5 * r2 / sig2) / (6.2831853 * sig2);
 		}
 	}
 	return acc;
@@ -443,61 +555,81 @@ float sky_galaxies(vec3 dir, float face, vec2 g, float w2){
 // Compact non-thermal sources (pulsars, XRBs, blazars), in pixel space like stars.
 // "plane" gates onto the disc; blazars are extragalactic, so 0.
 float sky_compact(vec3 dir, vec3 ddx, vec3 ddy, float ga, float gb, float gc,
-                  float gdet, float w2, float reach, float face, vec2 g, float cells, float seed,
+                  float gdet, float w2, float reach, float face, vec2 fc, vec2 g, float cells, float seed,
                   float plane, float accept, float flux){
 	float acc = 0.0;
 	vec2 cellPos = (g * 0.5 + 0.5) * cells;
 	vec2 cell = floor(cellPos);
 	ivec4 nb = sky_neighbours(cellPos - cell, cells, reach);
+	float maxAccept = accept * (1.0 + SKY_THICK_STRENGTH * plane);
+	float deltaMax2 = 400.0 * w2 * uPsfPx * uPsfPx;
+	float gridMax2 = reach * reach * SKY_GRID_BOUND2;
+	float invGdet = 1.0 / gdet;
+	float invCells2 = 2.0 / cells;
+	float invW2 = 1.0 / w2;
 
 	for (int oy = nb.y; oy <= nb.w; oy++) {
 		for (int ox = nb.x; ox <= nb.z; ox++) {
 			vec2 cc = cell + vec2(float(ox), float(oy));
 			if (cc.x < 0.0 || cc.y < 0.0 || cc.x >= cells || cc.y >= cells) continue;
 			vec3 h = sky_hash33(vec3(cc + 0.5, face * 23.0 + seed));
-			if (h.x > accept * (1.0 + SKY_THICK_STRENGTH * plane)) continue;
-			vec3 sdir = sky_uncube(face, sky_fromGrid((cc + h.yz) / cells * 2.0 - 1.0));
-			float gate = mix(1.0, sky_bandProfile(sdir), plane);
-			if (h.x > accept * gate) continue;
-
+			if (h.x > maxAccept) continue;
+			vec2 sg = (cc + h.yz) * invCells2 - 1.0;
+			vec2 dg = sg - g;
+			if (!uSkyExhaustive && dot(dg, dg) > gridMax2) continue;
+			vec3 sdir = sky_uncube(face, sky_fromGrid(sg));
 			vec3 delta = sdir - dir;
-			if (dot(delta, delta) > 400.0 * w2 * uPsfPx * uPsfPx) continue;
+			if (dot(delta, delta) > deltaMax2) continue;
+			if (plane > 0.5 && h.x > accept * sky_bandProfile(sdir)) continue;
+
 			float pu = dot(ddx, delta);
 			float pv = dot(ddy, delta);
-			vec2 p = vec2(gc * pu - gb * pv, ga * pv - gb * pu) / gdet;
+			vec2 p = vec2(gc * pu - gb * pv, ga * pv - gb * pu) * invGdet;
 			if (dot(p, p) > 64.0) continue;
 
 			// Same flux normalisation as a star: the 1/w2 is what makes these
 			// brighten under lensing instead of just moving.
-			acc += point_flux(flux * (0.3 + 2.4 * h.x / max(accept, 1e-4)) / w2) * sky_psf(p);
+			acc += point_flux(flux * (0.3 + 2.4 * h.x / max(accept, 1e-4)) * invW2) * sky_psf(p);
 		}
 	}
 	return acc;
 }
 
 // Supernova remnants: annuli (limb-brightened shells), in source angle.
-float sky_snr(vec3 dir, float face, vec2 g, float w2){
-	float acc = 0.0;
+float sky_snr(vec3 dir, float face, vec2 fc, vec2 g, float w2){
+	float shellAcc = 0.0;
 	float cells = 6.0;
-	vec2 cell = floor((g * 0.5 + 0.5) * cells);
+	float pixSig = uPsfPx * sqrt(w2);
+	float maxThick = max(0.055 * 0.22, pixSig);
+	vec2 cellPos = (g * 0.5 + 0.5) * cells;
+	vec2 cell = floor(cellPos);
+	// Beyond e^2 = 40, exp(-20) = 2e-9, well below 8-bit / HDR log stretch noise.
+	ivec4 nb = sky_neighbours(cellPos - cell, cells, 0.055 + sqrt(40.0) * maxThick);
 
-	for (int oy = -1; oy <= 1; oy++) {
-		for (int ox = -1; ox <= 1; ox++) {
+	for (int oy = nb.y; oy <= nb.w; oy++) {
+		for (int ox = nb.x; ox <= nb.z; ox++) {
 			vec2 cc = cell + vec2(float(ox), float(oy));
 			if (cc.x < 0.0 || cc.y < 0.0 || cc.x >= cells || cc.y >= cells) continue;
 			vec3 h = sky_hash33(vec3(cc + 0.5, face * 11.0 + 77.3));
 			if (h.x > 0.22 * (1.0 + SKY_THICK_STRENGTH)) continue;
-			vec3 sdir = sky_uncube(face, sky_fromGrid((cc + h.yz) / cells * 2.0 - 1.0));
-			if (h.x > 0.22 * sky_bandProfile(sdir)) continue;
-
-			float rad = 0.010 + 0.045 * h.x / 0.22;
-			float thick = max(rad * 0.22, uPsfPx * sqrt(w2));
+			float rad = 0.010 + 0.045 * h.x * (1.0 / 0.22);
+			float thick = max(rad * 0.22, pixSig);
+			float maxD = rad + sqrt(40.0) * thick;
+			vec2 sg = (cc + h.yz) * (2.0 / 6.0) - 1.0;
+			vec2 dg = sg - g;
+			if (!uSkyExhaustive && dot(dg, dg) > maxD * maxD * SKY_GRID_BOUND2) continue;
+			vec3 sdir = sky_uncube(face, sky_fromGrid(sg));
 			float d = length(dir - sdir);
 			float e = (d - rad) / thick;
-			acc += exp(-0.5 * e * e) * (0.6 + 0.8 * sky_fbm(dir * 40.0, 3)) * 0.55;
+			float e2 = e * e;
+			if (!uSkyExhaustive && e2 > 40.0) continue;
+			if (h.x > 0.22 * sky_bandProfile(sdir)) continue;
+
+			shellAcc += exp(-0.5 * e2);
 		}
 	}
-	return acc;
+	if (shellAcc <= 0.0) return 0.0;
+	return shellAcc * (0.6 + 0.8 * sky_fbm(dir * 40.0, 3)) * 0.55;
 }
 
 // ---- footprint-independent layers. Diffuse emission and dust ignore the pixel
@@ -603,6 +735,7 @@ vec2 sky_cacheUV(float face, vec2 g){
 //            solid angle, and the pair carries the anisotropy
 //   D        the observer's Doppler factor (sky_doppler), 1.0 with no boost
 vec3 skyRadianceD(vec3 dir, vec3 ddx_in, vec3 ddy_in, float D){
+	if (uSkyGain <= 0.0) return vec3(0.0);
 	// The intergalactic environment leaves visible emission to the scene's galaxies.
 	if (uVisibleBand > 0.5 && uStarDensity == 0.0 && uGlow == 0.0 && uBulge == 0.0
 	    && uHii == 0.0 && uRefl == 0.0 && uGalaxies == 0.0) return vec3(0.0);
@@ -656,24 +789,57 @@ vec3 skyRadianceD(vec3 dir, vec3 ddx_in, vec3 ddy_in, float D){
 		reach = min(reach, 8.0 * sqrt(lmax));
 	}
 
+	float gridReach2 = reach * reach * SKY_GRID_BOUND2;
+	bool maskAvail = !uSkyExhaustive && uSkyMaskReady;
+	bool useCellMask = maskAvail && gridReach2 <= SKY_MASK_R2;
+	bool useCoarseMask = maskAvail && !useCellMask && gridReach2 <= SKY_MASK_R2_COARSE;
+	bool needMask = useCellMask || useCoarseMask
+		|| (maskAvail && ((uwGalaxies > wEps && uGalaxies > 0.0 && sigma <= 2.82e-3)
+			|| (uwSnr > wEps && sigma <= 0.055 * 0.22)));
+	uvec4 cm = uvec4(0xFFu, 0xFFu, 0u, 0u);
+	if (needMask) {
+		ivec2 mTile = ivec2(clamp(floor((g * 0.5 + 0.5) * 512.0), vec2(0.0), vec2(511.0)));
+		ivec2 mOff = ivec2(int(mod(face, 3.0)), int(floor(face / 3.0))) * 512;
+		cm = uvec4(round(texelFetch(uSkyCellMask, mOff + mTile, 0) * 255.0));
+	}
+
 	// In X-ray and gamma every procedural star (T <= 34000 K) reaches
 	// sky_starBand's e^-80 floor. Even after the 1e-16 footprint floor,
 	// PSF and beaming up to 32^4, that energy is below the HDR precision.
-	if (uSkyExhaustive || uVisibleBand > 0.5 || uTheta < 100.0 * SKY_STAR_MAX_TEMP || D > 32.0) {
+	// When uFirstTier >= SKY_TIERS (e.g. visible-band Hipparcos scenes), no procedural
+	// tiers execute, so skip sky_clusterField and sky_bandProfile completely.
+	if (uFirstTier < SKY_TIERS && uStarDensity > 0.0 && uStarGain > 0.0
+	    && (uSkyExhaustive || uVisibleBand > 0.5 || uTheta < 100.0 * SKY_STAR_MAX_TEMP || D > 32.0)) {
+		uint firstMask = (~((1u << uint(max(uFirstTier, 0))) - 1u)) & 0x3Fu;
+		uint starBits = useCellMask ? (cm.x & firstMask)
+			: (useCoarseMask ? ((((cm.y >> 3u) & 7u) | 0x38u) & firstMask) : firstMask);
+		// Tier 5 (128 cells) is the first to crossfade into diffuse at sigma > 0.7 * pi/256 = 0.00859.
+		if (starBits != 0u || sigma >= 0.0085) {
 		// ---- stars, crowding toward the plane. Density stays live: interpolating it
 		// would move the acceptance threshold and add or remove individual stars.
+		float invGdet = 1.0 / gdet;
+		float invW2 = 1.0 / w2;
+		float deltaMax2 = 400.0 * w2 * uPsfPx * uPsfPx;
+		const float TIER_CELLS[6] = float[6](4.0, 8.0, 16.0, 32.0, 64.0, 128.0);
+		const float TIER_FLUX[6]  = float[6](1.0, 0.398, 0.158404, 0.063044792, 0.025091827, 0.009986547);
 		vec2 clus = sky_clusterField(dir, face, g);
 		float density = uStarDensity * (1.0 + uPlaneConc * sky_bandProfile(dir) + clus.x);
 		// The equiangular cell weight peaks at the face centre. Leave room for fp32 rounding.
 		float maxAccept = density * 0.62 * 1.000001;
+		if (useCellMask) {
+			if (maxAccept < float(cm.z) * (1.0 / 255.0)) starBits &= ~32u;
+			if (maxAccept < float(cm.w) * (1.0 / 255.0)) starBits &= ~16u;
+		}
+		float logNuRatio3 = uVisibleBand > 0.5 ? 0.0 : log(uNuRatio3);
 		for (int t = 0; t < SKY_TIERS; t++) {
 			if (t < uFirstTier) continue;
 			float tier  = float(t);
-			float cells = 4.0 * exp2(tier);             // cells per face edge
+			float cells = TIER_CELLS[t];                // cells per face edge
+			float invCells2 = 2.0 / cells;
 			// Angular size of one cell. Tier k has 4x the cells and 1/2.512 the flux of
 			// tier k-1: one magnitude bin per tier, N(<m) ~ 10^(0.6m) for free.
 			float cellAng = (SKY_PI * 0.5) / cells;
-			float flux    = uStarFlux * pow(0.398, tier);
+			float flux    = uStarFlux * TIER_FLUX[t];
 
 			// Points while the cell is wider than the PSF, otherwise mean surface brightness.
 			// The crossfade conserves flux, and since w shrinks under magnification the ring
@@ -681,22 +847,27 @@ vec3 skyRadianceD(vec3 dir, vec3 ddx_in, vec3 ddy_in, float D){
 			float diffuseMix = sky_hermite(cellAng * 2.2, cellAng * 0.7, sigma);
 			diffuseMix = 1.0 - diffuseMix;
 
-			if (diffuseMix < 0.999) {
+			if (diffuseMix < 0.999 && (starBits & (1u << uint(t))) != 0u) {
 				vec2 cellPos = (g * 0.5 + 0.5) * cells;
 				vec2 cell = floor(cellPos);
 				ivec4 nb = sky_neighbours(cellPos - cell, cells, reach);
+				float keyZ = face * 64.0 + tier * 7.31;
+				float pointGain = uStarGain * (1.0 - diffuseMix) * invW2;
+				bool hasSpike = t == 0;
 				for (int oy = nb.y; oy <= nb.w; oy++) {
 					for (int ox = nb.x; ox <= nb.z; ox++) {
 						vec2 cc = cell + vec2(float(ox), float(oy));
 						// Off-face cells belong to the neighbouring face.
 						if (cc.x < 0.0 || cc.y < 0.0 || cc.x >= cells || cc.y >= cells) continue;
 
-						vec3 key = vec3(cc + 0.5, face * 64.0 + tier * 7.31);
+						vec3 key = vec3(cc + 0.5, keyZ);
+						vec3 h   = sky_hash33(key);
+						vec2 sg  = (cc + h.xy) * invCells2 - 1.0;     // grid coords of the star
+						vec2 dg  = sg - g;
+						if (!uSkyExhaustive && dot(dg, dg) > gridReach2) continue;
 						vec3 h2  = sky_hash33(key + 19.73);
-					if (h2.x > maxAccept) continue;
-					vec3 h   = sky_hash33(key);
+						if (h2.x > maxAccept) continue;
 
-						vec2 sg  = (cc + h.xy) / cells * 2.0 - 1.0;   // grid coords of the star
 						vec2 sfc = sky_fromGrid(sg);
 						// Clamped: a cell holds one star, so an acceptance above 1 would make the
 						// resolved and unresolved branches disagree (by ~100× in a globular).
@@ -707,25 +878,25 @@ vec3 skyRadianceD(vec3 dir, vec3 ddx_in, vec3 ddy_in, float D){
 						vec3 delta = sdir - dir;
 						// Cheap reject before the projection: nothing further than a few
 						// footprints away can land inside the kernel.
-						if (dot(delta, delta) > 400.0 * w2 * uPsfPx * uPsfPx) continue;
+						if (dot(delta, delta) > deltaMax2) continue;
 
 						// Least-squares offset in pixels.
 						float pu = dot(ddx, delta);
 						float pv = dot(ddy, delta);
-						vec2 p = vec2(gc * pu - gb * pv, ga * pv - gb * pu) / gdet;
+						vec2 p = vec2(gc * pu - gb * pv, ga * pv - gb * pu) * invGdet;
 						if (dot(p, p) > 64.0) continue;
 
 						// half a magnitude of scatter within the bin, so the tiers do not
 						// read as five discrete brightness classes
-						float f = flux * pow(10.0, -0.4 * (h.z - 0.5));
+						float f = flux * exp2(-1.3287712379549449 * (h.z - 0.5));
 						// the cluster bias is what makes an open cluster read blue and a
 						// globular read amber, rather than both being a local density bump
 						float T = sky_starTemp(clamp(h2.y + clus.y, 0.0, 0.9999), tier);
 
 						// Dividing by w2 is what turns the shrinking footprint into flux
 						// amplification: peak radiance rises as mu up to point_flux's knee.
-						float amp = point_flux(f * sky_starBand(T) * uStarGain * (1.0 - diffuseMix) / w2)
-						          * (sky_psf(p) + sky_spike(p) * step(tier, 0.5));
+						float psf = sky_psf(p) + (hasSpike ? sky_spike(p) : 0.0);
+						float amp = point_flux(f * sky_starBandLog(T, logNuRatio3) * pointGain) * psf;
 
 						total += sky_emit(sky_blackbody(T, D), 1.0, amp);
 					}
@@ -739,9 +910,10 @@ vec3 skyRadianceD(vec3 dir, vec3 ddx_in, vec3 ddy_in, float D){
 				// Same clamped acceptance; cellWeight at the ray's cell is close enough.
 				float pMean = min(density * sky_cellWeight(fc) * 0.62, 1.0);
 				float amp = diffuseMix * pMean * flux / cellOmega
-				          * sky_starBand(meanT) * uStarGain;
+				          * sky_starBandLog(meanT, logNuRatio3) * uStarGain;
 				total += sky_emit(sky_blackbody(meanT, D), 1.0, amp);
 			}
+		}
 		}
 	}
 
@@ -749,26 +921,26 @@ vec3 skyRadianceD(vec3 dir, vec3 ddx_in, vec3 ddy_in, float D){
 	total = cached ? total + diffuse.rgb : sky_diffuseAdd(total, dir, tau, ext);
 
 	// ---- galaxies and compact sources, behind the full dust column.
-	if (uwGalaxies > wEps) {
-		float gal = sky_galaxies(dir, face, g, w2) * uGalaxies;
+	if (uwGalaxies > wEps && uGalaxies > 0.0 && (!maskAvail || sigma > 2.82e-3 || (cm.x & 64u) != 0u)) {
+		float gal = sky_galaxies(dir, face, fc, g, w2) * uGalaxies;
 		total += sky_emit(vec3(0.86, 0.83, 0.78), uwGalaxies, gal) * ext;
 	}
 
-	if (uwSnr > wEps)
-		total += sky_emit(vec3(0.0), uwSnr, sky_snr(dir, face, g, w2));
+	if (uwSnr > wEps && (!maskAvail || sigma > 0.055 * 0.22 || (cm.x & 128u) != 0u))
+		total += sky_emit(vec3(0.0), uwSnr, sky_snr(dir, face, fc, g, w2));
 
 	// Densities for a gamma ridge plus scattered points, and a handful of X-ray
 	// binaries. Three 3x3 neighbourhoods: the most expensive part, skipped in the visible.
 	float cf = uStarFlux * 0.030;
-	if (uwPulsar > wEps)
+	if (uwPulsar > wEps && (!useCellMask || (cm.y & 1u) != 0u))
 		total += sky_emit(vec3(0.0), uwPulsar,
-			sky_compact(dir, ddx, ddy, ga, gb, gc, gdet, w2, reach, face, g, 13.0,  5.0, 1.0, 0.16, cf * 0.6));
-	if (uwXrb > wEps)
+			sky_compact(dir, ddx, ddy, ga, gb, gc, gdet, w2, reach, face, fc, g, 13.0,  5.0, 1.0, 0.16, cf * 0.6));
+	if (uwXrb > wEps && ((!useCellMask && !useCoarseMask) || (useCellMask ? (cm.y & 2u) : (cm.y & 64u)) != 0u))
 		total += sky_emit(vec3(0.0), uwXrb,
-			sky_compact(dir, ddx, ddy, ga, gb, gc, gdet, w2, reach, face, g,  9.0, 61.0, 1.0, 0.13, cf * 0.9));
-	if (uwBlazar > wEps)
+			sky_compact(dir, ddx, ddy, ga, gb, gc, gdet, w2, reach, face, fc, g,  9.0, 61.0, 1.0, 0.13, cf * 0.9));
+	if (uwBlazar > wEps && ((!useCellMask && !useCoarseMask) || (useCellMask ? (cm.y & 4u) : (cm.y & 128u)) != 0u))
 		total += sky_emit(vec3(0.0), uwBlazar,
-			sky_compact(dir, ddx, ddy, ga, gb, gc, gdet, w2, reach, face, g, 11.0, 29.0, 0.0, 0.05, cf * 0.7));
+			sky_compact(dir, ddx, ddy, ga, gb, gc, gdet, w2, reach, face, fc, g, 11.0, 29.0, 0.0, 0.05, cf * 0.7));
 
 	return total * uSkyGain;
 }

@@ -47,12 +47,16 @@ void fragment() {
 	if (uCloudCoverage <= 0.0) discard;
 	vec3 rd = normalize(vDir);
 	vec2 interval = cloud_interval(uCamLocal, rd);
-	if (interval.y <= interval.x) discard;
-	// Opaque ground, tower and vehicle geometry clip the cloud on every pixel.
-	float d = texture(uDepth, SCREEN_UV).r;
-	vec4 v = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, d, 1.0);
-	float scene = length(v.xyz / v.w);
 	float shell_end = min(interval.y, uMaxDist);
+	if (shell_end <= interval.x) discard;
+	// Opaque ground, tower and vehicle geometry clip the cloud on every pixel.
+	// Reverse-Z sky depth is 0: skip INV_PROJECTION_MATRIX when unobstructed.
+	float d = textureLod(uDepth, SCREEN_UV, 0.0).r;
+	float scene = uMaxDist + 1000.0;
+	if (d > 0.0) {
+		vec4 v = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, d, 1.0);
+		scene = length(v.xyz / v.w);
+	}
 	float t1 = min(shell_end, scene);
 	if (t1 <= interval.x) discard;
 

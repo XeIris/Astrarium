@@ -182,7 +182,9 @@ func _fill() -> void:
 			var live := PackedByteArray(); live.resize(nn)
 			for iz in nn:
 				for ix in nn:
-					if h0r[c][iz * nn + ix] != 0.0 or h0r[c][((nn - iz) % nn) * nn + (nn - ix) % nn] != 0.0:
+					var ii := iz * nn + ix
+					var jj := ((nn - iz) % nn) * nn + (nn - ix) % nn
+					if h0r[c][ii] != 0.0 or h0i[c][ii] != 0.0 or h0r[c][jj] != 0.0 or h0i[c][jj] != 0.0:
 						live[iz] = 1
 						break
 			if _live.size() <= c: _live.append(live)
@@ -216,14 +218,36 @@ func unresolved_slope() -> float:
 		k = kn
 	return total
 
+static var _native := -1
+## False forces the GDScript IFFT fallback (oceancheck compares both bit for bit).
+var use_native := true
+
+static func native_available() -> bool:
+	if _native < 0:
+		_native = 1 if ClassDB.class_exists("NBodyKernel") and ClassDB.class_has_method("NBodyKernel", "ocean_snapshot") else 0
+	return _native == 1
+
 ## The CPU's grids at time t (s on the site's clock): h̃(k,t) = h̃₀(k)e^{−iωt} + h̃₀*(−k)e^{iωt}, then
 ## D̂ = i(k/|k|)h̃, through two inverse FFTs per cascade (the horizontal pair packed as one complex field).
 func snapshot(t: float) -> void:
 	if t == t_snap: return
 	t_snap = t
+	var native := use_native and native_available()
 	for c in PHYSICS:
 		var nn := n[c]
 		var dk := TAU / L[c]
+		if native:
+			var m := nn * nn
+			var buf := PackedFloat64Array([float(4 + 3 * m), float(nn), dk, t])
+			buf.append_array(h0r[c])
+			buf.append_array(h0i[c])
+			buf.append_array(omega[c])
+			var out: PackedFloat64Array = ClassDB.class_call_static("NBodyKernel", "ocean_snapshot", buf)
+			if out.size() == 4 + 3 * m and out[0] == 0.0:
+				dx[c] = out.slice(4, 4 + m)
+				dz[c] = out.slice(4 + m, 4 + 2 * m)
+				hy[c] = out.slice(4 + 2 * m, 4 + 3 * m)
+				continue
 		var ar := dx[c]; var ai := dz[c]
 		var br := hy[c]
 		var bi := PackedFloat64Array(); bi.resize(nn * nn)

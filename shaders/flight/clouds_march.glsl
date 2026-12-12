@@ -1,6 +1,6 @@
 #[compute]
 #version 450
-layout(local_size_x=8,local_size_y=8) in;
+layout(local_size_x=8,local_size_y=4) in;
 layout(set=0,binding=0) uniform sampler2D uDepth;
 layout(set=0,binding=1) uniform sampler3D uCloudShape;
 layout(set=0,binding=2) uniform sampler3D uCloudWorley;
@@ -54,7 +54,11 @@ void main() {
 	vec3 ray_view = vec3((2.0 * uv.x - 1.0) / optics.x, (1.0 - 2.0 * uv.y) / optics.y, -1.0);
 	mat3 basis = mat3(P.data[31].xyz, P.data[32].xyz, P.data[33].xyz);
 	float d = texelFetch(uDepth, px, 0).r;
-	float scene = optics.z * optics.w / (optics.z + d * (optics.w - optics.z)) * length(ray_view);
+	// Reverse-Z sky depth is 0: match clouds_spatial.gdshaderinc so short cockpit far planes
+	// never disagree with the full-res resolve on clouds beyond camera.far.
+	float scene = d > 0.0
+		? optics.z * optics.w / (optics.z + d * (optics.w - optics.z)) * length(ray_view)
+		: uMaxDist + 1000.0;
 	vec3 rd = normalize(basis * ray_view);
 	vec2 interval = cloud_interval(uCamLocal, rd);
 	float t1 = min(interval.y, min(scene, uMaxDist));
