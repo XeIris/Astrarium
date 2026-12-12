@@ -1,0 +1,240 @@
+# Astrarium Expedition
+
+Design direction agreed on 13 December 2026. This is a plan for future work.
+The implementation notes describe the starting point at `4eab159`. The opening
+has been tried in a separate cinematic study. The game still uses its existing
+title screen, modes and [save format](save-format.md).
+
+## Decisions to carry forward
+
+**Look anywhere. Travel to be there.** From Earth you can preview the shore of
+a sea on Titan immediately. To step out of a vehicle there, collect a reading
+or build a station, your astronaut has to make the journey.
+
+- Play an independent explorer. The player chooses the question, destination
+  and pace. No rank, campaign plot or quest giver is required.
+- Play a distinctive, high-quality 3D anime lead. Customize the face, hair,
+  colors and outfits. Use the same character in the menu and in the world.
+- Start at a walkable Earth spaceport. A few people and working robots give it
+  life. Dorms, meals and daily routines are atmosphere. Leave needs meters,
+  mandatory sleep and relationship systems out of the initial scope.
+- Make the existing fleet available from the start. Real vehicles and imagined
+  ones from different eras can share the hangar. Leave money and technology
+  unlocks out. A vehicle still needs the propulsion, payload capacity and
+  landing equipment for its mission.
+- Recover from accidents through checkpoints. Give the player a way back if
+  the latest save leaves the ship stranded.
+- Advance Earth time and keep home instruments recording during long flights.
+  Count elapsed time for the explorer without visibly aging the character.
+- Keep Sandbox independent. Exploring a copy creates a new history. Later
+  editor changes affect only a new expedition the player explicitly starts.
+
+## What makes a second mission worthwhile
+
+The player comes home with observations that change the next plan. A lunar
+instrument is a good first example.
+
+1. From the terrace, select the Moon in the sky. Compare two landing sites in
+   the atlas. One has flatter ground. The other might keep a solar array in
+   sunlight longer. Scrub the proposed arrival date and inspect predicted shadows.
+2. Pin a site, choose a light sensor and check the route in mission control.
+   Walk to the hangar, inspect the vehicle and board via the tower. Fly by hand,
+   use guidance or skip a supported leg with its time and resource costs shown.
+3. Land, open the hatch and walk out. The lander remains where it touched down.
+   Drive a rover, place the sensor and mark a candidate site for a power unit.
+4. Back in the lab, overlay recorded illumination on the prediction. A nearby
+   ridge might shorten the useful day. If the curves agree, show that too.
+   Decide whether to bring storage, change the arrival date or move the array.
+5. Return to the same coordinates with equipment. A station grows from a
+   sensor to a powered shelter and eventually a base for another departure.
+
+Build the campus around those actions. Give the observatory and lab the tools
+to schedule and compare measurements, mission control the route planner, and
+the hangar and launch complexes the real vehicle selected. The dorm holds a
+wardrobe, photos and a mission journal. Consider shortcuts between visited
+facilities so repeat launches stay convenient.
+
+Favor a small set of authored systems. Give each a scientific question, such
+as seasonal conditions on Mars, flight weather on Titan or the consequences
+of different assumed atmospheres on Proxima b. Use procedural detail to fill
+in terrain and weather under those constraints. Label **observed**, **modeled**
+and **fictional** properties individually. A real star can have a hypothetical
+planetary environment. Fictional systems and spacecraft are welcome.
+
+## One atlas, one expedition
+
+Zoom from nearby stars to a system, a world and a surface site. Carry the
+selection through every scale. The same actions work across the Solar System
+and at another star.
+
+| Action | What the player gets | What changes in the expedition |
+| --- | --- | --- |
+| Observe | Catalogue data, telescope views and received recordings | A scheduled instrument can add a dated observation |
+| Preview | A globe, a simulated surface and forecasts for a chosen date | Only pins the player elects to keep. The astronaut, vessel and simulation clock stay under their existing controls |
+| Plan | Legs, vehicles, launch windows, travel times, fuel and reasons a route might fail | A saved itinerary |
+| Travel | Boarding, local flight, cruise when needed, arrival and disembarkation | Location, physical state, elapsed time and resources |
+
+A preview cannot collect local samples, place hardware or discover the actual
+future weather. A time scrub is a prediction. Keep the explorer's location
+visible while looking elsewhere. A player in flight must be able to close the
+atlas and return to the same vessel.
+
+**Time away from home.** Earth's observatory follows its schedule as accepted
+simulation time advances. The explorer's clock accumulates proper time across
+vehicles and on foot. Show both elapsed times after a crossing. A proposed
+extension records when a measurement was made and when its signal can reach
+the traveler. The home archive can contain years of data the crew has yet to
+receive. No real-world offline timer is implied.
+
+**Arriving at a star.** Keep the active system in detail. Give other systems
+a dated state, scheduled observations and a tested way to advance to the
+arrival epoch. Define the incoming position, velocity and capture plan before
+switching to local flight. Preserve fuel, both clocks and the selected target.
+Only offer travel where the simulation can support it. An unstable custom
+system may need full integration. Explain limits before departure.
+
+## Sandbox and existing modes
+
+Keep instant surface visits from Sandbox. Add **Explore a copy** to a paused
+live system or saved snapshot. Show the epoch, eligible sites and starting
+craft. A system without Earth can start with a supported surface foothold or a
+ship in a valid orbit. If neither works, explain why and leave observation
+available. Never substitute the Solar System silently.
+
+Copy the validated live state, including body motion, climate inputs, seeds
+and clock. Keep the source name for provenance. Editing or deleting the source
+must leave the expedition playable. For example, changing the star in the
+editor must leave an established station and its recorded temperatures intact.
+An optional later action could copy an expedition back into a sandbox to try
+that experiment with the station present. Revalidate sites after edits.
+
+Keep direct access to **Sandbox**, **Observatory** and **Learn**. The middle
+menu choice is **Expedition**. The study calls the remaining choice **Free
+Flight**. Consider **Free Explore** if it groups standalone Spaceflight,
+Planetary exploration and historical missions. Preserve access to existing
+saves without requiring a character or an expedition.
+
+## Recovery
+
+Proposed policy for the first playable build:
+
+- Protect a pre-departure checkpoint and keep a short history of recent
+  checkpoints separate from manual saves. Offer earlier entries with time,
+  location, mission phase and remaining fuel.
+- Save before risky transitions where restoration is supported, such as
+  departure and descent. Keep the previous checkpoint until the next has
+  been written and validated. A loadable state can still be impossible to fly
+  home from.
+- After a loss, allow retry, an earlier checkpoint or a manual save. If all
+  recent states strand the player, offer the protected departure point.
+  If no valid recovery remains, explain that and preserve the saves. Never
+  trap the player in an automatic reload loop.
+- A retry restores one consistent timeline, including observations and base
+  state. Replaying an interval must not duplicate equipment or measurements.
+
+## Character and spacecraft interiors
+
+Start by fitting one adult skeleton to a real seat in the game's local metre
+frame. Keep limb lengths and eye height within a tested range. Give the face a
+small set of sculpted shapes, independently adjustable hair, eyes and colors,
+and base clothes, a flight uniform and a pressure suit. Save stable part IDs,
+palette values and shape weights with a version so the same look can be
+reconstructed after a reload.
+
+Aim for the finish of a premium anime RPG. Review the eyes, face shadows,
+hair highlights and expressions in a menu close-up, then check the silhouette
+in motion under the same low Sun that lights the launch pad. Test wind,
+blinking, gaze and cloth movement. A character who looks good only in a
+portrait light has yet to pass the test.
+
+### Open-source candidates to test
+
+These are research leads, reviewed from upstream documentation. No dependency
+or model has been adopted.
+
+| Candidate | What to try | What to verify |
+| --- | --- | --- |
+| [M3 CharacterStudio](https://github.com/M3-org/CharacterStudio) | Study its modular VRM avatar editor, separate asset packs, color selection and GLB/VRM export | Can two outfits and hairstyles share one rig and keep facial controls after export? Keep the game UI native to Godot |
+| [Hamr](https://github.com/hrabanazviking/Hamr) | Evaluate its headless Blender workflow and parameter files for repeatable anime character variants | Build the same preset twice, inspect the mesh and compare expressions, skinning and proportions. Verify the toolchain on our development platform |
+| [VRM Add-on for Blender](https://github.com/saturday06/VRM-Addon-for-Blender) and [Godot VRM](https://github.com/V-Sekai/godot-vrm) | Refine the lead in Blender and compare a VRM import using MToon, expressions and spring bones with a conventional GLB import | Check Godot 4.7 import and export, deformation, material quality, hair motion and frame cost |
+
+The [CharacterStudio code](https://github.com/M3-org/CharacterStudio/blob/main/LICENSE),
+[Hamr code](https://github.com/hrabanazviking/Hamr/blob/main/LICENSE) and
+[Godot VRM code](https://github.com/V-Sekai/godot-vrm/blob/master/LICENSE)
+carry MIT notices. Check the terms of each mesh, texture, animation, font and
+sample avatar independently before including it in this public repository or
+a build. Record the selected revisions, credits and redistribution terms in
+[THIRD_PARTY.md](../THIRD_PARTY.md) when adopting anything.
+
+### Prove the fit before modeling whole ships
+
+Use the [Survey Shuttle cockpit](movie-spacecraft.md#ranger-reconstruction)
+to check seated eye position, sightlines, hand reach, knees and helmet
+clearance. Then test a hatch and a short cabin route with the pressure suit
+on. Check the camera as well as the collision shape. Keep exterior dimensions
+and flight physics intact. A tight capsule can support a seated view and a
+boarding transition. Reserve free movement for spaces that fit a person.
+Distinguish walking under gravity, moving in a rotating habitat and floating
+in free fall when expanding interiors.
+
+## Opening and menu
+
+1. Center the existing Astrarium wordmark inside an ASCII black hole with
+   **Press any key to enter** below. Trace the actual rendered disc at the
+   reveal camera pose. Sample its light separately from the stars and ship.
+   Keep the SVG as the app icon.
+2. On input, use a brief warm flash and peel the glyphs away in place. Lock
+   camera pose, field of view, aspect and disc scale through the dissolve.
+   The bright side, dark center and outer rim should line up when paused
+   halfway. Start the camera move after the reveal.
+3. Show the spinning **Expedition Ring** (Endurance) approaching the hole,
+   Jupiter past Io, then Saturn V clearing the tower. This is cinematic
+   staging. The ring's existing engines do not support interstellar cruise.
+4. Resolve into the playable lead at a coastal spaceport terrace at dawn,
+   observatory to one side and a tower across the water. Center the choices
+   along the bottom. Selecting a new expedition can swing the camera behind
+   the character and hand over control. Resume restores the saved location.
+   Let returning players skip the reel.
+
+The revised offline study sampled an isolated disc render and loaded planet
+maps synchronously. For a live title, request Jupiter's Cassini and Io's
+Galileo textures early through [PlanetMaps](../sim/planetmaps.gd). Hold the
+cut until both materials are bound and a frame has drawn. If a map fails,
+choose a consistent fallback for the shot. Test cold starts, alternate aspect
+ratios and skipping while assets load. A fixed warm-up frame count allowed a
+visible texture change in the first study.
+
+## Implementation order and acceptance tests
+
+1. **Prove the lead and the walk.** Test the same rig in the menu, walking
+   from terrace to planning room and seated in the cockpit. Change outfit,
+   save and restore the appearance and location. Validate the suit fit before
+   expanding the wardrobe or campus.
+2. **Keep the lander.** Start with a landed lunar craft. Exit, walk, deploy
+   a sensor, save, reload and reboard the same craft. Opening a remote
+   preview must preserve the vessel. Today [the stage](../main.gd) ends an
+   active flight on entering [Showcase](../sim/showcase.gd). Separate who
+   owns the expedition state from who owns the camera and input.
+3. **Complete the first trip.** Connect the campus to an existing launcher,
+   guidance, landing and return. Use one selected target across the
+   [exploration map](../ui/explore_map.gd) and [flight map](../ui/space_map.gd).
+   Recover a failed descent from an earlier checkpoint. Bring measurements
+   home and use them to choose a second site.
+4. **Test independence.** Repeat the visit from a sandbox without Earth.
+   Modify the source star and reload both histories independently.
+5. **Cross to one other system.** [Spaceflight](../sim/flight/spaceflight.gd)
+   currently stops at a star target. Demonstrate departure, mid-cruise
+   reload, arrival into local flight and a return to a home observatory
+   whose dated records agree with elapsed time.
+
+Design the expedition save alongside the first test. Extend
+[SaveGame](../sim/save_game.gd) with a separate save kind, stable system,
+body and craft identities, surface anchors, parked vehicles, character state,
+instrument schedules, records and crossing state. Validate the whole save
+before changing the stage. Current saves exclude cruise and some deployed
+vehicles. Test both uninterrupted and restored trips. Keep orrery physics in
+AU and local movement in metres with explicit frame conversions.
+
+Use existing spacecraft throughout these tests. Start later customization
+with equipment and payloads. Full craft construction, an economy, visible
+aging and a life simulation are outside the initial plan.
