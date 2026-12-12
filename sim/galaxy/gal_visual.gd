@@ -122,15 +122,13 @@ static var _arm_cache := {}
 ## ism_norms() per model, as bake_arms() caches the maps.
 static var _norm_cache := {}
 static var _cache_mutex := Mutex.new()
-static var _native_bake_checked := false
-static var _native_bake_ok := false
+static var _native_bake_state := -1
 var use_native_bake := true
 
 static func native_bake_available() -> bool:
-	if not _native_bake_checked:
-		_native_bake_checked = true
-		_native_bake_ok = ClassDB.class_exists(&"NBodyKernel") and ClassDB.class_has_method(&"NBodyKernel", &"gal_bake_arms")
-	return _native_bake_ok
+	if _native_bake_state < 0:
+		_native_bake_state = 1 if (ClassDB.class_exists(&"NBodyKernel") and ClassDB.class_has_method(&"NBodyKernel", &"gal_bake_arms")) else 0
+	return _native_bake_state == 1
 var _l_young := 0.0
 var _model_key := ""
 var arm_img: Image = null
@@ -974,6 +972,8 @@ func _bake_arms_native() -> Dictionary:
 		st[o] = float(ct[0]); st[o + 1] = float(ct[1])
 		o += 2
 	var res: PackedFloat64Array = ClassDB.class_call_static(&"NBodyKernel", &"gal_bake_arms", st)
+	if res.size() != total or res[0] != 0.0:
+		return {}
 	var raw := res.to_byte_array().slice(pix_off * 8, pix_off * 8 + ARM_N * ARM_N * 12)
 	var img := Image.create_from_data(ARM_N, ARM_N, false, Image.FORMAT_RGBF, raw)
 	return {"img": img, "integral": res[1], "disc": res[2], "mx": Vector3(res[3], res[4], res[5]),

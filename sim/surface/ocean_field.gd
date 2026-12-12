@@ -182,7 +182,9 @@ func _fill() -> void:
 			var live := PackedByteArray(); live.resize(nn)
 			for iz in nn:
 				for ix in nn:
-					if h0r[c][iz * nn + ix] != 0.0 or h0r[c][((nn - iz) % nn) * nn + (nn - ix) % nn] != 0.0:
+					var ii := iz * nn + ix
+					var jj := ((nn - iz) % nn) * nn + (nn - ix) % nn
+					if h0r[c][ii] != 0.0 or h0i[c][ii] != 0.0 or h0r[c][jj] != 0.0 or h0i[c][jj] != 0.0:
 						live[iz] = 1
 						break
 			if _live.size() <= c: _live.append(live)

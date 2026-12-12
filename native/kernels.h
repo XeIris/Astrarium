@@ -30,5 +30,6 @@ static inline int kernel_count(double value) {
 /* NaN-propagating min/max (fmin/fmax would drop NaN). */
 static inline double jmin(double a, double b) { if (isnan(a) || isnan(b)) return NAN; return a < b ? a : b; }
 static inline double jmax(double a, double b) { if (isnan(a) || isnan(b)) return NAN; return a > b ? a : b; }
+static inline double kernel_clampd(double x, double lo, double hi) { return x < lo ? lo : (x > hi ? hi : x); }
 
 #endif

@@ -57,6 +57,7 @@ var peak_accel := 0.0
 
 # The snap the probes' first sample is at, as a count of SNAPs: the times themselves do not compare exactly.
 var _probe_i := -0x7fffffff
+var _probe_gen := 0
 var _probe_t := PackedFloat64Array([-INF, -INF])
 var _probe_x0 := 0.0
 var _probe_z0 := 0.0
@@ -64,20 +65,18 @@ var _probe_h: Array[PackedFloat64Array] = [PackedFloat64Array(), PackedFloat64Ar
 var _probe_d: Array[PackedFloat64Array] = [PackedFloat64Array(), PackedFloat64Array()]
 var _acc := 0.0
 var use_native := true
-static var _native_checked := false
-static var _native_ok := false
+static var _native_state := -1
 var _native_buf := PackedFloat64Array()
 var _native_hull_offs := PackedInt32Array()
 var _native_hull_refs: Array = []
 var _native_hull_nv := PackedInt32Array()
 var _native_hull_nt := PackedInt32Array()
-var _native_probe_i := -0x7fffffff
+var _native_probe_gen := -1
 
 static func _has_native() -> bool:
-	if not _native_checked:
-		_native_checked = true
-		_native_ok = ClassDB.class_exists(&"NBodyKernel") and ClassDB.class_has_method(&"NBodyKernel", &"floater_loads")
-	return _native_ok
+	if _native_state < 0:
+		_native_state = 1 if (ClassDB.class_exists(&"NBodyKernel") and ClassDB.class_has_method(&"NBodyKernel", &"floater_loads")) else 0
+	return _native_state == 1
 
 func _init(gravity: float, liquid: Dictionary, air_density: float) -> void:
 	g = gravity
@@ -139,6 +138,7 @@ func _refresh_probes() -> void:
 		_sample(t0, 0)
 	_sample((snap + 1) * SNAP, 1)
 	_probe_i = snap
+	_probe_gen += 1
 	_probe_t[0] = t0; _probe_t[1] = t0 + SNAP
 
 func _sample(at: float, k: int) -> void:
@@ -157,7 +157,9 @@ func _sample(at: float, k: int) -> void:
 ## [fx, fy, fz, tx, ty, tz]. `still` reads a flat, still sea at height 0 (the hydrostatics checks).
 func loads(still := false) -> PackedFloat64Array:
 	if use_native and _has_native():
-		return _loads_native(still)
+		var nat := _loads_native(still)
+		if nat.size() == 6:
+			return nat
 	var out := PackedFloat64Array([0, 0, 0, 0, 0, 0])
 	displaced = 0.0
 	wet = false
@@ -213,11 +215,13 @@ func _sync_native_hulls() -> void:
 		var h: Dictionary = hulls[hi]
 		var bv: PackedFloat64Array = h.verts
 		var tr: PackedInt32Array = h.tris
+		var nv3 := (bv.size() / 3) * 3
+		var nt3 := (tr.size() / 3) * 3
 		_native_hull_refs[hi] = h
 		_native_hull_offs[hi] = total
 		_native_hull_nv[hi] = bv.size()
 		_native_hull_nt[hi] = tr.size()
-		total += 6 + bv.size() + tr.size()
+		total += 6 + nv3 + nt3
 	_native_buf.resize(total)
 	_native_buf[0] = float(total)
 	_native_buf[47] = float(nh)
@@ -225,24 +229,27 @@ func _sync_native_hulls() -> void:
 		var h: Dictionary = hulls[hi]
 		var bv: PackedFloat64Array = h.verts
 		var tr: PackedInt32Array = h.tris
+		var nv := bv.size() / 3
+		var nt := tr.size() / 3
 		var off := _native_hull_offs[hi]
-		_native_buf[off + 4] = float(bv.size() / 3)
-		_native_buf[off + 5] = float(tr.size() / 3)
+		_native_buf[off + 4] = float(nv)
+		_native_buf[off + 5] = float(nt)
 		var vo := off + 6
-		for i in bv.size(): _native_buf[vo + i] = bv[i]
-		var to := vo + bv.size()
-		for i in tr.size(): _native_buf[to + i] = float(tr[i])
-	_native_probe_i = -0x7fffffff
+		for i in nv * 3: _native_buf[vo + i] = bv[i]
+		var to := vo + nv * 3
+		for i in nt * 3: _native_buf[to + i] = float(tr[i])
+	_native_probe_gen = -1
 
 func _loads_native(still: bool) -> PackedFloat64Array:
 	_sync_native_hulls()
+	_native_buf[0] = float(_native_buf.size())
 	if not still and field != null:
 		for h in hulls:
 			if float(h.scale) > 0.0 and (h.verts as PackedFloat64Array).size() >= 3:
 				_refresh_probes()
 				break
-		if _native_probe_i != _probe_i:
-			_native_probe_i = _probe_i
+		if _native_probe_gen != _probe_gen:
+			_native_probe_gen = _probe_gen
 			_native_buf[18] = _probe_t[0]; _native_buf[19] = _probe_x0; _native_buf[20] = _probe_z0
 			var ph0 := _probe_h[0]; var ph1 := _probe_h[1]
 			for i in 25:
@@ -274,6 +281,8 @@ func _loads_native(still: bool) -> PackedFloat64Array:
 		_native_buf[off + 2] = float(h.get("oy", 0.0))
 		_native_buf[off + 3] = float(h.get("oz", 0.0))
 	var res: PackedFloat64Array = ClassDB.class_call_static(&"NBodyKernel", &"floater_loads", _native_buf)
+	if res.size() < 9 or res[0] != 0.0:
+		return PackedFloat64Array()
 	displaced = res[7]
 	wet = res[8] != 0.0
 	return PackedFloat64Array([res[1], res[2], res[3], res[4], res[5], res[6]])

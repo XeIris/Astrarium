@@ -3,6 +3,7 @@
  * workers.h and writes IEEE-754 float32 RGB texels directly into the PackedFloat64Array byte
  * payload for zero-loop Image construction. */
 #include <math.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include "kernels.h"
 #include "workers.h"
@@ -10,10 +11,6 @@
 #define GB_PI  3.14159265358979323846
 #define GB_TAU 6.28318530717958647692
 #define GB_BAR_ANNULUS 0.1
-
-static inline double gb_clamp(double x, double lo, double hi) {
-	return x < lo ? lo : (x > hi ? hi : x);
-}
 
 static inline double gb_smoothstep(double from, double to, double s) {
 	if (from == to) return s <= from ? 0.0 : 1.0;
@@ -84,7 +81,7 @@ typedef struct {
 static inline void gb_arm_radius(const GalBakeCtx *c, int i, double beta, double out[3]) {
 	const double *A = &c->arm_a[i * 4];
 	const double *B = &c->arm_b[i * 4];
-	double b = gb_clamp(beta, B[1], B[2]);
+	double b = kernel_clampd(beta, B[1], B[2]);
 	double t = (b <= A[1]) ? A[2] : A[3];
 	double R = A[0] * exp(-(b - A[1]) * t);
 	double weight = 1.0;
@@ -105,7 +102,7 @@ static inline double gb_arm_beta_weight(const GalBakeCtx *c, int i, double R) {
 	const double *A = &c->arm_a[i * 4];
 	const double *B = &c->arm_b[i * 4];
 	double beta = A[1] - log(R / A[0]) / (R >= A[0] ? A[2] : A[3]);
-	double b = gb_clamp(beta, B[1], B[2]);
+	double b = kernel_clampd(beta, B[1], B[2]);
 	return exp(-0.5 * pow((beta - b) / c->arm_fade, 2.0));
 }
 
@@ -325,11 +322,14 @@ static void gb_gather_write_worker(void *vctx, size_t tid) {
 	}
 }
 
-static double gb_gather_light(GalBakeCtx *c) {
+static int gb_gather_light(GalBakeCtx *c, double *out_share) {
 	int n = c->arm_n;
-	int nb = (int)ceil(c->arm_half * KERNEL_SQRT(2.0) / c->px) + 1;
+	double nb_d = ceil(c->arm_half * KERNEL_SQRT(2.0) / c->px) + 1.0;
+	if (!isfinite(nb_d) || nb_d < 1.0 || nb_d > (double)INT_MAX) return 0;
+	int nb = (int)nb_d;
+	if ((size_t)nb > SIZE_MAX / (5u * sizeof(double))) return 0;
 	double *buf = (double *)calloc((size_t)nb * 5u, sizeof(double));
-	if (!buf) return 0.0;
+	if (!buf) return 0;
 	double *sum = buf;
 	double *cnt = buf + nb;
 	double *top = buf + nb * 2;
@@ -342,6 +342,7 @@ static double gb_gather_light(GalBakeCtx *c) {
 		for (int i = 0; i < n; i++) {
 			double x = -c->arm_half + ((double)i + 0.5) * c->px;
 			int k = (int)(KERNEL_SQRT(x * x + z * z) / c->px);
+			if (k < 0 || k >= nb) continue;
 			double a = (double)row[i * 3 + 0];
 			sum[k] += a;
 			cnt[k] += 1.0;
@@ -357,6 +358,7 @@ static double gb_gather_light(GalBakeCtx *c) {
 			for (int i = 0; i < n; i++) {
 				double x = -c->arm_half + ((double)i + 0.5) * c->px;
 				int k = (int)(KERNEL_SQRT(x * x + z * z) / c->px);
+				if (k < 0 || k >= nb) continue;
 				double mean = sum[k] / jmax(cnt[k], 1.0);
 				if (mean <= 1e-12) continue;
 				double rel = (double)row[i * 3 + 0] / mean;
@@ -374,13 +376,14 @@ static double gb_gather_light(GalBakeCtx *c) {
 			m += 1;
 		}
 		int denom_m = m > 1 ? m : 1;
-		share = gb_clamp(c->thin_a2 / (acc / (double)denom_m), 0.0, 1.0);
+		share = kernel_clampd(c->thin_a2 / (acc / (double)denom_m), 0.0, 1.0);
 	}
 
 	GatherWriteCtx gw = { c, sum, cnt, top, share };
 	worker_parallel_for(c->nthreads, gb_gather_write_worker, &gw);
 	free(buf);
-	return share;
+	*out_share = share;
+	return 1;
 }
 
 static double gb_peak_a2(double f, int nb, const double *a0d, const double *a0b, const double *cr, const double *ci) {
@@ -394,12 +397,16 @@ static double gb_peak_a2(double f, int nb, const double *a0d, const double *a0b,
 	return peak;
 }
 
-static double gb_add_bar(GalBakeCtx *c) {
+static int gb_add_bar(GalBakeCtx *c, double *out_share) {
 	int n = c->arm_n;
-	int nb = (int)ceil(2.0 * c->bar_a / GB_BAR_ANNULUS) + 1;
+	if (!(c->bar_a > 0.0) || !isfinite(c->bar_a)) return 0;
+	double nb_d = ceil(2.0 * c->bar_a / GB_BAR_ANNULUS) + 1.0;
+	if (!isfinite(nb_d) || nb_d < 1.0 || nb_d > (double)INT_MAX) return 0;
+	int nb = (int)nb_d;
+	if ((size_t)n > SIZE_MAX / ((size_t)n * sizeof(double)) || (size_t)nb > SIZE_MAX / (4u * sizeof(double))) return 0;
 	double *shape = (double *)malloc((size_t)n * (size_t)n * sizeof(double));
 	double *ann = (double *)calloc((size_t)nb * 4u, sizeof(double));
-	if (!shape || !ann) { free(shape); free(ann); return 0.0; }
+	if (!shape || !ann) { free(shape); free(ann); return 0; }
 	double *a0d = ann;
 	double *a0b = ann + nb;
 	double *cr = ann + nb * 2;
@@ -417,7 +424,7 @@ static double gb_add_bar(GalBakeCtx *c) {
 			double vqa = v / (c->bar_q * c->bar_a);
 			double m2 = ua * ua + vqa * vqa;
 			double sh = m2 < 1.0 ? pow(1.0 - m2, 2.0) : 0.0;
-			shape[j * n + i] = sh;
+			shape[(size_t)j * (size_t)n + (size_t)i] = sh;
 			tot_b += sh;
 			tot_d += (double)row[i * 3 + 2];
 		}
@@ -427,10 +434,11 @@ static double gb_add_bar(GalBakeCtx *c) {
 		const float *row = c->pix + (size_t)j * (size_t)n * 3u;
 		for (int i = 0; i < n; i++) {
 			double x = -c->arm_half + ((double)i + 0.5) * c->px;
-			int k = (int)(KERNEL_SQRT(x * x + z * z) / GB_BAR_ANNULUS);
-			if (k >= nb) continue;
+			double kd = KERNEL_SQRT(x * x + z * z) / GB_BAR_ANNULUS;
+			if (!(kd >= 0.0) || kd >= (double)nb) continue;
+			int k = (int)kd;
 			double phi = atan2(z, x);
-			double sb = shape[j * n + i] / tot_b;
+			double sb = shape[(size_t)j * (size_t)n + (size_t)i] / tot_b;
 			a0d[k] += (double)row[i * 3 + 2] / tot_d;
 			a0b[k] += sb;
 			cr[k] += sb * cos(2.0 * phi);
@@ -448,25 +456,29 @@ static double gb_add_bar(GalBakeCtx *c) {
 		float *row = c->pix + (size_t)j * (size_t)n * 3u;
 		for (int i = 0; i < n; i++) {
 			double cb = (double)row[i * 3 + 2];
-			row[i * 3 + 2] = (float)((1.0 - f) * cb + f * tot_d * shape[j * n + i] / tot_b);
+			row[i * 3 + 2] = (float)((1.0 - f) * cb + f * tot_d * shape[(size_t)j * (size_t)n + (size_t)i] / tot_b);
 		}
 	}
 	free(shape);
 	free(ann);
-	return f;
+	*out_share = f;
+	return 1;
 }
 
 void astrarium_gal_bake_arms(double *A) {
 	if (!kernel_count(A[0])) return;
-	int len = (int)A[0];
+	long long len = (long long)(int)A[0];
 	if (len < GB_HDR) return;
-	if (!kernel_count(A[8]) || !kernel_count(A[44]) || !kernel_count(A[45]) ||
-		!kernel_count(A[46]) || !kernel_count(A[47]) || !kernel_count(A[48]) ||
-		!kernel_count(A[49]) || !kernel_count(A[50]) || !kernel_count(A[51])) return;
+	if (!kernel_count(A[8]) || !kernel_count(A[14]) || !kernel_count(A[20]) ||
+		!kernel_count(A[21]) || !kernel_count(A[32]) || !kernel_count(A[44]) ||
+		!kernel_count(A[45]) || !kernel_count(A[46]) || !kernel_count(A[47]) ||
+		!kernel_count(A[48]) || !kernel_count(A[49]) || !kernel_count(A[50]) ||
+		!kernel_count(A[51])) return;
 
 	GalBakeCtx ctx;
 	ctx.arm_n = (int)A[8];
 	ctx.arm_half = A[9];
+	if (ctx.arm_n <= 0 || !(ctx.arm_half > 0.0) || !isfinite(ctx.arm_half)) return;
 	ctx.px = 2.0 * ctx.arm_half / (double)ctx.arm_n;
 	ctx.arm_mirror = A[10] != 0.0;
 	ctx.arm_growth = A[11];
@@ -480,6 +492,7 @@ void astrarium_gal_bake_arms(double *A) {
 	ctx.env_hole = A[19];
 	ctx.g_mode = (int)A[20];
 	ctx.b_mode = (int)A[21];
+	/* A[22..24] hold (ca, rm, ra) for g_mode 1/3, or (r_break, sig_in, sig_out) for g_mode 2. */
 	ctx.dust_ca = A[22];
 	ctx.dust_rm = A[23];
 	ctx.dust_ra = A[24];
@@ -512,21 +525,21 @@ void astrarium_gal_bake_arms(double *A) {
 	ctx.n_disc_discs = (int)A[48];
 	ctx.n_thin_discs = (int)A[49];
 	ctx.n_contrast = (int)A[50];
-	int pix_off = (int)A[51];
+	long long pix_off = (long long)(int)A[51];
 	ctx.bar_cos = A[52];
 	ctx.bar_sin = A[53];
 
-	if (ctx.arm_n <= 0 || ctx.arm_turns < 0 || ctx.n_lanes > ctx.n_arms) return;
-	int off = GB_HDR;
-	ctx.arm_a = &A[off]; off += ctx.n_arms * 4;
-	ctx.arm_b = &A[off]; off += ctx.n_arms * 4;
-	ctx.arm_decay = &A[off]; off += ctx.n_decay;
-	ctx.dust_discs = &A[off]; off += ctx.n_dust_discs * 6;
-	ctx.lanes = &A[off]; off += ctx.n_lanes * 4;
-	ctx.disc_discs = &A[off]; off += ctx.n_disc_discs * 6;
-	ctx.thin_discs = &A[off]; off += ctx.n_thin_discs * 6;
-	ctx.contrast = &A[off]; off += ctx.n_contrast * 2;
-	int pix_doubles = (ctx.arm_n * ctx.arm_n * 3 + 1) / 2;
+	if (ctx.n_lanes > ctx.n_arms) return;
+	long long off = GB_HDR;
+	ctx.arm_a = &A[off]; off += (long long)ctx.n_arms * 4LL;
+	ctx.arm_b = &A[off]; off += (long long)ctx.n_arms * 4LL;
+	ctx.arm_decay = &A[off]; off += (long long)ctx.n_decay;
+	ctx.dust_discs = &A[off]; off += (long long)ctx.n_dust_discs * 6LL;
+	ctx.lanes = &A[off]; off += (long long)ctx.n_lanes * 4LL;
+	ctx.disc_discs = &A[off]; off += (long long)ctx.n_disc_discs * 6LL;
+	ctx.thin_discs = &A[off]; off += (long long)ctx.n_thin_discs * 6LL;
+	ctx.contrast = &A[off]; off += (long long)ctx.n_contrast * 2LL;
+	long long pix_doubles = ((long long)ctx.arm_n * (long long)ctx.arm_n * 3LL + 1LL) / 2LL;
 	if (off != pix_off || pix_off + pix_doubles > len) return;
 
 	ctx.pix = (float *)&A[pix_off];
@@ -538,9 +551,9 @@ void astrarium_gal_bake_arms(double *A) {
 	worker_parallel_for(ctx.nthreads, gb_worker, &ctx);
 
 	double young_share = 0.0;
-	if (ctx.thin_mode > 0) young_share = gb_gather_light(&ctx);
+	if (ctx.thin_mode > 0 && !gb_gather_light(&ctx, &young_share)) return;
 	double bar_share = 0.0;
-	if (ctx.has_bar) bar_share = gb_add_bar(&ctx);
+	if (ctx.has_bar && !gb_add_bar(&ctx, &bar_share)) return;
 
 	/* Row-major integrals and channel peaks match GDScript summation order bit for bit. */
 	double arm_int = 0.0;
@@ -570,4 +583,5 @@ void astrarium_gal_bake_arms(double *A) {
 	A[5] = mx_b;
 	A[6] = young_share;
 	A[7] = bar_share;
+	A[0] = 0.0;
 }

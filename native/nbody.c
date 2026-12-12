@@ -19,7 +19,6 @@
  * again with what remains. */
 #include <math.h>
 #include <float.h>
-#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include "kernels.h"

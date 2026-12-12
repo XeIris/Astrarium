@@ -97,10 +97,12 @@ static void tr_integrate_range(double *A, const double *G, double ln2, int start
 					m += tb[0] * pow(r / tr0, pow_exp);
 				} else {
 					double u = log(r / tr0) / th;
-					int j = (int)u;
-					if (j >= tn - 1) {
+					if (!(u >= 0.0)) {
+						m += tb[0];
+					} else if (u >= (double)(tn - 1)) {
 						m += tgm;
 					} else {
+						int j = (int)u;
 						double ww = u - (double)j;
 						double w2 = ww * ww;
 						double w3 = w2 * ww;

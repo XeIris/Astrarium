@@ -92,7 +92,7 @@ static void edd_cdf_worker(void *arg, size_t wid) {
 			prev = p;
 			row[q] = acc;
 		}
-		double norm = jmax(acc, 1e-300);
+		double norm = acc > 1e-300 ? acc : 1e-300;
 		for (int q = 0; q < samples; q++) row[q] /= norm;
 	}
 }

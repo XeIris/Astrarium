@@ -1,7 +1,8 @@
 /* Hydrodynamic & aerodynamic loads on a floating rigid body: bit-identical twin of
- * Floater.loads() in sim/surface/floater.gd. Stack-allocated scratch for hulls up to
- * 512 vertices eliminates per-triangle heap allocations during splashdown stepping. */
+ * Floater.loads() in sim/surface/floater.gd. Hulls up to FL_STACK_V vertices use
+ * stack scratch to avoid per-step heap allocations during splashdown stepping. */
 #include <math.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include "kernels.h"
 
@@ -12,10 +13,6 @@
 #define FL_CD_PULL 0.3
 #define FL_CD_AIR 1.1
 #define FL_STACK_V 512
-
-static inline double clampd(double x, double lo, double hi) {
-	return x < lo ? lo : (x > hi ? hi : x);
-}
 
 static inline void fl_apply(double out[6], double fx, double fy, double fz, double cx, double cy, double cz) {
 	out[0] += fx;
@@ -149,7 +146,7 @@ void astrarium_floater_loads(double *A) {
 	double displaced = 0.0;
 	int wet = 0;
 	double pg = rho * g;
-	double f_time = clampd((t - probe_t0) / FL_SNAP, 0.0, 1.0);
+	double f_time = kernel_clampd((t - probe_t0) / FL_SNAP, 0.0, 1.0);
 	double w0_time = 1.0 - f_time;
 	double probe_max = (double)FL_PROBES - 1.001;
 
@@ -157,46 +154,52 @@ void astrarium_floater_loads(double *A) {
 	double s_depth[FL_STACK_V];
 	double s_uw[FL_STACK_V * 3];
 
-	int off = FL_HDR;
+	long long off = FL_HDR;
+	long long len_ll = (long long)len;
 	for (int hi = 0; hi < n_hulls; hi++) {
-		if (off + 6 > len) break;
+		if (off + 6LL > len_ll) return;
 		double sc = A[off];
 		double ox = A[off + 1], oy = A[off + 2], oz = A[off + 3];
-		if (!kernel_count(A[off + 4]) || !kernel_count(A[off + 5])) break;
+		if (!kernel_count(A[off + 4]) || !kernel_count(A[off + 5])) return;
 		int nv = (int)A[off + 4];
 		int ntris = (int)A[off + 5];
-		off += 6;
-		if (nv < 0 || ntris < 0 || off + nv * 3 + ntris * 3 > len) break;
+		off += 6LL;
+		long long span = (long long)nv * 3LL + (long long)ntris * 3LL;
+		if (off + span > len_ll) return;
 		const double *bv = &A[off];
-		const double *tris = &A[off + nv * 3];
-		off += nv * 3 + ntris * 3;
+		const double *tris = &A[off + (long long)nv * 3LL];
+		off += span;
 		if (sc <= 0.0 || nv == 0) continue;
 
 		double *rel = s_rel, *depth = s_depth, *uw = s_uw;
 		double *heap = NULL;
 		if (nv > FL_STACK_V) {
+			if ((size_t)nv > SIZE_MAX / (7u * sizeof(double))) return;
 			heap = (double *)malloc((size_t)nv * 7u * sizeof(double));
-			if (!heap) break;
+			if (!heap) return;
 			rel = heap;
-			depth = heap + nv * 3;
-			uw = heap + nv * 4;
+			depth = heap + (size_t)nv * 3u;
+			uw = heap + (size_t)nv * 4u;
 		}
 
 		for (int i = 0; i < nv; i++) {
-			double bx = bv[i * 3] * sc + ox;
-			double by = bv[i * 3 + 1] * sc + oy;
-			double bz = bv[i * 3 + 2] * sc + oz;
+			double bx = bv[(size_t)i * 3u] * sc + ox;
+			double by = bv[(size_t)i * 3u + 1u] * sc + oy;
+			double bz = bv[(size_t)i * 3u + 2u] * sc + oz;
 			double rx = rot[0] * bx + rot[1] * by + rot[2] * bz;
 			double ry = rot[3] * bx + rot[4] * by + rot[5] * bz;
 			double rz = rot[6] * bx + rot[7] * by + rot[8] * bz;
-			rel[i * 3] = rx;
-			rel[i * 3 + 1] = ry;
-			rel[i * 3 + 2] = rz;
+			rel[(size_t)i * 3u] = rx;
+			rel[(size_t)i * 3u + 1u] = ry;
+			rel[(size_t)i * 3u + 2u] = rz;
 			double wh = 0.0, wux = 0.0, wuy = 0.0, wuz = 0.0;
 			if (!still && has_field) {
-				double u = clampd((p[0] + rx - probe_x0) / FL_PROBE_STEP, 0.0, probe_max);
-				double q = clampd((p[2] + rz - probe_z0) / FL_PROBE_STEP, 0.0, probe_max);
-				int pi = (int)u, pj = (int)q;
+				double u = kernel_clampd((p[0] + rx - probe_x0) / FL_PROBE_STEP, 0.0, probe_max);
+				double q = kernel_clampd((p[2] + rz - probe_z0) / FL_PROBE_STEP, 0.0, probe_max);
+				int pi = (u >= 0.0 && u <= probe_max) ? (int)u : 0;
+				int pj = (q >= 0.0 && q <= probe_max) ? (int)q : 0;
+				if (pi > FL_PROBES - 2) pi = FL_PROBES - 2;
+				if (pj > FL_PROBES - 2) pj = FL_PROBES - 2;
 				double fu = u - (double)pi, fq = q - (double)pj;
 				int a = pj * FL_PROBES + pi;
 				int b = a + FL_PROBES;
@@ -207,16 +210,20 @@ void astrarium_floater_loads(double *A) {
 				wuz = (pd1[a * 2 + 1] - pd0[a * 2 + 1]) / FL_SNAP;
 			}
 			depth[i] = wh - (p[1] + ry);
-			uw[i * 3] = wux;
-			uw[i * 3 + 1] = wuy;
-			uw[i * 3 + 2] = wuz;
+			uw[(size_t)i * 3u] = wux;
+			uw[(size_t)i * 3u + 1u] = wuy;
+			uw[(size_t)i * 3u + 2u] = wuz;
 		}
 
 		for (int tr = 0; tr < ntris; tr++) {
-			int ia = (int)tris[tr * 3];
-			int ib = (int)tris[tr * 3 + 1];
-			int ic = (int)tris[tr * 3 + 2];
-			if (ia < 0 || ia >= nv || ib < 0 || ib >= nv || ic < 0 || ic >= nv) continue;
+			double ta = tris[(size_t)tr * 3u];
+			double tb = tris[(size_t)tr * 3u + 1u];
+			double tc = tris[(size_t)tr * 3u + 2u];
+			if (!kernel_count(ta) || !kernel_count(tb) || !kernel_count(tc)) continue;
+			int ia = (int)ta;
+			int ib = (int)tb;
+			int ic = (int)tc;
+			if (ia >= nv || ib >= nv || ic >= nv) continue;
 
 			int corners[3] = { ia, ib, ic };
 			int wet_n = (depth[ia] > 0.0) + (depth[ib] > 0.0) + (depth[ic] > 0.0);
@@ -270,4 +277,5 @@ void astrarium_floater_loads(double *A) {
 	for (int i = 0; i < 6; i++) A[1 + i] = out[i];
 	A[7] = displaced;
 	A[8] = wet ? 1.0 : 0.0;
+	A[0] = 0.0;
 }

@@ -343,7 +343,7 @@ static func total_energy(bodies: Array) -> float:
 			A[o + 3] = b.vel.x; A[o + 4] = b.vel.y; A[o + 5] = b.vel.z
 			A[o + 6] = b.mass; A[o + 7] = Physics.softening_of(b); A[o + 8] = 1.0 if b.type == "bh" else 0.0
 		A = ClassDB.class_call_static("NBodyKernel", "nbody_energy", A)
-		if A[0] == 0.0:
+		if A.size() >= 4 and A[0] == 0.0:
 			return A[3]
 	var col := Physics.columns(bs)
 	var px: PackedFloat64Array = col[0]; var py: PackedFloat64Array = col[1]; var pz: PackedFloat64Array = col[2]
