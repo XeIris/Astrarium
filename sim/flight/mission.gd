@@ -96,6 +96,7 @@ static var _transfer_revision := 0
 static var _braking_cache: Array[BrakeEstimate] = []
 
 class BrakeEstimate:
+	var revision: int
 	var inputs: Array
 	var ballistic_coefficient: float
 	var seconds: float
@@ -111,7 +112,9 @@ class TransferWindow:
 	var mu_dep: float
 	var mu_arr: float
 	var r1: DVec3
+	var v1: DVec3
 	var r2: DVec3
+	var v2: DVec3
 	var h: Dictionary
 	var t_deps: Array = []
 	var tofs: Array = []
@@ -154,7 +157,8 @@ class TransferSearch:
 		WorkerThreadPool.wait_for_task_completion(_id)
 		if _job != null and _job.revision == Mission._transfer_revision and Mission._pork_cache.get(_job.key) == _previous:
 			Mission._store_transfer(_job)
-		if _braking != null: Mission._store_braking(_braking)
+		if _braking != null and _braking.revision == Mission._transfer_revision:
+			Mission._store_braking(_braking)
 		_id = -1
 		_job = null
 		_previous = null
@@ -187,6 +191,10 @@ static func invalidate_transfers() -> void:
 	_braking_cache.clear()
 
 static func _store_braking(job: BrakeEstimate) -> void:
+	for i in _braking_cache.size():
+		if _braking_cache[i].inputs == job.inputs and _braking_cache[i].ballistic_coefficient == job.ballistic_coefficient:
+			_braking_cache[i] = job
+			return
 	_braking_cache.append(job)
 	if _braking_cache.size() > TRANSFER_CACHE_LIMIT: _braking_cache.pop_front()
 
@@ -203,16 +211,23 @@ static func porkchop_window(v: Vessel, Pc: Body, Dc: Body, C: Body, r_park_dep: 
 	var now := v.coord
 	var r1 := _rel_pos(Pc, C); var v1 := _rel_vel(Pc, C)
 	var r2 := _rel_pos(Dc, C); var v2 := _rel_vel(Dc, C)
+	var shared_key := v.has_meta(&"transfer_cache_key")
 	var key := "%s:%d:%d:%d:%d:%d" % [
 		str(v.get_meta(&"transfer_cache_key", v.get_instance_id())),
 		Pc.get_instance_id(), Dc.get_instance_id(), C.get_instance_id(), n_dep, n_tof]
 	var hit: TransferWindow = _pork_cache.get(key)
 	if hit != null and hit.mu_center == muC and hit.mu_dep == mu_p and hit.mu_arr == mu_d \
-			and absf(now - hit.now) < float(hit.h.synodic) / 50.0 \
-			and hit.r1 != null and hit.r2 != null:
-		var same_epoch := hit.r1.distance_sq_to(r1) <= 1e-4 * maxf(r1.length_sq(), 1.0) \
-			and hit.r2.distance_sq_to(r2) <= 1e-4 * maxf(r2.length_sq(), 1.0)
-		if same_epoch:
+			and absf(now - hit.now) < float(hit.h.synodic) / 50.0:
+		# Shared scratch keys (Hangar cards) require matching orbital states across epochs;
+		# live vessels keep the synodic/50 reuse window while price() shifts t_dep.
+		var epoch_ok := true
+		if shared_key:
+			epoch_ok = hit.r1 != null and hit.v1 != null and hit.r2 != null and hit.v2 != null \
+				and hit.r1.distance_sq_to(r1) <= 1e-4 * maxf(r1.length_sq(), 1.0) \
+				and hit.v1.distance_sq_to(v1) <= 1e-4 * maxf(v1.length_sq(), 1.0) \
+				and hit.r2.distance_sq_to(r2) <= 1e-4 * maxf(r2.length_sq(), 1.0) \
+				and hit.v2.distance_sq_to(v2) <= 1e-4 * maxf(v2.length_sq(), 1.0)
+		if epoch_ok:
 			return hit.price(r_park_dep, r_park_arr, now)
 
 	var job := TransferWindow.new()
@@ -221,7 +236,8 @@ static func porkchop_window(v: Vessel, Pc: Body, Dc: Body, C: Body, r_park_dep: 
 	job.now = now
 	job.mu_center = muC
 	job.mu_dep = mu_p; job.mu_arr = mu_d
-	job.r1 = r1.clone(); job.r2 = r2.clone()
+	job.r1 = r1.clone(); job.v1 = v1.clone()
+	job.r2 = r2.clone(); job.v2 = v2.clone()
 	job.h = Orbit.hohmann(muC, r1.length(), r2.length())
 	var span := float(job.h.synodic) * 1.1
 	for i in n_dep: job.t_deps.append(span * float(i) / float(n_dep - 1))
@@ -961,6 +977,7 @@ static func _estimate_braking(env: Dictionary, bc: float, ra1: float, ra0: float
 		if previous == bc or (search != null and absf(previous - bc) <= 0.001 * bc):
 			return cached.seconds
 	var job := BrakeEstimate.new()
+	job.revision = _transfer_revision
 	job.inputs = [physics.duplicate(true), ra1, ra0]
 	job.ballistic_coefficient = bc
 	if search != null:

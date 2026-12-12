@@ -77,6 +77,7 @@ func _init() -> void:
 	_loading.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_loading.visible = false
 	_loading_label = Hud.label(_loading.body, "", {"fs": 10.5, "ls": 1.6, "up": true, "c": HudTheme.ACCENT, "fw": 500})
+	_loading_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	add_child(_loading)
 
 ## Show or hide a non-blocking status pill over the turntable (e.g. while streaming a .glb).
@@ -85,11 +86,15 @@ func set_loading(text: String) -> void:
 	_loading.visible = text != ""
 	if _loading.visible: _layout_loading()
 
+func is_loading() -> bool:
+	return _loading != null and _loading.visible
+
 func _layout_loading() -> void:
 	if _loading == null or not _loading.visible or size.x <= 0.0: return
-	var lw := maxf(_loading_label.get_combined_minimum_size().x + 34.0, 140.0)
-	var lh := _loading_label.get_combined_minimum_size().y + 22.0
 	var menu_r := list_scroll.position.x + list_scroll.size.x
+	var gap := maxf(card.position.x - menu_r - 24.0, 120.0)
+	var lw := clampf(_loading_label.get_combined_minimum_size().x + 36.0, 140.0, gap)
+	var lh := _loading_label.get_combined_minimum_size().y + 24.0
 	var cx := (menu_r + card.position.x) * 0.5
 	_loading.size = Vector2(lw, lh)
 	_loading.position = Vector2(roundf(cx - lw * 0.5), roundf(size.y - lh - clampf(size.y * 0.05, 16.0, 60.0)))

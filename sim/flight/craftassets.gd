@@ -237,6 +237,10 @@ static func preload_craft(id: String) -> bool:
 	if path == "" or not ResourceLoader.exists(path):
 		_fallback(id, "no imported " + (path if path != "" else "model"), FileAccess.file_exists(path))
 		return false
+	# DummyRenderer's mesh RID allocator races when headless workers load in parallel.
+	if DisplayServer.get_name() == "headless":
+		_settle(id, ResourceLoader.load(path, "PackedScene"))
+		return CACHE.get(id) != null
 	var err := ResourceLoader.load_threaded_request(path, "PackedScene")
 	if err != OK:
 		_fallback(id, "load request failed (%d)" % err, true)

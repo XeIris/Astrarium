@@ -187,7 +187,7 @@ func load_voyager() -> void:
 	_detach_active()
 	_waiting = ""
 	vehicle = null
-	if _voyager_cache == null:
+	if _voyager_cache == null or not is_instance_valid(_voyager_cache.group):
 		_voyager_cache = CM.Craft.new()
 		_voyager_cache.group = (load("res://assets/voyager/voyager.glb") as PackedScene).instantiate()
 		root.add_child(_voyager_cache.group)
@@ -223,7 +223,8 @@ func voyager_pose(view: String) -> void:
 
 func _detach_active() -> void:
 	if craft != null:
-		craft.group.visible = false
+		if is_instance_valid(craft.group):
+			craft.group.visible = false
 		craft = null
 
 ## Free every cached turntable rig when leaving the hangar or studio so node counts stay flat.
@@ -231,6 +232,7 @@ func clear_cache() -> void:
 	craft = null
 	vehicle = null
 	_waiting = ""
+	_retried.clear()
 	for entry in _built_cache.values():
 		var g: Node3D = entry.craft.group
 		if is_instance_valid(g):
@@ -259,7 +261,7 @@ func load_vehicle(vehicle_key: String):
 		return null
 	CraftAssets.preload_craft(vehicle_key)
 	CraftAssets.poll(vehicle_key)
-	_waiting = vehicle_key
+	_waiting = vehicle_key if CraftAssets.is_pending(vehicle_key) else ""
 	if craft != null and vehicle == null: cam.held = false
 	camera.environment = pipe.env_model
 	_detach_active()
@@ -267,10 +269,15 @@ func load_vehicle(vehicle_key: String):
 	rule_group.show()
 
 	var cached = _built_cache.get(vehicle_key)
-	if cached != null and (cached.craft.authored or not CraftAssets.has_model(vehicle_key)):
+	if cached != null and is_instance_valid(cached.craft.group) and cached.craft.authored == CraftAssets.has_model(vehicle_key):
 		vehicle = cached.vehicle
 		craft = cached.craft
 		craft.group.visible = true
+		for st in craft.stages:
+			st.group.position.y = st.base_y
+			st.deploy = 0.0
+			st.gear = 0.0
+			st.sep = null
 		height = cached.height
 		span = cached.span
 		mid_y = cached.mid_y

@@ -660,16 +660,21 @@ class EntryGlow extends RefCounted:
 		n.root = root
 		n.size = maxf(size, 1.0)
 		n.nose_r = n.size * 0.25
-		var any_sampled := false
+		var took_any := false
+		var all_donors_sampled := true
 		for u in units:
-			if u.sampled: any_sampled = true
+			var donated := false
 			var keep: Array[MeshInstance3D] = []
 			for mi in u.meshes:
 				if mi == root or root.is_ancestor_of(mi):
 					n.meshes.append(mi)
+					donated = true
 					if mi.material_overlay == u.mats[0]: mi.material_overlay = null
 				else: keep.append(mi)
 			u.meshes = keep
+			if donated:
+				took_any = true
+				if not u.sampled: all_donors_sampled = false
 			var i := 0
 			while i < u.s_mesh.size():
 				var mi := u.s_mesh[i]
@@ -678,7 +683,7 @@ class EntryGlow extends RefCounted:
 					u.s_mesh.remove_at(i); u.s_pos.remove_at(i); u.s_nrm.remove_at(i)
 				else: i += 1
 			u.edge_t = 0.0
-		n.sampled = any_sampled and not n.s_mesh.is_empty()
+		n.sampled = took_any and all_donors_sampled and not n.s_mesh.is_empty()
 		Plume._entry_unit_build(n, false)
 		units.append(n)
 
@@ -957,6 +962,7 @@ static func _entry_sample(u: EntryUnit) -> void:
 	var surf: Array = []
 	var total := 0.0
 	for mi in u.meshes:
+		if not is_instance_valid(mi) or mi.mesh == null: continue
 		# Areas in the root's frame: the mesh's own times its scale squared.
 		var k2 := pow(absf(_rel(u.root, mi).basis.determinant()), 2.0 / 3.0)
 		for s in mi.mesh.get_surface_count():
