@@ -535,3 +535,61 @@ and 19° downward-tilted 960 × 960 renders matched pixel for pixel. The
 other 20 mesh parts retained their vertex positions and shape keys.
 This version uses 106,300 hair triangles, including the 30,686 in the
 fringe. It is still a rigid portrait model with overlapping layers.
+
+## Terrace IX and the standing fit
+
+Run [the wardrobe lab](../tools/wardrobe_lab.tscn) as the current scene.
+This study reuses the Terrace VIII head, expressions and lighting. The
+portrait's cropped neck and collar are hidden. The new neck, clothes and
+footwear come from [wardrobe.glb](../tools/wardrobe/wardrobe.glb).
+
+```sh
+python3 tools/check.py --timeout 1800 --run --resolution 960x960 res://tools/wardrobe_lab.tscn
+```
+
+**F** switches between the flight suit and the base uniform in place.
+**Z** cycles the full figure, upper body, chest, hips and hands, boots and
+portrait. Drag to turn and tilt, use the wheel to zoom and middle-drag to
+pan vertically. Space spins the figure. L cycles the lighting, C switches
+shading and R restores the full-length front view. Tab hides the controls.
+The portrait's gaze, expression, blink and hair controls also work here.
+Append `-- dump=/absolute/empty/directory` to capture eight views per outfit.
+
+The first fit measures 1.733 m from the sole to the top of the bob and
+1.578 m to the eye line. That gives 7.26 visible heads. Compare the width
+of the shoulders, the fingertips against the thigh pockets and the boot
+spacing at equal camera size. These are standing design measurements.
+Check seated eye height and reach after fitting a skeleton.
+
+The flight suit gathers at the elbows and ankles. The webbing follows the
+shoulder and passes over flatter fabric at the waist. The base jacket ends
+below the waist with a ribbed hem, a dark knit insert and a lighter shoulder
+panel. The two cuts share the limb stations, foot shape and hand pose.
+Covered anatomy is omitted. This is a high-density, static clothing study
+outside the game export. The panels overlap, the fingers are separate
+surfaces and the folds and contact shadows are specific to the standing
+pose. Review the thumb joins, straps, cuffs and soles in a reach, a seated
+pose and a step before using this geometry for movement.
+
+### Rebuild the standing fit
+
+Use Blender 5.3 with a fresh output path. The optional argument after
+`--` saves a Blender file containing both fits at the same origin. Hide
+one group to inspect the other. The head stays in the portrait GLB.
+
+```sh
+blender --background --factory-startup --python-exit-code 1 --python tools/wardrobe/source/wardrobe.py -- /absolute/path/Wardrobe.blend
+python3 tools/check.py --only wardrobecheck
+```
+
+[wardrobe.py](../tools/wardrobe/source/wardrobe.py) defines jacket, sleeve
+and trouser stations in millimetres. [extremities.py](../tools/wardrobe/source/extremities.py)
+builds the hands and boots. [cut.py](../tools/wardrobe/source/cut.py) applies
+the standing fit and bakes each outfit separately. UV follows the cut.
+UV2 stores contact shading and distance to the nearest stitched edge.
+The [cloth shader](../tools/wardrobe/cloth.gdshader) uses these channels for
+the weave, seams, fabric shadows and hardware highlights. Keep import
+compression and automatic levels of detail off for this close-up test.
+The check measures both soles, checks material assignments, switches
+outfits under a held expression and checks repeated opening and closing.
+Inspect the rendered frames separately for clipping.

@@ -53,7 +53,8 @@ PARITY_FRAMES = 13000
 # names it. Documentation selects nothing; any other unmapped path selects `dev`.
 # Keep this in step with AGENTS.md "Checks" when a check or a subsystem is added.
 CHANGED_RULES = (
-    (("tools/portrait/*", "tools/portrait_lab.tscn", "tools/portraitcheck.gd"), ("portraitcheck",)),
+    (("tools/portrait/*", "tools/portrait_lab.tscn", "tools/portraitcheck.gd"), ("portraitcheck", "wardrobecheck")),
+    (("tools/wardrobe/*", "tools/wardrobe_lab.tscn", "tools/wardrobecheck.gd"), ("wardrobecheck",)),
     (("tools/character/*", "tools/character_lab.tscn", "tools/charactercheck.gd"), ("charactercheck",)),
     (("sim/voyager/*", "ui/voyager_*.gd", "assets/voyager/*", "model_sources/voyager.py",
       "tools/build_voyager.py", "tools/voyagercheck.*", "sim/flight/modelviewer.gd", "ui/hangar.gd"),
@@ -365,6 +366,7 @@ def checks(suite, godot, output, repeat, export_preset):
         yield script("skycheck", r"^SKYCHECK DONE checks=[1-9]\d* failures=0$")
         yield script("charactercheck", r"^CHARACTERCHECK DONE checks=[1-9]\d* failures=0$")
         yield script("portraitcheck", r"^PORTRAITCHECK DONE checks=[1-9]\d* failures=0$")
+        yield script("wardrobecheck", r"^WARDROBECHECK DONE checks=[1-9]\d* failures=0$")
         # Scenario files: the built-ins against the builds they replaced, every refusal, and upload through the stage.
         yield headless_scene("scenariofilecheck", r"^SCENARIOFILE DONE [1-9]\d* checks, 0 failures$")
         yield headless_scene("voyagercheck", r"^VOYAGER DONE failures=0$", "title=0")
