@@ -134,6 +134,49 @@ Proposed policy for the first playable build:
 
 ## Character and spacecraft interiors
 
+The [character art review](character-art.md) compares the first rig with
+four game references and explains the face, hair and clothing problems.
+The [portrait lab](character-art.md#run-the-portrait-study) tests a new
+Blender head in isolation. Keep the first rig for motion and fit comparisons.
+
+### Try the first rig
+
+Open [the standalone character lab](../tools/character_lab.tscn) in Godot
+and run the current scene, or from the project root run
+
+```sh
+python3 tools/check.py --timeout 1800 --run --resolution 1280x800 res://tools/character_lab.tscn
+```
+
+| Control | Effect |
+| --- | --- |
+| 1 / 2 / 3 | Terrace (dark bob and amber eyes), Aurora, Ember |
+| H / B / E | Cycle hair color, bob length and iris color independently |
+| F | Swap the navy base uniform and ivory flight suit in the current pose |
+| Space | Blend between idle and an in-place walk |
+| C / drag / scroll | Switch between portrait and full length, orbit and zoom |
+| Esc | Close the lab |
+
+For eight comparison frames, append `-- dump=/absolute/existing/directory clean`.
+Add `reel` for a 360-frame sequence at 30 fps instead. Use an empty directory
+since capture writes numbered PNGs starting at `000.png`.
+
+This study uses original geometry on one 13-bone rig. The outfits replace
+covered parts and share joint weights. The face and proportions are fixed.
+Styling lasts for the session. [The gait](../tools/character/explorer.gd)
+solves the legs against moving foot targets on a flat treadmill. Run
+`python3 tools/check.py --only charactercheck` to test mesh bindings,
+outfit changes, stance and swing. Inspect the render separately for clipping.
+
+Next, try a production mesh on the same movements and in the cockpit. Review
+the eyes, hair, fabric folds, shoulders and gloves at both camera distances.
+Test one authored walk against the procedural walk before acquiring a larger
+motion library. Share clips across outfits, use foot targets for ground
+contact and reserve partial ragdoll physics for impacts. World movement,
+collisions, ragdolls, seats and the main game are outside this study.
+
+### Production character goals
+
 Start by fitting one adult skeleton to a real seat in the game's local metre
 frame. Keep limb lengths and eye height within a tested range. Give the face a
 small set of sculpted shapes, independently adjustable hair, eyes and colors,

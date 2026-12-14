@@ -1,0 +1,198 @@
+extends SceneTree
+
+const LAB := preload("res://tools/portrait_lab.tscn")
+var failures := 0
+var checks := 0
+
+func _initialize() -> void:
+	run.call_deferred()
+
+func expect(ok: bool, what: String) -> void:
+	checks += 1
+	if not ok:
+		failures += 1
+		printerr("PORTRAIT FAIL ",what)
+
+func key(lab, code: Key, pressed := true) -> void:
+	var e := InputEventKey.new()
+	e.keycode = code
+	e.pressed = pressed
+	lab._input(e)
+	lab.apply()
+
+func morph(node: MeshInstance3D, id: String) -> float:
+	return node.get_blend_shape_value(node.find_blend_shape_by_name(id))
+
+func eye_projection(lab) -> void:
+	# Measure the opening in the orthographic studio. A deep outer
+	# corner makes the near eye grow as the head turns.
+	var rim: MeshInstance3D = lab.model.get_node("Waterline")
+	var vertices: PackedVector3Array = rim.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	var iris: MeshInstance3D = lab.model.get_node("Iris")
+	var data := iris.mesh.surface_get_arrays(0)
+	var disc: PackedVector3Array = data[Mesh.ARRAY_VERTEX]
+	var uvs: PackedVector2Array = data[Mesh.ARRAY_TEX_UV]
+	for side in [-1.,1.]:
+		var inside := Vector3.ZERO
+		var outside := Vector3.ZERO
+		for i in disc.size():
+			if disc[i].x*side <= 0.: continue
+			if uvs[i].is_equal_approx(Vector2(.25,.5)): inside = disc[i]
+			if uvs[i].is_equal_approx(Vector2(.75,.5)): outside = disc[i]
+		var span := absf(outside.x-inside.x)
+		expect(absf(span-.009348)<.00005,"frontal half-width of each iris")
+		var drop := inside.z-outside.z
+		expect(drop>.19*span and drop<.31*span,"iris turns gently across the pupil")
+		var front := Vector2(INF,-INF)
+		var turn := Vector2(INF,-INF)
+		var lids := Vector2(INF,-INF)
+		for p in vertices:
+			if p.x*side <= 0.: continue
+			if absf(absf(p.x)-.038)<.00001:
+				lids = Vector2(minf(lids.x,p.y),maxf(lids.y,p.y))
+			var x := (p.x+p.z)*sqrt(.5)
+			front = Vector2(minf(front.x,p.x),maxf(front.y,p.x))
+			turn = Vector2(minf(turn.x,x),maxf(turn.y,x))
+		expect(absf(front.y-front.x-.038)<.00005,"frontal opening width")
+		expect(absf(lids.x+.00589)<.00005 and absf(lids.y-.006688)<.00005,"lid heights at midspan")
+		var ratio := (turn.y-turn.x)/(front.y-front.x)
+		if side < 0.:
+			expect(ratio>.80 and ratio<1.,"near opening narrows at 45 degrees")
+		else:
+			expect(ratio>.4 and ratio<.64,"far opening remains readable at 45 degrees")
+
+func hair_contact(hair: MeshInstance3D) -> void:
+	# Missing or constant UV2 values flatten the gaps between lifted locks.
+	var arrays := hair.mesh.surface_get_arrays(0)
+	var values: Variant = arrays[Mesh.ARRAY_TEX_UV2]
+	if values == null:
+		expect(false,"missing hair contact on "+str(hair.name))
+		return
+	var mask: PackedVector2Array = values
+	var count := 0
+	var shaded := 0
+	var clear := 0
+	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	for i in vertices.size():
+		if vertices[i].y<.05: continue
+		count += 1
+		if mask[i].x>.55: shaded += 1
+		if mask[i].x<.10: clear += 1
+	expect(count>0 and shaded>count*.05 and clear>count*.05,"layer contrast on "+str(hair.name))
+
+func fringe_continuity(fringe: MeshInstance3D) -> void:
+	# Sharing one material can disguise detached locks. Walk triangles
+	# across shared vertices in the imported mesh to check the crown.
+	var mesh := MeshDataTool.new()
+	if mesh.create_from_surface(fringe.mesh,0)!=OK:
+		expect(false,"read fringe triangles")
+		return
+	var seen := PackedByteArray()
+	seen.resize(mesh.get_face_count())
+	var largest := 0
+	for start in mesh.get_face_count():
+		if seen[start]: continue
+		var pending: Array[int] = [start]
+		seen[start] = 1
+		var count := 0
+		while not pending.is_empty():
+			var face: int = pending.pop_back()
+			count += 1
+			for corner in 3:
+				var vertex := mesh.get_face_vertex(face,corner)
+				for adjacent in mesh.get_vertex_faces(vertex):
+					if seen[adjacent]: continue
+					seen[adjacent] = 1
+					pending.append(adjacent)
+		largest = maxi(largest,count)
+	expect(largest > mesh.get_face_count()*.65,"a continuous sweep carries the fringe")
+
+func run() -> void:
+	var lab = LAB.instantiate()
+	root.add_child(lab)
+	lab.set_process(false)
+	if lab.model == null:
+		quit(1)
+		return
+	var face: MeshInstance3D = lab.model.get_node("Face")
+	var iris: MeshInstance3D = lab.model.get_node("Iris")
+	var mouth: MeshInstance3D = lab.model.get_node("Mouth")
+	var outline: MeshInstance3D = lab.model.get_node("Liner")
+	expect(absf(face.get_aabb().size.y-.21219)<.001,"head height in metres")
+	expect(absf(face.get_aabb().size.z-.214)<.001,"skull and facial projection in profile")
+	expect(iris.get_aabb().position.z > .035,"iris in front of the head origin")
+	# The underside should rise toward the ear even when viewed from below.
+	var chin := face.get_aabb().position.y
+	var underside := INF
+	var points: PackedVector3Array = face.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	for point in points:
+		if absf(point.z)<.001:
+			underside = minf(underside,point.y)
+	expect(underside-chin>.020 and underside-chin<.030,"jaw rises behind the chin")
+	var height := iris.get_aabb().get_center().y-chin
+	expect(height>.081 and height<.086,"eye line to chin")
+	for name in ["BlinkL","BlinkR","LookLeft","LookRight","LookUp","LookDown","Focus","Smile"]:
+		expect(lab.controls.has(name),"imported "+name)
+	if failures:
+		lab.free()
+		quit(1)
+		return
+
+	eye_projection(lab)
+	fringe_continuity(lab.model.get_node("Fringe"))
+	for section in ["Hair","Fringe"]:
+		hair_contact(lab.model.get_node(section))
+	key(lab,KEY_R)
+	for angle in [Vector2(45,0),Vector2(45,-22),Vector2(0,-22),Vector2(-45,-22),Vector2(-45,0),Vector2.ZERO]:
+		key(lab,KEY_V)
+		var pose := Vector2(rad_to_deg(lab.yaw),rad_to_deg(lab.tilt))
+		expect(lab.paused and pose.is_equal_approx(angle),"review angle "+str(angle))
+	key(lab,KEY_R)
+	key(lab,KEY_B)
+	expect(morph(face,"BlinkL")==1. and morph(outline,"BlinkR")==1.,"lid and lash close together")
+	expect(iris.find_blend_shape_by_name("BlinkL")==-1,"blink cannot flatten the iris")
+	key(lab,KEY_B,false)
+	expect(morph(face,"BlinkR")==0. and morph(outline,"BlinkL")==0.,"release blink")
+	key(lab,KEY_2)
+	expect(morph(mouth,"Smile")==1. and morph(face,"Smile")==1.,"smile moves lips and cheeks")
+	key(lab,KEY_3)
+	expect(morph(mouth,"Smile")==0. and morph(lab.model.get_node("Brow"),"Focus")==1.,"focus replaces smile")
+	var e := InputEventMouseMotion.new()
+	e.button_mask = MOUSE_BUTTON_MASK_RIGHT
+	e.relative = Vector2(52,-62)
+	lab._input(e)
+	lab.apply()
+	expect(morph(iris,"LookUp")>.7 and morph(iris,"LookRight")>.5,"gaze changes independently")
+	expect(morph(iris,"LookLeft")==0. and lab.yaw==0.,"no opposing look or head turn")
+	key(lab,KEY_B)
+	expect(morph(iris,"LookUp")>.7 and morph(face,"LookUp")==0.,"closed lids ignore the upward glance")
+	expect(morph(outline,"LookUp")==0.,"closed lashes stay with the lid")
+	key(lab,KEY_B,false)
+	expect(morph(face,"LookUp")>.7 and morph(outline,"LookUp")>.7,"reopen into the held gaze")
+	key(lab,KEY_H)
+	for name in ["Hair","Fringe","Pin"]:
+		expect(not lab.model.get_node(name).visible,"hide "+name)
+	key(lab,KEY_H)
+	expect(lab.model.get_node("Hair").visible,"restore hair")
+	var style: bool = lab.cel
+	var before: Transform3D = lab.model.transform
+	var look: Vector2 = lab.gaze
+	key(lab,KEY_C)
+	for part in ["Face","Fringe","Hair"]:
+		expect(lab.materials[part].get_shader_parameter("cel") != style,"shade switch on "+part)
+	expect(before==lab.model.transform and look==lab.gaze,"same pose for lighting comparison")
+	expect(is_equal_approx(lab.materials.Iris.get_shader_parameter("look_x"),look.x),"glint follows gaze")
+	key(lab,KEY_C)
+	expect(lab.cel==style,"restore shading")
+	for i in 4:
+		key(lab,KEY_L)
+		expect(lab.light==(i+1)%4,"cycle light")
+	key(lab,KEY_R)
+	expect(morph(iris,"LookRight")==0. and morph(face,"Smile")==0.,"reset pose")
+	for i in 16:
+		lab._pose(i)
+		lab.apply()
+		expect(lab.model.transform.is_finite(),"valid view %d"%i)
+	lab.free()
+	print("PORTRAITCHECK DONE checks=%d failures=%d"%[checks,failures])
+	quit(1 if failures else 0)

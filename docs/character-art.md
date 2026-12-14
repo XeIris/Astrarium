@@ -1,0 +1,537 @@
+# Character art review for Expedition
+
+13 December 2026 · Research and design recommendations for the first
+[character lab](expedition.md#try-the-first-rig). The measurements below
+describe that original rig. The [portrait study](#run-the-portrait-study)
+is a separate Blender model and Godot scene.
+
+**Build one head that holds up in profile, in motion and under a moving light
+before adding another preset.** The lab proved that a shared skeleton can
+carry two outfits. Its assembly of rings, ovals and tapered tubes is a poor
+starting surface for a face or for clothing. Keep the rig as a scale reference,
+the comparison cameras, the outfit switch and the foot tests. Author the
+production surfaces and expression shapes in Blender. Review them in Godot.
+
+The visual target is the adult explorer in the original terrace illustration.
+Her dark bob lifts away from the nape on one side. The upper lid cuts across an
+amber iris. The warm lining is visible inside an open collar. The small orbit
+pin, chest patch and light caught on the visor connect her to the astronomy
+of this game. Preserve those relationships when the background disappears.
+
+## Picture desk
+
+These are direct links to the pictures reviewed, with their source pages.
+Use the images to study the choices visible in a frame. Lighting implementations
+need other evidence. A character sheet assembled by a fan can show the overlap
+of a coat and a glove without telling us how the developer rigged it.
+
+| Game | Pictures and provenance | What to inspect |
+| --- | --- | --- |
+| Genshin Impact | [Yelan in dialogue](https://upload-os-bbs.hoyolab.com/upload/2025/08/24/182083603/639e96df0028e0d0ac31dd1245667334_8492715942219981860.webp?x-oss-process=image%2Fresize%2Cs_1000%2Fauto-orient%2C0%2Finterlace%2C1%2Fformat%2Cwebp%2Fquality%2Cq_70) ([HoYoLAB](https://www.hoyolab.com/article/40700872)) and [Jean in four views](https://cdn.donatov.blog/v6/assets/main/images/full_684d84d98825d3.51000100.webp) ([costume gallery](https://donatov.blog/post/vse-skiny-personazhey-v-genshin-impact-razlichiya-kostyumov-dostupnost-stoimost)) | Yelan's front hair hides one eye. The visible eye has a long dark upper edge and very little white above the iris. Her nose barely catches the light. Jean's cape, fitted forearm and small glove make three distinct widths. Her back has a split dark shape against bright legs. |
+| Wuthering Waves | [Rover from several angles](https://pbs.twimg.com/media/GHtcRuZXEAAu3um.jpg) ([Gray Raven Radio](https://x.com/GrayRavenRadio/status/1764105480748593655)), [amber eye detail](https://multiplayer.net-cdn.it/thumbs/images/2024/12/21/wuthering-waves_jpg_1600x900_crop_q85.jpg) ([promotional coverage](https://multiplayer.it/notizie/versione-20-di-wuthering-waves-si-mostra-con-trailer-della-storia-e-gameplay.html)) and [Kuro's expression sheet](https://cdn2.unrealengine.com/wuthering-waves-img-6-1920x1080-4e425cf420f9.png?resize=1&w=1920) ([interview](https://www.unrealengine.com/developer-interviews/exploring-the-post-apocalyptic-charm-of-asg-open-worlds-in-wuthering-waves)) | Compare the quiet frontal nose to the bridge and projecting tip at the side. A bright lower iris sits underneath a large, connected dark shape. In the expression sheet, cover the mouth and follow the upper lids through the second row. The change in expression survives. |
+| Honkai: Star Rail | [Stelle close-up](https://assets.st-note.com/production/uploads/images/118820599/rectangle_large_type_2_921ff8eadaa79a04edef8bea7bec0074.png?width=1280) ([published still](https://note.com/verita0312/n/n8f00a8b2cbd4)) and [layered costume sheet](https://pbs.twimg.com/media/GMHebMxX0AAW3hh.jpg) ([Dragalia Archive](https://x.com/DragaliaArchive/status/1783951496926630147)) | One broken band of reflected light relates separate clumps. A few fine marks interrupt the contour. At the hip the lining peels away from the underlayer. The eye, fastenings and boot trim repeat a small family of warm accents. |
+| Arknights: Endfield | [Unmasked bob and collar](https://media.tenor.com/z5mSovaUn3wAAAAe/arknights-endfield-endministrator-penguin.png) ([frame source](https://tenor.com/view/arknights-endfield-endministrator-penguin-endministrator-endministrator-arknights-endfield-gif-14959148865907105660)), [operator screen](https://static.actugaming.net/media/2026/01/Arknights-Endfield-operateur-physique-2048x1152.jpg) ([ActuGaming](https://www.actugaming.net/operateurs-arknights-endfield-776164/)) and [full outfit art](https://images.rpgsite.net/image/da49c9a1/131418/original/Endministrators.png) ([RPG Site](https://www.rpgsite.net/news/15100-hypergryph-shares-talos-ii-awakening-trailer-character-introductions-for-arknights-endfield)) | Look at the fine fringe against the large cheek-side mass, then the ribbed knit, folded coat, stiff shoulder panel, nested cuff and polished closure under the same light. This is our closest material reference. Use the full figure for silhouette only. |
+
+The early Rover sheet, concept art and promotional close-ups may differ from
+current gameplay. The hands, jacket and hair above are observations of these
+particular images. The recommendations below are for an original Astrarium
+character.
+
+## Proportion audit
+
+The numbers are measurements of our own unposed meshes, or rough reads of the
+linked pictures where marked. A *head* here measures from the top of the main
+hair mass to the chin. A loose strand, an angled head, a boot heel or a tilted
+camera can change the estimate. Compare straight-on views at equal height.
+
+| Check | Current lab | First trial |
+| --- | --- | --- |
+| Head to body | Crown 1,731 mm, chin 1,464 mm, standing height 1,731 mm. That gives 6.48 visible heads. Excluding hair gives a much smaller 238 mm skull-to-chin measure. | Hold the overall body height. Compare with a 247 mm visible head, roughly 7 heads tall. Retest seated eye height and helmet fit. |
+| Eye opening | 54 mm wide and about 25 mm high in the center, before the lash. Across both eyes, the white starts 15 mm either side of center. | Keep the halfway point at 42 mm. Try 45 mm wide first, then 17-19 mm high. Test the two changes separately. |
+| Inner gap | 30 / 54 = 0.56 opening widths. The shader places the irises 40 mm off center. | Moving each end of the opening inward by 4.5 mm gives a 39 mm gap and 39 / 45 = 0.87. A second test at 21-66 mm from the face center gives 42 / 45 = 0.93 with each midpoint at 43.5 mm. Compare the gaze at rest before locking the irises. |
+| Eye line | Iris center to chin is 102 mm, 38% of the visible head height. | Keep the line for the first width test. Check how the brow, cheek and chin divide the face before moving it. |
+| Leg and boot | Hip pivot 900 mm, knee 470 mm and ankle 90 mm above the ground. The broadest sole band is a 130 by 264 mm ellipse. | Keep contact points while changing contour. Fit a left and right shoe around a foot form. Test standing, stairs and seated reach. |
+
+For a rough visual cross-check, the front Rover figure on the 1200 by 900
+sheet runs from about y = 12 to 620, with chin near 96. That is roughly 7.2
+heads. On the 1000 by 450 Jean sheet, crown near 37, chin near 100 and sole
+near 424 give about 6.1. Jean still looks resolved at that ratio. These
+estimates explain why making the head smaller on its own is a weak fix.
+In the Rover face inset the eye line sits roughly a third of the visible
+head height above the chin. The big differences to test are lid coverage,
+space between openings and the contour of the lower face.
+
+## Why the face goes uncanny
+
+### Nose, cheek, mouth and ear
+
+[`portrait.gd`](../tools/character/portrait.gd) builds a continuous face grid.
+`_front` adds a localized 11 mm bump and `portrait` adds a small dark curved
+stroke. The smile is another stroke. At the side the stroke loses its purpose
+and there is little structure between the tip, mouth and chin.
+
+- Draw the unoccluded profile first. Give the brow a root, the bridge a
+  slope, the tip a short underside and the upper lip a step back. Round the
+  point of the chin and carry the underside of the jaw back toward the ear.
+  Check from below as well as eye level. A tiny front indication can coexist
+  with a decisive profile.
+- Connect the tip and bridge to loops at the eye opening and brow. Form the
+  cheek transition below the outer corner. Turn the head until the far cheek
+  nearly disappears. A triangular jaw that only reads head-on fails this test.
+- Give the mouth corners and opening their own loops. Test quiet breathing,
+  concentration and an asymmetric smile with cheek involvement. Set the ear
+  into the side plane, with a rim and inner step visible where hair tucks back.
+  Keep the ear quiet in value so it supports the face.
+
+[Facepalme Dev's face lesson](https://www.youtube.com/watch?v=sc4BBQJ0QEQ) builds the nose first,
+connects the eye around 04:40, establishes the jaw near 08:19 and works through
+the lips near 09:55. The topology simplification at 29:01 matters. A dense
+grid is hard to edit when a few contour changes would do more.
+
+### Eyes, gaze and blink
+
+The white in `_eye` has a slight bow, but the iris and highlights in
+[`studio.gdshader`](../tools/character/studio.gdshader) use fixed rest
+coordinates. The blink moves the entire patch toward a line. The iris has
+no independent target, so even detailed highlights move like print.
+
+1. Form a shallow socket with a raised eyelid edge. Compare a curved white
+   and a separate shallow, beveled iris against a simpler UV-driven iris.
+   Both must disappear behind the lid. Avoid a glassy spherical bulge.
+2. Shape the upper lash as a dark wedge that thins toward the inner corner.
+   Break up the lower line. Carry the lid shadow across white and iris. Paint
+   a chestnut upper half, honey lower pool and small off-center catchlight.
+   Keep the catchlight inside the visible opening through the whole blink.
+3. Aim each eye at a shared near or far target and let the lids follow a
+   downward glance. Give the rig left and right blinks, lower-lid lift, brow
+   compression and a subtle cheek raise. Check neutral, half and shut poses
+   at 0, 30, 60 and 90 degrees. Check the narrowing of the far eye.
+4. Animate the astronaut glancing from a checklist to the launch tower. Start
+   the eyes before the head. The gaze should identify both targets with the
+   scene sound off.
+
+[Facepalme Dev's eye lesson](https://www.youtube.com/watch?v=DPennbffXwk) separates socket (00:41),
+iris (01:25), the light spot (03:16), lid shadow (04:01) and lash (04:54).
+The iris gets a larger texture allocation than the flat fills at 08:45.
+[MAO's profile study](https://80.lv/articles/here-s-how-you-make-3d-characters-eyes-look-prettier-from-the-sides) offers a second approach using
+additional convex surfaces with reversed normals. Try that only if the side
+view still fails, and check the chosen culling mode in Godot.
+
+## Hair that reads as a haircut
+
+I counted the surface indices on visible meshes in the default Godot flight
+look, divided by three. The hair uses **47,708 of 104,980 triangles**. This
+counts submitted mesh triangles including hidden overlaps, not pixels visible
+from one camera. Reproduce it from `Explorer.build()` by summing
+`node.mesh.surface_get_array_index_len(0) / 3` for visible mesh children.
+
+The `_bob` loop builds 17 major rear sweeps per side with similar sections,
+randomizes lengths and tapers each one to a point. A second curtain sits
+behind them. The shader puts the main reflection near one rest height.
+The silhouette repeats a triangle rhythm while the top reads as a helmet.
+
+1. Draw one shape in black from front, side and back. Set the off-center
+   part, crown, temple, inward turn at the jaw and kick at the nape. Decide
+   which ear and how much eyebrow must stay exposed.
+2. Lay out a few broad curved panels from the part. Split them unevenly.
+   Let some join a blunt edge, one wrap behind the ear and one cross the
+   cheek. Vary their width, twist and overlap before adding flyaways.
+3. Share shading normals across the large mass where uninterrupted light
+   should travel. Paint root and overlap shadows. Give each lock a UV direction
+   from root to end. Break the broad highlight at selected overlaps. Keep a
+   separate narrow grazing response where the head turns into the light.
+4. Watch the outer contour at player distance. Delete lines that flicker
+   without changing the silhouette. Move loose ends in small groups with
+   different delays. Pin the roots. Test the collar and helmet together.
+
+[Nicolas Poppek's process](https://80.lv/articles/creating-a-2d-looking-fantasy-anime-style-character-using-an-n-gon-first-modeling-approach) starts from large flat shapes
+and cuts in smaller locks. The [CGWORLD hair interview](https://cgworld.jp/flashnews/202406-kensyouen.html)
+shows the distinction between constructing the fringe silhouette and
+assembling the back in groups. Adapt the blockout. A game still needs
+deformation loops and a clean export.
+
+## From shoulders to boots
+
+[`uniform.gd`](../tools/character/uniform.gd) gives both outfits largely the
+same elliptical sections. The shoulder cap overlaps the sleeve, the elbow
+gets repeated rings and the knee insert is an oval. The effect of inflation
+is already present in the silhouette, before the shader adds its rim.
+
+| Area | Shape and construction to try | Prove it in motion |
+| --- | --- | --- |
+| Neck and shoulder | Set the neck into a sloping shoulder and clavicle. Cut an open collar with a return edge and orange lining. Let the jacket pass over the shoulder into an armhole. | Turn toward the shoulder. No neck cylinder or chin intersection. |
+| Sleeve and cuff | Leave a long uninterrupted upper plane. Tension lines pull toward the armpit. Compress fabric inside the elbow and gather it against the cuff. Offset the underlayer inside the opening. | Reach overhead, bend the elbow and straighten. Folds soften on the stretched side. |
+| Harness, torso and back | Route flat webbing from a rear attachment, over the yoke and through a buckle with a real opening. Show contact shadows. Flatten the cloth under tension. Use one offset pocket or device. | Sit against a seat. Check where straps go behind the shoulders. Look for floating strips at a grazing angle. |
+| Wrist, palm and fingers | Replace the forearm-bound oval hand with a palm wedge, arched knuckles, staggered fingertips and an opposing thumb. Add wrist and finger controls. Give gloves a back panel and thinner palm. | Hold a helmet rim and reach for one switch. Preserve gaps between fingers in silhouette. |
+| Hip and leg | Keep a real waist seam and a belt with thickness. Let the fabric hang from the hip. Shift pockets to the outer thigh. Show knee direction with a shaped panel, calf taper and a small break over the boot. | Sit, take a high step and kneel. Check hip creases, front knee stretch and compression behind it. |
+| Foot | Model the sole from above first. Give the big toe more room, narrow the heel and pull in the arch. Add a low toe box, rising instep, tongue, heel counter and a separately beveled rubber sole. | Compare top, side and rear. Check heel contact, weight transfer and toe-off on a stair. |
+
+**Different jobs should yield different cuts.** The navy base jacket can end
+at the high hip with a visible underlayer and a light cuff. Give the ivory
+flight suit articulated sleeves, load-bearing webbing and closures that a
+gloved hand could operate. Leave broad quiet areas on ribs and thigh. Reserve
+fine marks for adjustment points. Distinguish both costumes at thumbnail
+size with the colors removed.
+
+Practical references include [Senzu's compression and tension folds](https://80.lv/articles/tips-on-how-to-sculpt-clothes-folds-in-zbrush),
+[Manuel Sitompul on preserving large folds in topology](https://80.lv/articles/001agt-eureka-sculpting-stylized-cloth-pbr-texturing),
+[SRJ's hand modeling walkthrough](https://www.youtube.com/watch?v=82RGY-aOuic) around 11:00 and 17:00,
+[Bence Jancsik's separated shoe components](https://80.lv/articles/how-to-model-texture-a-pair-of-dr-martens-boots-using-blender) and
+[Vladislav Vadimov's boot material masks](https://80.lv/articles/creating-realistic-tactical-boots-with-zbrush-substance-3d). Use footwear
+construction and material separation from these more realistic examples.
+Simplify the tread and surface noise to match the rest of the character.
+
+## What to paint, what to light
+
+The lab's unshaded shader uses fixed view-space light vectors. Fabric,
+webbing, glove and rubber share a light response. Both metal and cloth
+receive the same strong edge term. The weave is a pattern in model
+coordinates. Reducing specular alone would miss the shape and lighting issues.
+
+| Surface | Keep in the art | Let light change |
+| --- | --- | --- |
+| Face | Quiet base, cheek warmth, lid and lip accents | Designed cheek shadow, small nose plane, grounded under-chin shadow |
+| Hair | Root depth, selected locks, dark overlap seams | Broad broken sheen following flow, fine edge only on lit strands |
+| Cloth and webbing | Major folds, sewn edges, contact under straps, directional weave near camera | Broad subdued light on cloth, a narrower stripe along tight webbing |
+| Metal | Dark returns and bevels that hold at a distance | Concentrated glints on the edges facing the light |
+| Rubber and visor | Sole profile, tint and visor thickness | Dull rubber and a coherent environment reflection on the visor |
+
+### Evidence behind the shading choices
+
+- [Cai's Genshin GDC session as reported by 4Gamer](https://www.4gamer.net/games/486/G048621/20210724002/)
+  describes artist-set facial masks for lighting directions. [Motomura's
+  GDC presentation, pages 17-23](https://media.gdcvault.com/gdc2015/presentations/Motomura_Junya_GuiltyGearXrd.pdf#page=17) explains why small
+  normal errors become large dark patches under a threshold and how to
+  control the normals, shadow threshold and shade colors independently.
+- [Kuro's own interview](https://www.unrealengine.com/developer-interviews/exploring-the-post-apocalyptic-charm-of-asg-open-worlds-in-wuthering-waves) discusses gradients in base color
+  and masks, character-lighting control, time of day, expression blend shapes
+  and corrective work at joints. [Kuro's expression sheet](https://cdn2.unrealengine.com/wuthering-waves-img-6-1920x1080-4e425cf420f9.png?resize=1&w=1920)
+  is a useful example of isolating changes in a face.
+- [Vertex Arcade's sponsored breakdown](https://www.youtube.com/watch?v=ikn2o6ThIxk) examines an Hsin
+  model and partial textures supplied by Kuro. Watch 01:05 for normals,
+  04:18 for outline weighting, 06:16 for painted detail, 08:49 for layered
+  geometry and 11:45 onward for expressions and pose-specific controls.
+  The presenter explicitly reconstructs some effects. The distance-field
+  implementation is a hypothesis about the game. [MooaToon's written
+  guide](https://mooatoon.com/en/docs/Tutorial/ControlTheShapeOfShadows) documents one way to author that effect.
+- In [HoYoverse's Star Rail interview](https://www.4gamer.net/games/599/G059954/20231226029/), even the phone
+  cases express individual interests. Put that level of thought into a
+  worn cuff tab or instrument clip. [AUTOMATON's Endfield developer
+  briefing](https://automaton-media.com/articles/reportjp/endfield-20251111-365573/) describes hand-painted material work and
+  specifically the effort to convey wool. An explorer's knit, webbing and
+  shell deserve similarly deliberate differences.
+
+### Godot experiments in order
+
+1. Author a smooth proxy over the cheeks, lips and nose in Blender. Use
+   Data Transfer on face-corner normals. Compare the real and proxy normals
+   under a rotating key light. Export a small GLB and confirm the chosen
+   normals survive import and blinking.
+2. Paint a few intentional light and shadow shapes. Start with front,
+   diagonal and side in both directions. Compare interpolating masks with
+   a distance-field texture encoding where the shadow boundary travels.
+   Drive the lookup from the light in the head's local frame. Handle high
+   sun and backlight explicitly. Keep external occlusion, such as a tower
+   shadow, separate from the character's internal shading.
+3. Give face, fringe, hair silhouette and clothing independent line weights.
+   Test thin colored lines before a full outline pass. Prefer a painted seam
+   for a flush join and actual geometry for an edge seen in profile. Check
+   the result at distance for aliasing.
+4. Test the same pose under neutral light, coastal sunrise, indoor overhead
+   light and a hard airless-world Sun with weak fill. Lock exposure within
+   each comparison. Orbit the camera, then rotate only the light. Keep the
+   direction of the stage's Sun consistent. Preserve the game's existing
+   [color pipeline](godot.md) when integrating the study.
+5. Keep one skeleton and switch fitted outfit meshes. Hide only the body
+   regions that remain covered in every supported pose. Start with a small
+   set of facial shapes and corrective shoulder, elbow and knee poses. Try
+   a short authored walk beside the current foot solver. Test idle, walking,
+   stepping and sitting before adding cloth dynamics or ragdolls.
+
+**First review.** Bring a neutral head without hair in front, both
+three-quarter views, both profiles and a slightly low angle. Follow with
+one brow change, one blink and one near-to-far glance. Show identical
+frames with the bob restored. Use the original terrace portrait for likeness,
+the lab for regression comparisons and the cockpit for physical scale. A
+passing mesh or gait check alone says nothing about the face.
+
+## Run the portrait study
+
+Run [the portrait lab](../tools/portrait_lab.tscn) as the current scene in
+Godot 4.7, or use the project runner from the repository root.
+
+```sh
+python3 tools/check.py --timeout 1800 --run --resolution 1120x900 res://tools/portrait_lab.tscn
+```
+
+| Control | Action |
+| --- | --- |
+| Left drag / wheel | Turn and tilt the bust / adjust framing |
+| Right drag | Aim the eyes while holding the head still |
+| V | Step through both 45° turns, their low views, low front and neutral |
+| B | Hold a blink |
+| 1 / 2 / 3 | Neutral, smile or concentration |
+| H / L | Toggle the bob and pin / cycle window light, dawn, overhead and rim |
+| C | Switch between soft and cel shading without changing the pose or light |
+| Space / R | Pause or resume automatic movement / restore the neutral view |
+| Tab / Esc | Hide the controls / exit |
+
+The portrait scene uses a GLB fixture beside the lab scripts under `tools/`,
+outside the game export. Its editable Blender source is
+[terrace.py](../tools/portrait/source/terrace.py) and
+[bob.py](../tools/portrait/source/bob.py). To regenerate the GLB and save a
+working Blender file, run the following with Blender on the path. Use a new
+output filename to keep any manual edits made to an earlier Blender file.
+
+```sh
+blender --background --factory-startup --python-exit-code 1 --python tools/portrait/source/terrace.py -- /absolute/path/Terrace.blend
+python3 tools/check.py --only portraitcheck
+```
+
+The build was tested with Blender 5.3. Preserve the GLB import settings for
+the fine facial contours. The Blender materials are modeling colors. The
+[Godot shader](../tools/portrait/portrait.gdshader) supplies the iris painting,
+skin gradients, hair highlights and lighting response. The shader expects
+the original part names, axes, local origin and UVs. Shape keys drive the
+two lids, four gaze directions, smile and brow focus. The hair and pin are
+static. This is a rigid turntable bust with a collar, independent of the
+body rig. It has no speech animation or cockpit integration.
+
+### Profile and lighting experiment
+
+Compare the 30, 45, 60 and 90 degree views from both sides. Use H to separate
+the cheek and nose contours from the framing effect of the hair.
+
+- The profile stations set the forehead, brow socket, cheek, bridge, lips
+  and chin in depth. The ear and neck move back relative to the facial plane.
+  A blend of smooth envelope and local surface normals retains cheek relief.
+- The eyelids wrap over a bowed white. The iris sits in front of it with a
+  shallow convex surface. The shader simulates a corneal reflection and pupil
+  parallax from view direction, light and gaze. Try right drag, then turn the
+  head. The glint should move relative to the pupil. There is no transparent
+  refracting cornea.
+- The broad sweep behind the brass pin is one surface. The clasp samples the
+  same guides as the hair and is lifted along the surface normal. The short
+  locks and loose strands still overlap by design. Check for exposed roots,
+  hard steps or scalp showing through as the head turns.
+- Soft shading follows the cheek normals. Cel shading uses a directional
+  threshold, a small angular nose shadow and a broken hair highlight. Both
+  use the same underlying mesh, light presets, iris and expression controls.
+  These are studio lights. They do not yet read the live astronomical sky.
+
+For the comparison views, append `-- dump=/absolute/empty/directory` to the
+scene command. It writes 32 numbered PNGs. The first 16 show the face alone.
+The second 16 repeat the same angles, expressions and lights with hair.
+Add `reel` to capture 360 frames for playback at 30 fps instead. Existing
+numbered frames will be overwritten. Repeat in another directory with
+`cel` after the user-argument separator to compare matching frames.
+The headless test covers imported
+scale, expression bindings and controls. Review the rendered frames separately
+for silhouette, occlusion and shading.
+
+## Terrace IV and the supplied FBX studies
+
+**Watch the far eye when the head turns.** In the portrait lab, press R and
+then V. The far iris should still be legible and the near eye should narrow.
+Press V again to see the chin raised 22°. Toggle H and C without moving the
+head. Check the same pose with the fringe removed, the light reversed and
+the eyes moving. At full upward gaze, B should close the lids completely.
+
+### What was measured
+
+The three local Wuthering Waves reference archives each contained an FBX.
+Blender 5.3 opened all three. These are third-party exports with different
+scale conventions and different amounts of rig data. The findings describe
+the supplied files. They cannot establish the shipping game's camera,
+shaders or animation logic. The Astrarium generator has no dependency on
+the archives or their geometry, maps or rigs.
+
+| Supplied export | Inner archive | What survived import |
+| --- | --- | --- |
+| Changli | RAR, text FBX 7.7 | Separate face, whites, irises, lashes, brows and mouth parts. No armature or shape keys. |
+| Chisa | ZIP, binary FBX 7.5 | One mesh, 375 bones, 105 shape keys beyond Basis. The ZIP also contains material parameter JSON. |
+| Lynae | ZIP, binary FBX 7.4 | Separate material meshes, 405 bones, four UV layers on the face and eyes. No shape keys in the FBX. The ZIP also has a PSKX. |
+
+To compare proportions, set the distance between the two iris bounding-box
+centers to 96 units and place the origin halfway between them. Measure depth
+from the iris surface at its center, positive toward the viewer. The chin is
+the lowest face vertex. The nose is the most forward. Measure iris slope by
+sampling 7.2 units on either side of its center along a horizontal line.
+The slope column gives the depth lost per 100 units of horizontal travel.
+
+| Neutral head | Iris slope | Eye line to chin | Chin depth | Nose depth |
+| --- | ---: | ---: | ---: | ---: |
+| Changli | 21.3 | 108.4 | −10.5 | 35.0 |
+| Chisa | 26.2 | 105.7 | −10.1 | 32.6 |
+| Lynae | 25.7 | 112.0 | −8.9 | 40.1 |
+| Terrace III | 65.2 | 127.9 | +8.5 | 47.9 |
+| Terrace IV | 25.5 | 112.0 | −10.8 | 32.8 |
+
+For the second test, project the main connected face surface, whites and
+irises into a 2000 × 2000 orthographic depth buffer. Hide hair and separate
+decoration. Keep any lash or lid shapes joined to the main face. Approximate
+Terrace's circular shader cutoff using triangle centers in UV space. Measure
+the horizontal extent of visible white and iris together, relative to each
+eye's own front width. These are approximate silhouette measurements. A
+different cutoff, pose or treatment of the lid edges can change the last digit.
+
+| Head | 45° near | 45° far | 60° far | 45° far with chin up 22° |
+| --- | ---: | ---: | ---: | ---: |
+| Changli | 95% | 52% | 29% | 48% |
+| Chisa | 90% | 50% | 26% | 47% |
+| Lynae | 88% | 52% | 26% | 47% |
+| Terrace III | 123% | 21% | 2% | 22% |
+| Terrace IV | 87% | 53% | 26% | 50% |
+
+### What to carry into another preset
+
+1. **Shape the eye independently.** A deeply receding outer corner adds its
+   depth to the projected width on the near side and subtracts it on the far
+   side. The separate ocular surface in [terrace.py](../tools/portrait/source/terrace.py)
+   has gentle curvature across the pupil, a steeper turn near the outer
+   corner and a slight downward tilt. The lid margin follows that surface.
+   The cheek turns toward the ear farther out. The same geometry serves
+   both views, with no camera-driven eye scaling.
+2. **Check the whole lower face from below.** Shorten the eye-to-chin
+   distance, bring the chin behind the iris plane and support the mouth
+   corners with cheek volume. When the head tilts back, a lip center too far
+   in front of its corners projects upward and reads as a frown. Match the
+   painted nose and mouth accents to their new locations. Keep the outward
+   face normals at the silhouette to avoid a second strip of light.
+3. **Separate gaze, closure and lighting.** Chisa's pupil keys also move
+   portions of the whites in depth. Its eye material lists parallax and
+   secondary highlight controls. Its face material references a signed
+   distance field and skin ramp. The facial keys include small localized
+   adjustments to the chin, nose and mouth. The files do not identify the
+   conditions that activate each key. Terrace retains procedural reflections,
+   eyelid tracking and two studio shading styles. Both lids stop following
+   vertical gaze as a blink closes. The iris keeps its aim.
+4. **Compare the roots before counting strands.** Group the triangles of
+   each fringe by connectivity after merging positions rounded to 0.001
+   imported millimeter. Changli, Chisa and Lynae have 11, 6 and 5 connected
+   pieces respectively. Their largest pieces contain 66%, 90% and 92% of
+   their fringe triangles. A shared point counts as a connection, so this
+   does not prove a watertight cap. Terrace IV had 50 pieces including
+   fine tubes, with 15% of its fringe triangles in the largest piece.
+
+[The headless check](../tools/portraitcheck.gd) measures the imported iris
+and projects the eyelid rim at 45°. It also tests the review angles and
+closing the lids while looking up. The table above uses visible surfaces
+and includes occlusion. Review the full turn in Godot before accepting
+changes to the fringe or cheek.
+
+
+## Terrace V and the connected bob
+
+**Keep the front drawing and the depth profile independently adjustable.**
+Terrace III's eyelid curves and smaller irises give her a more relaxed
+expression. The shallow ocular surface from IV keeps the far eye visible
+during a turn. The two now share one mesh construction across all views.
+Each opening spans 38 mm and is 12.58 mm high at its midpoint before
+the lash. The iris is 18.70 mm wide. The mouth regains III's width, and
+the lower face extends about 7 mm below IV's chin while retaining IV's
+front-to-back relief.
+
+| Visible eye width relative to front | 45° near | 45° far | 60° far | 45° far with chin up 22° |
+| --- | ---: | ---: | ---: | ---: |
+| Terrace V | 88% | 51% | 24% | 49% |
+
+In [bob.py](../tools/portrait/source/bob.py), twelve guides define the
+sweep from the part to the two temples. Adjacent locks share vertices at
+the root, then taper separately. The brass pin follows the smooth surface
+beneath the ridges. The UV coordinate across the sweep advances by one per
+lock, keeping brush highlights aligned with the fall of the hair. A fitted
+cap covers the wide upper temples. A second layer rolls the back into the
+neck and shows through the gaps near the tips.
+
+| Imported geometry | Terrace IV | Terrace V |
+| --- | ---: | ---: |
+| Connected pieces in the fringe | 50 | 11 |
+| Fringe triangles in the largest piece | 15% | 72% |
+| Fringe triangles | 38,316 | 16,698 |
+| Back and inner hair triangles | 50,200 | 32,608 |
+
+The portrait check now also measures the frontal lid heights, eye and iris
+widths and the largest connected patch of fringe triangles. Inspect the
+roots in both shading modes and follow the exposed ear into the rear view.
+This remains a rigid styling study. Loose wisps and curls can overlap at
+the temples and nape, particularly when seen from below.
+
+## Terrace VI and the shorter jaw
+
+Keep the frontal eyes from V. The target here is the distance from the eye
+line to the chin and the rise of the jaw toward the ear. Use the same
+96-unit iris spacing and the same neutral pose as the FBX study above.
+
+| Measurement | Terrace V | Terrace VI | Three supplied heads |
+| --- | ---: | ---: | ---: |
+| Eye line to chin, normalized units | 121.0 | 108.9 | 105.7–112.0 |
+| Half-width 80 units below the eyes | 67.3 | 52.3 | 45.6–48.2 |
+| Far eye width at 45° vs. front | 51% | 51% | 50–52% |
+
+The chin rises 9.4 mm on the actual model. The lower cheek remains a
+little fuller than the references. Check the jaw with H from both sides
+and below. The silhouette should turn up behind the chin and clear the
+neck. The mouth, nose, ear studs and neck shadow follow the new landmarks.
+
+Changli's side locks hold their width through a broad bend, turn back and
+taper at different heights. Use that rhythm for the bob. The sides have
+individual curved centerlines with a shallow oval cross section to keep
+an edge in profile. Fourteen connected sections carry the back from the
+crown into alternating waves at the nape. The ear on the pin side is
+exposed. The opposite lock falls forward along the jaw.
+
+Review the whole turn, including the view past the ear toward the back.
+The 11-piece fringe retains the shared sweep. The fuller side curls bring
+the combined fringe and back to 66,292 triangles. This is a static portrait
+asset. The overlapping tips have no collision or motion rig.
+
+## Terrace VII and the windswept crown
+
+The terrace drawing has a high arch on the pin side and a shorter one above
+the opposite temple. The two sides start at different depths along the
+part. Follow the broad sweep over the pin, then look for the thinner locks
+that change direction above it. Check the turn past each ear and the
+silhouette against a pale background. The face and expression geometry
+still match VI.
+
+[The Blender generator](../tools/portrait/source/bob.py) keeps a continuous
+base under the raised crown. The outer guides start beneath that surface.
+Ray casts fit the rooted sections to the comb, then the paths blend into
+free curves near the tips. The clasp follows a shallow arc and its wires
+are fitted against the finished fringe. Its open center stays clear of the
+surface fitting calculation.
+
+For the upper hair, Blender estimates how much nearby hair covers each
+vertex and writes the result into the first component of the second UV
+set. The [studio shader](../tools/portrait/portrait.gdshader) reads this
+value as local shadow and varies the highlights along the locks. Keep both
+UV sets through export. Rebuild the contact data after changing the guides.
+The shapes suggest wind in a still pose. The locks have no motion rig, and
+the contact values describe this pose only.
+
+The fringe has 30,686 triangles, about 70% of them in the main connected
+sweep. The back, lining and other locks have 62,154. The total is 92,840
+hair triangles, up from 66,292 on VI. This is the close-up studio asset.
+Recheck the silhouette, fine edges and contact shading if simplifying it
+for the playable character.
+
+## Terrace VIII and the nape
+
+Keep VII's frontal portrait. In the original terrace illustration, the
+longer waves meet below the crown, then separate into short curves of
+different lengths at the collar. Follow the turn from behind the pin
+to the opposite ear. The crossings should stay attached to the head
+and the curls should reveal their depth.
+
+In [bob.py](../tools/portrait/source/bob.py), the NAPE guides are drawn
+from the rear. Their axes run right, down and toward the rear camera.
+The fourth coordinate gives the lock's half-width. These guides share the
+shallow oval cross section of the side curls. The contact bake extends
+down the outer back surface, leaving the lining at the cheeks alone.
+
+Compare the two frontal views under window light with VII. The neutral
+and 19° downward-tilted 960 × 960 renders matched pixel for pixel. The
+other 20 mesh parts retained their vertex positions and shape keys.
+This version uses 106,300 hair triangles, including the 30,686 in the
+fringe. It is still a rigid portrait model with overlapping layers.
