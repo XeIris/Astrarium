@@ -270,7 +270,10 @@ python3 tools/check.py --timeout 1800 --run --resolution 1120x900 res://tools/po
 | Right drag | Aim the eyes while holding the head still |
 | V | Step through both 45° turns, their low views, low front and neutral |
 | B | Hold a blink |
+| P | Pause and switch between Terrace XI and the original Terrace X face |
+| G | Track the camera with the eyes. Right drag returns to manual gaze |
 | 1 / 2 / 3 | Neutral, smile or concentration |
+| 4 / 5 | One-sided smile or parted lips on Terrace XI |
 | H / L | Toggle the bob and pin / cycle window light, dawn, overhead and rim |
 | C | Switch between soft and cel shading without changing the pose or light |
 | Space / R | Pause or resume automatic movement / restore the neutral view |
@@ -285,13 +288,15 @@ output filename to keep any manual edits made to an earlier Blender file.
 
 ```sh
 blender --background --factory-startup --python-exit-code 1 --python tools/portrait/source/terrace.py -- /absolute/path/Terrace.blend
-python3 tools/check.py --only portraitcheck
+blender --background --factory-startup --python-exit-code 1 --python tools/portrait/source/finish.py
+python3 tools/check.py --only portraitcheck --only wardrobecheck
 ```
 
 The build was tested with Blender 5.3. Preserve the GLB import settings for
 the fine facial contours. The Blender materials are modeling colors. The
-[Godot shader](../tools/portrait/portrait.gdshader) supplies the iris painting,
-skin gradients, hair highlights and lighting response. The shader expects
+[portrait shader](../tools/portrait/portrait.gdshader) supplies the original
+finish and hair lighting. The [face shader](../tools/portrait/face.gdshader)
+supplies the default iris painting, skin gradients and expression shading. The shader expects
 the original part names, axes, local origin and UVs. Shape keys drive the
 two lids, four gaze directions, smile and brow focus. The hair and pin are
 static. This is a rigid turntable bust with a collar, independent of the
@@ -593,3 +598,68 @@ compression and automatic levels of detail off for this close-up test.
 The check measures both soles, checks material assignments, switches
 outfits under a held expression and checks repeated opening and closing.
 Inspect the rendered frames separately for clipping.
+
+## Terrace X and the revised proportions
+
+Review [the wardrobe lab](../tools/wardrobe_lab.tscn) at a fixed camera size.
+The head, standing height, eye line and soles keep their positions. Compare
+the space from the shoulders to the belt and the distance from the lowest
+fingertip to the thigh pocket. The concept illustration guides the tailoring.
+The standing fit has its own vertical measurements.
+
+| Standing landmark | IX | X |
+| --- | ---: | ---: |
+| Belt center above floor | 1,132 mm | 1,042 mm |
+| First trouser vertex within 1 mm of the centerline, flight suit | 875 mm | 779 mm |
+| Lowest fingertip, base uniform | 764 mm | 693 mm |
+| Front jacket surface at 60 mm from center, flight suit | 124 mm | 158 mm |
+
+The last row measures maximum forward depth from the model origin in a
+vertical section through the fabric. It includes the sewn front panel.
+The zipper bridges the volume across the chest. The front straps follow
+the jacket and span the hollow above the waist. Inspect them in profile
+and in three-quarter view under L. C makes the shadow boundary easier to see.
+
+[cut.py](../tools/wardrobe/source/cut.py) grades the body and sleeves
+independently. Keep the boot tops and neck anchors in place when adjusting
+the inseam. The navy jacket has a light yoke, a field pouch and a wrist
+display. Its boots use cross lacing. The flight outfit keeps the zip and
+ankle strap. Inspect the folds at the knee darts and the cuff from behind.
+
+[hands.py](../tools/wardrobe/source/hands.py) uses Blender's bundled NumPy
+to blend the digits and palm into a single surface per hand. The glove
+includes extra clearance. A grid check rejects pinched edges or a handle
+between fingers. Nails and knuckle pads follow the surface by ray casting.
+This topology describes the resting silhouette. It still needs joint loops
+and weights for articulation. The dense standing meshes remain studio assets.
+
+## Terrace XI and the facial treatment
+
+Both the [portrait](../tools/portrait_lab.tscn) and [wardrobe](../tools/wardrobe_lab.tscn)
+studios start with Terrace XI. Press **P** to compare the earlier face at
+the same framing, light and gaze. For a matched capture of Terrace X,
+append `original` after the user argument separator. The head, sockets,
+ear geometry, hair and pin still come from the same portrait asset.
+
+Try a three-quarter turn with **G** on. This is a limited eye movement
+toward an orthographic camera. Right drag takes over from that position.
+The neutral iris sits 1.75 drawing units higher, about 1.33 mm. Its depth
+follows the curvature of the original eye plane. The lift tapers during
+a downward glance so a blink can close over the iris without resetting
+the direction of the gaze.
+
+**4** lifts one corner of the mouth along with the nearby cheek, lid
+and brow. **5** parts the lips a little. Both select XI because the old
+mesh lacks those poses. Comparing with P still preserves the selected
+pose for the return to XI. The lip opening uses a shaded inner strip.
+It has no teeth or tongue geometry for a wide opening or dialogue.
+
+[finish.py](../tools/portrait/source/finish.py) generates the replacement
+lashes, crease, brow and lip meshes in `strokes.glb` and bakes the front
+depth of the bob in `fringe_depth.png`. Run it after rebuilding the head
+or changing the hair. The texture is linear data in drawing units,
+with one byte per depth sample and zero for clear sky. Keep it lossless.
+The shader uses a short projected shadow in head space, so it assumes
+the bob stays fixed. The cheeks, eyelids and jaw have separate lighting
+boundaries. [Neck shading](../tools/portrait/neck.gdshaderinc) uses the
+same eye-relative coordinates in the cropped portrait and the standing fit.

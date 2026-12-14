@@ -10,11 +10,11 @@ from mathutils.bvhtree import BVHTree
 TAU = 2*pi
 SIDES = (-1, 1)
 SWATCHES = {
-    "Canvas":"e3cab3", "Stone":"cab29e", "Indigo":"494154", "Ink":"292638",
-    "Twill":"414153", "Marine":"333346", "Knit":"222031", "Lining":"d06b32",
+    "Canvas":"e3cab3", "Stone":"cab29e", "Indigo":"534e61", "Ink":"292638",
+    "Twill":"414153", "Marine":"393b52", "Knit":"222031", "Lining":"d06b32",
     "Tape":"38303b", "Bound":"221e29", "Brass":"dbb37c", "Alloy":"b7a497",
     "Glove":"37303f", "Hide":"56485a", "Crepe":"96867d", "Rubber":"261f2b",
-    "Skin":"ffceae", "Nail":"efac96", "Light":"ffd781"
+    "Skin":"ffceae", "Nail":"efac96", "Light":"ffd781", "Glass":"203846"
 }
 
 
@@ -44,7 +44,9 @@ def crease(a,h,folds):
             continue
         x = atan2(sin(a-angle),cos(a-angle))/span
         d = (y-rise*x)/width
-        amount += depth*bell(x)*(bell(d)-.84*bell((d+.97)*1.4))
+        # Ease the tensile side into a longer plane before the tuck.
+        ridge = bell(d*(1.14 if d<0 else .78))
+        amount += depth*bell(x)*(ridge-.87*bell((d+.93)*1.34))
     return amount
 
 
@@ -63,19 +65,40 @@ def spline(rows,at):
     return rows[-1][1:]
 
 
+# Pattern height -> standing height in boots. Keep the boot and collar
+# anchors fixed while grading the knee, trouser fork and belt together.
+HEIGHTS = [(0,0),(240,240),(290,283),(538,491),(755,686),(866,789),
+           (1113,1042),(1160,1094),(1244,1201),(1290,1263),(1388,1400),
+           (1430,1449),(1480,1492),(1549,1549)]
+
+
 def fit(x,h,z):
-    # The upper block hangs from the shoulders. Grade the inseam from
-    # the ankle and taper the shoulder allowance out below the jaw.
-    rise = 19*ease(290,850,h)*(1.-ease(1440,1540,h))
-    wrist = ease(178,223,abs(x))*(1.-ease(953,1300,h))
     stance = 18*(1.-ease(244,815,h))
-    return Vector((x+copysign(stance+11*wrist,x),-z,h+rise+14*wrist))
+    return Vector((x+copysign(stance,x),-z,spline(HEIGHTS,h)[0]))
+
+
+def fit_arm(x,h,z):
+    # Wrist and elbow have their own path. Moving a pocket across the
+    # outline of the hips must not change the length of a finger.
+    reach = 1.-ease(925,1400,h)
+    return Vector((x+copysign(8*reach,x),-z,h+19-61*reach))
 
 
 class Pattern:
     def __init__(self, name):
         self.name = name
+        self.fit = fit
         self.sections = {}
+
+    def surface(self,cloth,points,quads,flip):
+        verts,faces,uv,edges = self.sections.setdefault(cloth,([],[],[],[]))
+        offset = len(verts)
+        for x,h,z in points:
+            verts.append(self.fit(x,h,z))
+            uv.append((z,h))
+            edges.append(100.)
+        for face in quads:
+            faces.append(tuple(offset+i for i in (face[::-1] if flip else face)))
 
     def grid(self, cloth, nx, ny, point, size=(0,0), hems="", drop=0.):
         """UV is distance along the cut. UV2 holds contact and distance to a sewn edge."""
@@ -89,7 +112,7 @@ class Pattern:
                 edge = min(w*min(u,1-u) if 'x' in hems else 100.,
                            l*min(v,1-v) if 'y' in hems else 100.)
                 x,h,z = point(u,v,drop*(1-ease(0,3,edge)))
-                verts.append(fit(x,h,z))
+                verts.append(self.fit(x,h,z))
                 uv.append((u*w,v*l))
                 edges.append(edge)
                 if i and j:

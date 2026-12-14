@@ -305,6 +305,12 @@ def eyes(sign,blink):
         y = eyelid(t,True,key)-6.-2.8*sin(u*pi)+(v-.5)*sin(pi*u)*.98
         return sign*x,y,depth(x,y)+.58
     parts['Crease'].grid(36,1,fold,keys)
+    eyebrows(sign,parts['Brow'])
+
+
+def eyebrows(sign,dst,extra=()):
+    # Follow the forehead at every pose. Raising a strip at constant
+    # depth pushes the inner end into the slope below the hairline.
     def brow(u,v,key):
         x = 18.+57*u
         y = curve([(0,-22),(.33,-28),(.66,-30),(1,-28)],u)
@@ -313,8 +319,12 @@ def eyes(sign,blink):
             y += 5.-11.*u
         if key == 'Smile':
             y -= 3.*(1.-u)
+        if key == ('CornerL' if sign>0 else 'CornerR'):
+            y -= 4.6*exp(-((x-36)/29)**2)
+        if key == 'Part':
+            y -= 3.*exp(-((x-36)/29)**2)
         return sign*x,y,depth(x,y)+.75
-    parts['Brow'].grid(35,3,brow,('Focus','Smile'))
+    dst.grid(35,3,brow,('Focus','Smile')+extra)
 
 
 def mouth():
@@ -333,19 +343,25 @@ def mouth():
     parts['Mouth'].grid(54,2,lips,('Smile',))
 
 
-def ear(sign):
-    def point(a, r, relief=0.):
-        u, v = r*cos(a), r*sin(a)
-        h = 6.*exp(-((r-.83)/.15)**2)+relief
-        x = 103+11*u*(1.-.30*v)-4*v+.62*h+4.*(1.-r)
-        return sign*x, 22.+27*v, -9.-20*u*(1.-.26*v)+6*v+h
-    parts['Ears'].grid(44,17,lambda u,v,_: point(TAU*u,.001+.999*v),flip=sign>0)
+def ear_point(sign, a, r, relief=0.):
+    u, v = r*cos(a), r*sin(a)
+    h = 6.*exp(-((r-.83)/.15)**2)+relief
+    x = 103+11*u*(1.-.30*v)-4*v+.62*h+4.*(1.-r)
+    return sign*x, 22.+27*v, -9.-20*u*(1.-.26*v)+6*v+h
+
+
+def ear_lines(sign, crease):
     for angle, end, radius in [(-2.,1.78,.52),(-2.3,.46,.29)]:
         def helix(u,v,_):
             a = mix(angle,end,u)
             r = radius+.11*sin(2*a)+.109*(v-.5)*sin(pi*u)
-            return point(a,r,3.5)
-        parts['Crease'].grid(25,2,helix)
+            return ear_point(sign,a,r,3.5)
+        crease.grid(25,2,helix)
+
+
+def ear(sign):
+    parts['Ears'].grid(44,17,lambda u,v,_: ear_point(sign,TAU*u,.001+.999*v),flip=sign>0)
+    ear_lines(sign,parts['Crease'])
     oval(parts['Stud'],(107*sign,42,4),(2.9,3.0,2.9))
 
 

@@ -1,6 +1,10 @@
 shader_type spatial;
 render_mode unshaded, cull_disabled;
 
+#include "res://tools/portrait/neck.gdshaderinc"
+
+uniform bool refined;
+
 // This standalone studio works in display colors, then hands linear RGB to Godot.
 uniform int part;
 uniform vec3 light_dir;
@@ -159,6 +163,8 @@ void fragment(){
 			float waterline = 3.5-5.1*t+6.8*pow(max(.0,sin(3.14159*t)),.78);
 			col += .095*patch(vec2(t-.3,p.y-waterline+1.1),vec2(.1,.48));
 		}
+	} else if(part==4 && refined){
+		col=neck_color(p,l,d,cel);
 	} else if(part==4){
 		float neck_shadow = 141. - .51*p.x*l.x - 14.*l.y - .007*p.x*p.x;
 		float below = smoothstep(neck_shadow-2.,neck_shadow+1.,p.y);

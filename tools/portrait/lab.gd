@@ -2,8 +2,15 @@ extends Node3D
 
 const MODEL := "res://tools/portrait/terrace.glb"
 const SURFACE := preload("res://tools/portrait/portrait.gdshader")
+const FACE_SHADER := preload("res://tools/portrait/face.gdshader")
+const STROKES := preload("res://tools/portrait/strokes.glb")
+const FRINGE_DEPTH := preload("res://tools/portrait/fringe_depth.png")
+const FACE_PARTS := {"Face":1,"Sclera":2,"Iris":3,"Brow":8,"Liner":11,"Umber":12,
+	"Crease":13,"Mouth":14,"Waterline":16}
 const KINDS := {"Face":1,"Sclera":2,"Iris":3,"Neck":4,"Rib":5,"Piping":6,"Stud":6,
 	"Ears":7,"Brow":8,"Hair":9,"Fringe":9,"Pin":6,"Lining":10,"Canvas":10,"Edge":10}
+# Offset on the curved iris surface in portrait drawing units (0.76 mm).
+const IRIS_LIFT := 1.75
 const LIGHTS := [
 	["Window",Vector3(-.55,.42,.94),Vector3(1.02,1.,.99),Vector3(.9,.91,1.)],
 	["Dawn",Vector3(.86,.24,.58),Vector3(1.11,.944,.82),Vector3(.80,.80,.94)],
@@ -15,6 +22,13 @@ var model: Node3D
 var camera: Camera3D
 var materials := {}
 var controls := {}
+var portrait_nodes: Array[MeshInstance3D] = []
+var original_face := {}
+var new_face := {}
+var refined := true
+var watch_camera := false
+var corners := Vector2.ZERO
+var part_lips := 0.
 var yaw := 0.
 var tilt := 0.
 var light := 0
@@ -43,6 +57,7 @@ const DURATION := 12
 func _ready() -> void:
 	for arg in OS.get_cmdline_user_args():
 		if arg == "cel": cel = true
+		if arg == "original": refined = false
 		if arg == "reel": reel = true
 		if arg.begins_with("dump="): dump = arg.trim_prefix("dump=")
 	if not ResourceLoader.exists(MODEL):
@@ -51,19 +66,28 @@ func _ready() -> void:
 		return
 	model = load(MODEL).instantiate()
 	add_child(model)
+	var details := STROKES.instantiate()
 	for node: MeshInstance3D in model.find_children("*","MeshInstance3D"):
+		portrait_nodes.append(node)
 		var mat := ShaderMaterial.new()
 		mat.shader = SURFACE
 		var src: StandardMaterial3D = node.mesh.surface_get_material(0)
 		var rgb := src.albedo_color
 		mat.set_shader_parameter("base",Vector3(rgb.r,rgb.g,rgb.b))
-		mat.set_shader_parameter("part",KINDS.get(str(node.name),0))
-		materials[str(node.name)] = mat
+		var id := str(node.name)
+		mat.set_shader_parameter("part",KINDS.get(id,0))
+		materials[id] = mat
 		node.material_override = mat
-		for i in node.get_blend_shape_count():
-			var key := str(node.mesh.get_blend_shape_name(i))
-			if not controls.has(key): controls[key] = []
-			controls[key].append([node,i])
+		if id in FACE_PARTS:
+			original_face[id] = [node.mesh,mat]
+			var replacement := details.get_node_or_null(id) as MeshInstance3D
+			var paint := ShaderMaterial.new()
+			paint.shader = FACE_SHADER
+			paint.set_shader_parameter("part",FACE_PARTS[id])
+			paint.set_shader_parameter("hair_depth",FRINGE_DEPTH)
+			new_face[id] = [replacement.mesh if replacement else node.mesh,paint]
+	details.free()
+	select_face(refined)
 	var wall := MeshInstance3D.new()
 	wall.mesh = QuadMesh.new()
 	wall.extra_cull_margin = 5.
@@ -81,14 +105,48 @@ func _ready() -> void:
 	camera.environment.background_color = Color("d8d3ce")
 	get_viewport().msaa_3d = Viewport.MSAA_4X
 
+func face_label() -> String:
+	return "Terrace XI" if refined else "Terrace X"
+
+func select_face(enabled: bool) -> void:
+	refined = enabled
+	var parts := new_face if refined else original_face
+	# Shape indices belong to the mesh, not its node. Resolve by name
+	# on swap so an expression survives a change of line topology.
+	controls.clear()
+	for node in portrait_nodes:
+		var id := str(node.name)
+		if parts.has(id):
+			node.mesh = parts[id][0]
+			node.material_override = parts[id][1]
+			materials[id] = node.material_override
+		for i in node.get_blend_shape_count():
+			var key := str(node.mesh.get_blend_shape_name(i))
+			if not controls.has(key): controls[key] = []
+			controls[key].append([node,i])
+	model.get_node("Nostril").visible = not refined
+
+func set_expression(index: int) -> void:
+	smile = 1. if index==2 else 0.
+	focus = 1. if index==3 else 0.
+	corners = Vector2(1.,.12) if index==4 else Vector2.ZERO
+	part_lips = 1. if index==5 else 0.
+
 func set_key(key: String, amount: float) -> void:
 	for entry: Array in controls[key]:
 		var weight := amount
 		# Both lids follow a vertical glance. Let the blink take over
 		# at closure while the iris holds its aim under the lid.
-		if key in ["LookUp","LookDown"] and entry[0].name != &"Iris":
+		var lid: bool = entry[0].name in [&"Face",&"Waterline",&"Liner",&"Crease",&"Umber"]
+		if lid and (key in ["LookUp","LookDown"] or (refined and key=="Smile")):
 			weight *= 1.-minf(lids.x,lids.y)
 		entry[0].set_blend_shape_value(entry[1],weight)
+
+func _camera_aim() -> Vector2:
+	# Parallel rays in the two orthographic studios. Clamp the travel
+	# before the far iris meets the corner of the socket.
+	var ray := model.basis.transposed()*camera.basis.z
+	return Vector2(ray.x*1.38,-ray.y*2.).limit_length(.92)
 
 func apply() -> void:
 	model.rotation = Vector3(tilt,yaw,roll)
@@ -96,24 +154,37 @@ func apply() -> void:
 	backdrop.set_shader_parameter("evening",sunset)
 	set_key("BlinkL",lids.x)
 	set_key("BlinkR",lids.y)
-	set_key("LookLeft",maxf(-gaze.x,0.))
-	set_key("LookRight",maxf(gaze.x,0.))
-	set_key("LookUp",maxf(-gaze.y,0.))
-	set_key("LookDown",maxf(gaze.y,0.))
+	var aim := _camera_aim() if watch_camera else gaze
+	set_key("LookLeft",maxf(-aim.x,0.))
+	set_key("LookRight",maxf(aim.x,0.))
+	set_key("LookUp",maxf(-aim.y,0.))
+	set_key("LookDown",maxf(aim.y,0.))
 	set_key("Smile",smile)
 	set_key("Focus",focus)
+	if refined:
+		set_key("CornerL",corners.x)
+		set_key("CornerR",corners.y)
+		set_key("Part",part_lips)
 	for id in materials:
 		var mat: ShaderMaterial = materials[id]
 		mat.set_shader_parameter("light_dir",LIGHTS[light][1].normalized())
 		mat.set_shader_parameter("light_color",LIGHTS[light][2])
 		mat.set_shader_parameter("fill_color",LIGHTS[light][3])
-		mat.set_shader_parameter("blink",lids)
-		mat.set_shader_parameter("fringe",hair)
 		mat.set_shader_parameter("sunset",sunset)
-		mat.set_shader_parameter("look_y",gaze.y)
-		mat.set_shader_parameter("look_x",gaze.x)
 		mat.set_shader_parameter("cel",cel)
-		mat.set_shader_parameter("smile",smile)
+		if mat.shader != FACE_SHADER:
+			mat.set_shader_parameter("refined",refined)
+		if id in FACE_PARTS:
+			mat.set_shader_parameter("blink",lids)
+			mat.set_shader_parameter("fringe",hair)
+			mat.set_shader_parameter("look_y",aim.y)
+			mat.set_shader_parameter("look_x",aim.x)
+			mat.set_shader_parameter("smile",smile)
+			if refined:
+				mat.set_shader_parameter("corners",corners)
+				mat.set_shader_parameter("part_lips",part_lips)
+				# Ease off the lift when following a downward glance.
+				mat.set_shader_parameter("iris_lift",IRIS_LIFT*(1.-.56*maxf(0.,aim.y)))
 		if id in ["Hair","Fringe","Pin"]:
 			model.get_node(id).visible = hair
 
@@ -122,8 +193,8 @@ func _pose(idx: int) -> void:
 	tilt = deg_to_rad(-14.) if idx==7 else 0.
 	lids = Vector2.ONE*(.5 if idx==8 else (1. if idx==9 else 0.))
 	gaze = Vector2(-.83,.65) if idx==10 else Vector2.ZERO
-	smile = 1. if idx==11 else 0.
-	focus = 1. if idx==12 else 0.
+	set_expression(2 if idx==11 else (3 if idx==12 else 1))
+	watch_camera = false
 	light = maxi(0,idx-12)
 
 func _panel() -> void:
@@ -150,6 +221,9 @@ func _input(e: InputEvent) -> void:
 			tilt = clampf(tilt+.006*e.relative.y,-.39,.39)
 		if e.button_mask & MOUSE_BUTTON_MASK_RIGHT:
 			paused = true
+			if watch_camera:
+				gaze = _camera_aim()
+				watch_camera = false
 			gaze = (gaze+e.relative*.012).clamp(Vector2(-1,-1),Vector2.ONE)
 	if e is InputEventKey and not e.echo:
 		if e.keycode==KEY_B:
@@ -159,6 +233,10 @@ func _input(e: InputEvent) -> void:
 		match e.keycode:
 			KEY_ESCAPE: get_tree().quit()
 			KEY_SPACE: paused = not paused
+			KEY_P:
+				paused = true
+				select_face(not refined)
+			KEY_G: watch_camera = not watch_camera
 			KEY_H: hair = not hair
 			KEY_C: cel = not cel
 			KEY_L: light = (light+1)%LIGHTS.size()
@@ -175,10 +253,10 @@ func _input(e: InputEvent) -> void:
 				review = -1
 				_pose(0)
 				camera.size = .344
-			KEY_1,KEY_2,KEY_3:
+			KEY_1,KEY_2,KEY_3,KEY_4,KEY_5:
 				paused = true
-				smile = 1. if e.keycode==KEY_2 else 0.
-				focus = 1. if e.keycode==KEY_3 else 0.
+				if e.keycode>=KEY_4 and not refined: select_face(true)
+				set_expression(e.keycode-KEY_0)
 
 func _blink(t: float, at: float) -> float:
 	return smoothstep(at-.098,at,t)*(1.-smoothstep(at+.025,at+.16,t))
@@ -235,8 +313,8 @@ func _process(dt: float) -> void:
 			yaw = sin(clock*.67)*1.4
 			lids = Vector2.ONE*maxf(_blink(fposmod(clock,3.2),1.8),float(Input.is_key_pressed(KEY_B)))
 			gaze = Vector2(-.44*sin(clock*.67),.29*sin(1.5*clock))
-		status.text = "%s   /   %s    C   %s     Drag   Turn      Right drag   Gaze      V   Angles      B   Blink      1-3   Expression      H   Hair      L   Light      Space   Play      R   Reset      Tab   Hide" % [
-			LIGHTS[light][0], "Still" if paused else "Turn", "Cel" if cel else "Soft"]
+		status.text = "P   %s     %s   /   %s    C   %s     Drag   Turn      Right drag   Gaze      G   %s      V   Angles      B   Blink      1–5   Expression      H   Hair      L   Light      Space   Play      R   Reset      Tab   Hide" % [
+			face_label(), LIGHTS[light][0], "Still" if paused else "Turn", "Cel" if cel else "Soft", "Camera" if watch_camera else "Free gaze"]
 	apply()
 	if not dump.is_empty():
 		pending = true

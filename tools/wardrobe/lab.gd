@@ -3,10 +3,10 @@ extends "res://tools/portrait/lab.gd"
 const BODY := "res://tools/wardrobe/wardrobe.glb"
 const CLOTH := preload("res://tools/wardrobe/cloth.gdshader")
 const FINISH := {"Tape":1, "Bound":1, "Alloy":2, "Brass":2, "Glove":3, "Hide":3,
-	"Rubber":4, "Crepe":4, "Skin":5, "Nail":5, "Knit":6}
+	"Rubber":4, "Crepe":4, "Skin":5, "Nail":5, "Knit":6, "Glass":7}
 const EYES := 1.578
-const VIEWS := [Vector2(.852,1.92),Vector2(1.302,.915),Vector2(1.345,.602),
-	Vector2(.862,.873),Vector2(.218,.518),Vector2(EYES,.344)]
+const VIEWS := [Vector2(.852,1.92),Vector2(1.302,.915),Vector2(1.286,.602),
+	Vector2(.779,.873),Vector2(.218,.518),Vector2(EYES,.344)]
 var clothes: Node3D
 var flight := true
 var framing := 0
@@ -36,6 +36,7 @@ func _ready() -> void:
 		var rgb := src.albedo_color
 		mat.set_shader_parameter("base",Vector3(rgb.r,rgb.g,rgb.b))
 		mat.set_shader_parameter("finish",FINISH.get(id,0))
+		mat.set_shader_parameter("eye_height",EYES)
 		materials[str(node.name)] = mat
 		node.material_override = mat
 	var card := QuadMesh.new()
@@ -94,8 +95,8 @@ func _process(dt: float) -> void:
 			yaw = wrapf(yaw+dt*.48,-PI,PI)
 			clock += dt
 			lids = Vector2.ONE*maxf(_blink(fposmod(clock,3.2),1.8),float(Input.is_key_pressed(KEY_B)))
-		status.text = "F   %s     Z   Frame     Drag   Turn     Wheel   Zoom     Middle   Pan     L   %s     C   %s     Space   Spin     R   Reset     Tab   Hide" % [
-			"Flight suit" if flight else "Base uniform",LIGHTS[light][0],"Cel" if cel else "Soft"]
+		status.text = "F   %s     P   %s     Z   Frame     Drag   Turn     Wheel   Zoom     Middle   Pan     G   %s     L   %s     C   %s     1–5   Expression     Space   Spin     R   Reset     Tab   Hide" % [
+			"Flight suit" if flight else "Base uniform",face_label(),"Camera" if watch_camera else "Free gaze",LIGHTS[light][0],"Cel" if cel else "Soft"]
 		apply()
 		return
 	var shot := frame%8

@@ -107,6 +107,61 @@ func fringe_continuity(fringe: MeshInstance3D) -> void:
 		largest = maxi(largest,count)
 	expect(largest > mesh.get_face_count()*.65,"a continuous sweep carries the fringe")
 
+func check_finish(lab) -> void:
+	key(lab,KEY_R)
+	var face: MeshInstance3D = lab.model.get_node("Face")
+	var mouth: MeshInstance3D = lab.model.get_node("Mouth")
+	var iris: MeshInstance3D = lab.model.get_node("Iris")
+	var brow: MeshInstance3D = lab.model.get_node("Brow")
+	var skull := face.mesh
+	var strokes := mouth.mesh
+	var finish: ShaderMaterial = lab.materials.Face
+	expect(lab.refined and finish.shader==lab.FACE_SHADER,"new facial treatment by default")
+	var map: Texture2D = finish.get_shader_parameter("hair_depth")
+	expect(map!=null and map.get_size()==Vector2(512,384),"fringe depth bound")
+	if map!=null:
+		var img := map.get_image()
+		expect(img.get_pixel(256,44).r>.35 and img.get_pixel(256,318).r<.01,"fringe above clear chin")
+	expect(is_equal_approx(lab.materials.Iris.get_shader_parameter("iris_lift"),1.75),"neutral iris height")
+	key(lab,KEY_4)
+	for mesh in [mouth,brow]:
+		expect(morph(mesh,"CornerL")>.9 and morph(mesh,"CornerR")<.2,"asymmetric expression on "+str(mesh.name))
+	key(lab,KEY_5)
+	expect(morph(mouth,"Part")==1. and morph(mouth,"CornerL")==0.,"part lips independently")
+	expect(morph(brow,"Part")==1. and morph(brow,"CornerL")==0.,"raised brow follows pose")
+	key(lab,KEY_2)
+	key(lab,KEY_B)
+	expect(morph(mouth,"Smile")==1. and morph(face,"Smile")==0.,"closed lids while smiling")
+	key(lab,KEY_B,false)
+	expect(morph(face,"Smile")==1.,"cheeks follow the smile after reopening")
+	key(lab,KEY_V)
+	key(lab,KEY_G)
+	expect(morph(iris,"LookLeft")>.7 and morph(iris,"LookRight")==0.,"gaze counters right turn")
+	lab.yaw = -lab.yaw
+	lab.apply()
+	expect(morph(iris,"LookRight")>.7 and morph(iris,"LookLeft")==0.,"gaze counters left turn")
+	var pose := face.global_transform
+	var count := get_node_count()
+	for i in 4:
+		key(lab,KEY_P)
+		expect(not lab.refined and lab.materials.Face.shader==lab.SURFACE,"original lighting")
+		expect(mouth.mesh!=strokes and not lab.controls.has("Part"),"restore original expression meshes")
+		expect(morph(mouth,"Smile")==1. and morph(iris,"LookRight")>.7,"keep expression and gaze")
+		expect(lab.model.get_node("Nostril").visible,"restore original nose strokes")
+		key(lab,KEY_P)
+		expect(face.mesh==skull and face.global_transform==pose,"same head and orientation")
+		expect(mouth.mesh==strokes and lab.materials.Face==finish,"reuse new strokes and material")
+		expect(not lab.model.get_node("Nostril").visible and lab.controls.Part.size()==2,"rebind one brow and mouth")
+	expect(count==get_node_count(),"no duplicate nodes on comparison")
+	var drag := InputEventMouseMotion.new()
+	drag.button_mask = MOUSE_BUTTON_MASK_RIGHT
+	drag.relative = Vector2(0,65)
+	lab._input(drag)
+	lab.apply()
+	expect(not lab.watch_camera and lab.materials.Iris.get_shader_parameter("iris_lift")<1.3,"downward manual glance")
+	key(lab,KEY_R)
+	expect(lab.corners==Vector2.ZERO and lab.part_lips==0. and lab.gaze==Vector2.ZERO,"reset new controls")
+
 func run() -> void:
 	var lab = LAB.instantiate()
 	root.add_child(lab)
@@ -138,6 +193,7 @@ func run() -> void:
 		quit(1)
 		return
 
+	check_finish(lab)
 	eye_projection(lab)
 	fringe_continuity(lab.model.get_node("Fringe"))
 	for section in ["Hair","Fringe"]:

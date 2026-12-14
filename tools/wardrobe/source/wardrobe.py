@@ -6,35 +6,53 @@ from math import sin, cos, pi, asin
 import bpy
 
 sys.path.insert(0,str(Path(__file__).parent))
-from cut import Pattern, SIDES, TAU, bell, crease, ease, export, mix, round_power, spline
-from extremities import hand, boot
+from cut import Pattern, SIDES, TAU, bell, crease, ease, export, fit_arm, mix, round_power, spline
+from extremities import boot
+from hands import hand
 
 
 # Stations are height above sole, half-width, forward depth and rear depth.
 JACKET = [
-    (1030,141,85,110),(1090,114,77,107),(1128,108,74,104),(1152,119,82,108),
-    (1197,121,81,111),(1244,133,95,114),(1288,146,121,112),(1313,150,121,112),
-    (1347,152,99,108),(1388,156,72,93),(1407,137,62,79),(1417,111,55,68),
+    (1030,141,86,111),(1090,115,78,105),(1128,111,80,105),(1152,119,84,107),
+    (1197,125,91,111),(1232,134,100,113),(1261,142,109,114),
+    (1292,150,116,114),(1326,155,112,112),(1350,158,98,106),
+    (1388,159,72,95),(1407,139,62,81),(1417,111,55,68),
     (1427,69,47,57),(1430,32,34,46)]
 JACKET_FOLDS = [
-    (.26,1165,.29,19,9,8),(.38,1218,.22,41,9,5.7),(.26,1264,.28,-28,9,3.1),(.7,1172,.5,-34,12,8),(1.4,1146,.6,18,13,8),
-    (1.3,1200,.45,35,11,5),(.68,1250,.48,32,10,5),(.42,1202,.27,-31,14,5),(2.96,1284,.28,32,12,3),(1.,1324,.42,-30,10,4.5),
-    (2.5,1185,.63,-48,15,6),(2.95,1152,.4,23,14,6),(2.4,1281,.58,61,15,4)]
+    (.21,1157,.21,17,9,5),(.40,1175,.33,-29,12,7),(.27,1207,.22,-30,10,4),(.48,1231,.31,18,7,3.1),
+    (.58,1237,.34,19,11,-3.),
+    (.61,1216,.31,24,9,4),(.68,1166,.38,-28,11,6),(1.38,1152,.43,19,13,7),
+    (1.36,1202,.38,31,11,5),(1.05,1324,.38,-30,10,4),
+    (2.55,1176,.62,-43,13,6),(2.95,1152,.4,23,13,5),(2.4,1281,.58,61,15,4)]
+
+
+def chest_relief(x,h,flight):
+    # A broad tension bridge carries the zip between the two high points.
+    # The cloth falls more steeply below these than it rises from the yoke.
+    y = h-1281
+    falloff = bell(y/(55 if y>0 else 38))
+    fullness = 45 if flight else 42
+    panel = fullness*bell((x-69)/54)
+    bridge = (14 if flight else 11)*bell(x/42)
+    under = 5*bell((h-1239)/33)*bell(x/83)
+    return panel*falloff+bridge*bell(y/56)+under
 
 
 def throat(p,flight):
     def neck(u,v,d):
         h = 1314+235*v
         a = TAU*u
-        w,r,z = spline([(1314,100,85,24),(1344,82,71,20),(1374,66,62,6),
+        w,r,z = spline([(1314,100,85,24),(1344,82,77,20),(1374,66,62,6),
                         (1404,57,60,-6),(1424,41,41,-9),(1447,33,35,-12),
                         (1476,32,35,-10),(1500,36,42,-7),(1549,34,38,-10)],h)
         return w*sin(a),h,z+r*cos(a)
-    p.grid("Skin",56,40,neck,(290,235))
-    if not flight:
+    if flight:
+        p.grid("Skin",56,40,neck,(290,235))
+    else:
+        p.grid("Skin",56,22,lambda u,v,d: neck(u,mix(.52,1.,v),d),(290,113))
         def knit(u,v,d):
-            x,h,z = neck(u,v*.566,0)
-            return x*1.08,h,z*1.06
+            x,h,z = neck(u,v*.546,0)
+            return x*1.1,h-16*(1.-v),z*1.11
         p.grid("Knit",60,28,knit,(270,132),"y")
         p.cord("Lining",lambda t: knit(t,.98,0),1.8,60)
 
@@ -44,7 +62,7 @@ def throat(p,flight):
             r = mix(78,87,v)+d+1.8*sin(2*pi*v+6*u)
             h = mix(1398-16*cos(a)-8*sin(a)-20*ease(.58,1.,u),1466-7*cos(a)-8*sin(a),v)
             return s*r*sin(a),h,-8+r*cos(a)+19*(1-v)*bell(u/.26)
-        p.grid("Lining",44,4,lambda u,v,d: collar(u,0,-16*v))
+        p.grid("Lining",44,4,lambda u,v,d: collar(.032+.968*u,0,-16*v))
         p.grid("Lining",44,14,lambda u,v,d: collar(u,v,0),(210,65),"xy")
         p.grid("Canvas" if flight else "Indigo",44,14,lambda u,v,d: collar(u,v,4-d),
                (210,65),"xy",1.)
@@ -94,17 +112,28 @@ def jacket(p,flight):
                 strap = bell((min(a,pi-a)-.84)/.4)
                 folds *= 1-.92*strap
             r = d+folds
-            bust = bell((h-1294)/48)*(8*bell((a-.53)/.39)-6*bell(a/.31))
-            blade = 7*bell((h-1330)/80)*bell((a-2.45)/.42)
-            return (s*(w+r)*round_power(side,power), h,
-                    (r+(front+bust if c>0 else back+blade))*round_power(c,power))
+            x = (w+r)*round_power(side,power)
+            if c>0:
+                depth = (r+front)*round_power(c,power)
+                depth += chest_relief(x,h,flight)*ease(0,.46,c)
+            else:
+                blade = 7*bell((h-1330)/80)*bell((a-2.45)/.42)
+                depth = (r+back+blade)*round_power(c,power)
+            return s*x,h,depth
         def across(x,h,d=0,back=False):
             w = spline(JACKET,h)[0]
             a = asin(min(abs(x)/w,1.)**(1/power))
+            # Re-project onto the folded cloth so hardware and webbing
+            # sit above the seam as the silhouette changes.
+            for _ in range(2):
+                rx,_,z = chest(pi-a if back else a,h)
+                if abs(rx)<.01:
+                    break
+                a = asin(min(1.,sin(a)*(abs(x/rx))**(1/power)))
             _,_,z = chest(pi-a if back else a,h)
             return s*x,h,z+(-d if back else d)
         def split(h):
-            return .161*ease(1331 if flight else 1282,1380,h)+.63*ease(1380,1421,h)
+            return .161*ease(1325 if flight else 1304,1380,h)+.63*ease(1380,1421,h)
         def main(u,v,d):
             h = mix(hem,1417,v)
             a = mix(split(h),pi,u)
@@ -113,17 +142,23 @@ def jacket(p,flight):
         p.grid("Indigo" if flight else "Ink",20,44,
                lambda u,v,d: chest(mix(1.20-.32*bell((v-.67)/.22),2.08,u),
                                      mix(hem,1298+16*u,v),2.7-d),(100,277),"x",1.2)
-        p.grid("Indigo" if flight else "Canvas",40,18,
-               lambda u,v,d: chest(mix(.64+.26*v,pi,u),
-                   mix(1382-48*bell((u-.41)/.21)-18*bell((u-.88)/.19),1415,v),2.8-d),
-               (364,65),"y",1.3)
+        def yoke(t,v,d):
+            shoulder = 1382-48*bell((t-.41)/.21)-18*bell((t-.88)/.19)
+            if not flight:
+                shoulder -= 33*bell((t-.77)/.28)+26*bell(t/.22)
+            h = mix(shoulder,1415,v)
+            a = mix(.64+.26*v if flight else .22+.5*v,pi,t)
+            return chest(a,h,2.8-d)
+        p.grid("Indigo" if flight else "Canvas",48,18,yoke,(364,65),"y",1.3)
+        if not flight:
+            base_trim(p,chest,across,yoke,s,hem)
         def zip_edge(t,w,d):
-            h = mix(hem,1383,t)
+            h = mix(hem,1382,t)
             x = s*chest(split(h),h)[0]
             return across(x+w,h,d)
         def lapel(u,v,d):
             x,h,z = zip_edge(v,0,0)
-            return x*(1-.045*u),h,z-17*u+1.
+            return x*(1-.10*u),h,z-24*u+1.
         p.grid("Canvas" if flight else "Indigo",3,56,lapel)
         p.grid("Bound",4,56,lambda u,v,d: zip_edge(v,u*6,3.4),(6,300))
         p.cord("Brass" if flight else "Lining",lambda t: zip_edge(t,1.3,4.6),1.16,66)
@@ -131,10 +166,14 @@ def jacket(p,flight):
             # Stitched yoke ends behind the shoulder straps.
             p.panel("Canvas",lambda u,v,d: across(27+70*u,1352+8*sin(u*pi)+17*v,d),83,17,2.6,18,5)
         p.cord("Stone" if flight else "Indigo",lambda t: zip_edge(t,10,2),.93,66)
-        def seam(t):
-            h = mix(hem,1373,t)
-            return chest(.49+.25*bell((h-1286)/62),h,1.35)
-        p.cord("Stone" if flight else "Ink",seam,.94,55)
+        if flight:
+            # Carry the dart from the belt into a shallow curve under the pocket.
+            def seam(t):
+                h = mix(hem,1241,t)
+                return chest(.46+.11*t,h,1.35)
+            p.cord("Stone",seam,1.,46)
+            p.cord("Stone",lambda t: chest(mix(.16,.91,t),
+                   1237+17*(2*t-1)**2+7*t,1.3),1.,36)
         if s<0:
             p.cord("Stone" if flight else "Ink",lambda t: chest(pi, mix(hem,1360,t),1.6),1.1,42)
             if flight:
@@ -142,15 +181,15 @@ def jacket(p,flight):
                        (120,44),"y")
                 p.cord("Stone",lambda t: across(36*t-18,1367,5,True),1.1)
                 p.cord("Brass",lambda t: across(11*cos(TAU*t),1367+11*sin(TAU*t),5,True),1.4)
-            badge(p,lambda x,y,d: across(61-x,1319+y,d))
+            badge(p,lambda x,y,d: across(60-x,1318+.79*y,d))
         else:
             def pocket(x,y,d):
                 return across(55+x,1324+y-x*.15,d)
-            p.panel(cloth,lambda u,v,d: pocket(52*(u-.5),-56+60*v,d),52,60,2.4,12,12)
+            p.panel(cloth,lambda u,v,d: pocket(52*(u-.5),-40+44*v,d),52,54,2.5,16,14)
             p.panel("Tape",lambda u,v,d: pocket(55*(u-.5),7*(v-.5),2+d),55,7,3)
             p.cord("Alloy",lambda t: pocket(54*t-27,0,5),.85,18)
             zip_pull(p,lambda x,y,d: pocket(x*.63-19,y*.71,5+d))
-            h = 1334 if flight else 1275
+            h = 1328 if flight else 1303
             zip_pull(p,lambda x,y,d: across(x,h+y,d+5))
         if flight:
             harness(p,across,s)
@@ -162,19 +201,58 @@ def jacket(p,flight):
     throat(p,flight)
 
 
+def base_trim(p,chest,across,yoke,s,hem):
+    # A light yoke, an inset at the waist and a narrow gold return
+    # read at full length even when the webbing is off.
+    p.cord("Brass",lambda t: yoke(t,0,-.6),1.3,55)
+    p.panel("Indigo",lambda u,v,d: chest(mix(.85,1.88,u),
+            mix(hem+26,1160+63*u,v),d+3.),103,142,3.3,20,18)
+    p.cord("Lining",lambda t: chest(.85+1.03*t,1160+63*t,6.),1.8,22)
+    def trim(t):
+        h = 1071+282*t
+        return chest(.65+.094*bell((h-1281)/50),h,1.7)
+    p.cord("Stone",trim,1.04,68)
+    if s<0:
+        # Small field notebook on the wearer's right hip.
+        def case(x,y,d):
+            return chest(.82+x/110,1095+y,d+4)
+        p.panel("Bound",lambda u,v,d: case(82*u,63*v,d),82,63,12,18,12)
+        p.panel("Hide",lambda u,v,d: case(82*u,38+26*v-6*u,d+12),82,29,3.8,18,6)
+        p.panel("Lining",lambda u,v,d: case(12+9*u,29+32*v,d+16),9,32,2.6,4,8)
+        p.stud("Brass",case,65,44,4,16)
+        p.cord("Ink",lambda t: across(40*t-20,1362,5,True),1.25)
+        p.cord("Indigo",lambda t: across(13*cos(TAU*t),1362+10*sin(TAU*t),5,True),1.4,40)
+        for x in (-25,25):
+            p.stud("Brass",lambda a,b,d: across(a,b,d,True),x,1362,2.5,4)
+    else:
+        # Two enamel tabs above the pocket.
+        for i,metal in enumerate(["Lining","Brass"]):
+            p.panel(metal,lambda u,v,d: across(45+18*i+15*u,1336+4*v-2*i-2*u,d),
+                    15,4,2.5,6,2)
+
+
 def harness(p,across,s):
     # The webbing runs up the front, across the shoulder and down the back.
     for back in (False,True):
         def strap(x,h,d):
             width = 33 if back else 30
-            center = spline([(1100,70),(1180,93),(1246,114),(1300,112),(1360,104),(1408,99)],h)[0]
-            return across(center+width*x,h,d+3.6,back)
+            center = spline([(1100,72),(1180,94),(1246,113),(1300,116),(1360,104),(1408,99)],h)[0]
+            at = center+width*x
+            point = across(at,h,d+3.6,back)
+            if back or h<=1180 or h>=1272:
+                return point
+            # A tensioned strap spans the hollow under the chest.
+            anchor = across(94+width*x,1180,d+3.6)[2]
+            high = across(114+width*x,1272,d+3.6)[2]
+            line = mix(anchor,high,(h-1180)/92)
+            tension = ease(1180,1194,h)*ease(1272,1258,h)
+            return point[0],h,point[2]+tension*max(0,line-point[2])
         p.panel("Tape",lambda u,v,d: strap(u-.5,1117+291*v,d),30,291,5,8,53)
-        for edge in (-.47,.47):
-            p.cord("Bound",lambda t: strap(edge,1117+291*t,9),1.4,54)
+        for edge in (-.43,.43):
+            p.cord("Bound",lambda t: strap(edge,1117+291*t,4.9),1.14,74)
         for h,w,l in [(1343,37,24),(1254,36,18)]:
             p.clasp(lambda x,y,d: strap(x/30,h+y,d),w,l,11,"Alloy" if h>1300 else "Hide")
-            p.panel("Bound",lambda u,v,d: strap(u-.5,h+15+17*v,d+6),30,17,5,7,4)
+            p.panel("Bound",lambda u,v,d: strap(u-.5,h+15+17*v,d+4),30,17,4,7,5)
         p.panel("Tape",lambda u,v,d: strap(u-.5,1353+55*v,d+6),30,55,4,7,9)
     def loop(u,v,d):
         a = v*pi
@@ -208,8 +286,8 @@ def belt(p):
 # Each row sets the limb centre (horizontal and forward) and the two radii.
 SLEEVE = [
     (949,233,20,32,37),(975,229,14,40,43),(997,225,7,43,48),
-    (1035,216,-7,44,52),(1088,205,-21,46,51),(1124,198,-26,47,52),
-    (1161,192,-21,46,53),(1236,180,-11,48,59),(1300,164,-5,49,69),
+    (1035,216,-7,44,52),(1088,205,-21,46,51),(1124,202,-26,47,52),
+    (1161,195,-21,46,53),(1236,180,-11,48,59),(1300,164,-5,49,69),
     (1354,154,-5,51,73),(1388,151,-9,42,56),(1405,137,-11,30,33),(1411,129,-9,4,5)]
 ARM_FOLDS = [
     (1.75,1001,.71,18,11,7),(-.36,992,.98,-24,11,7),(.18,975,.92,12,9,6),(1.47,983,1.1,-19,13,8),(.51,1023,1.35,-23,12,9),
@@ -219,33 +297,41 @@ ARM_FOLDS = [
     (-.4,1287,.5,38,13,4),(.8,1328,.6,-29,12,-4)]
 LEG = [
     (146,149,2,42,45),(213,146,-5,47,53),(251,143,-8,51,59),(290,141,-9,54,66),
-    (354,138,-18,60,72),(414,130,-13,57,75),(479,121,5,51,62),
-    (529,115,19,53,65),(558,110,24,55,68),(620,106,18,60,75),
+    (354,138,-16,59,72),(414,130,-11,58,74),(479,121,4,52,61),
+    (529,115,15,54,64),(558,110,19,56,66),(620,106,15,63,77),
     (692,101,4,71,89),(762,93,-6,78,98),(834,87,-12,84,106),
     (868,85,-13,85,108),(910,85,-14,85,116),(1020,77,-14,77,110),(1120,58,-14,58,91)]
+# Keep the shin and the front of the thigh quieter than the ankle and
+# the flexed side of the knee. Each station steers a single tension line.
 LEG_FOLDS = [
-    (-.23,255,.71,13,9,8),(.35,267,.68,-14,9,8),(.78,303,.68,-30,13,-7),
-    (.17,356,.79,44,11,7),(.6,410,.6,-38,21,6),(-.53,294,.82,-17,13,6),(-.27,394,.62,-38,16,5),(-.12,489,.85,25,12,-8),
-    (-.52,538,.63,-36,14,-4),(.02,601,.65,-29,11,7),(.68,711,.53,41,21,-5),(.84,794,.42,-45,17,5),(-.28,626,.45,37,11,-4),
-    (-.25,866,.68,36,12,-7),(.15,912,.72,-28,11,5),(.05,957,.4,18,9,4),(-.73,992,.53,28,10,4),(-.73,893,.72,30,11,6),(-.68,861,.86,-23,11,-6),(-.36,924,.93,33,12,6),
-    (2.7,824,.9,-33,16,5),(2.96,895,.62,32,13,-7),(3.4,912,.64,27,13,6),(2.3,1007,.7,21,16,4),(.12,742,.56,61,21,3.4),
-    (.18,239,1.,-13,10,7),(1.6,251,1.2,22,13,-7),(-1.2,265,1.,-24,11,7),
-    (.26,288,1.1,32,16,9),(2.9,275,1.3,35,17,7),(1.37,320,1.,-25,13,6),
-    (-.55,372,.8,36,15,-6),(1.2,406,.8,44,22,5),(.15,453,.84,-32,16,7),
-    (1.45,467,.91,33,16,-7),(-1.16,484,.9,25,12,6),(2.75,496,.95,-20,13,9),
-    (-2.85,532,1.2,20,15,-8),(.86,541,.8,32,13,5),(-.43,577,.73,20,15,7),
-    (.5,579,.7,-29,18,6),(2.1,611,.73,29,12,5),(.05,644,.82,60,20,4),
-    (-.83,826,.55,41,12,5),(-.36,891,.72,44,12,6),(.25,931,.6,27,14,-5),
-    (2.66,852,1.,-24,15,6),(2.52,884,.76,30,13,4)]
+    (.12,253,1.0,-13,9,7),(.96,267,.73,18,11,8),(-.86,269,.9,22,11,6),
+    (.33,291,.84,-22,12,9),(-.59,312,.77,27,11,6),(1.46,296,.69,-24,13,-7),
+    (2.89,257,1.,26,12,8),(-2.61,284,1.,-31,12,6),(2.82,316,1.1,36,14,6),
+    (.9,347,.84,48,15,4),(-.73,388,.76,-51,16,4),
+    (1.46,428,.91,38,16,5),(.59,471,.93,-28,13,-6),(-.74,487,.86,26,13,7),
+    (.38,509,.75,19,11,5),(1.44,512,.69,-22,12,-7),
+    (2.53,471,.88,28,14,6),(2.99,505,1.12,-20,13,9),(-2.8,533,1.07,21,12,-7),
+    (1.08,570,.79,-34,12,-5),(-1.1,542,.6,-24,13,-5),(.42,594,.71,24,14,4),
+    (-.37,602,.61,-23,13,6),(2.12,613,.7,26,14,5),(-.4,655,.65,52,17,4),
+    (.5,706,.54,-58,14,4),(-.54,775,.64,-48,16,5),(.23,823,.54,32,12,5),
+    (-.93,836,.55,-33,12,-6),(-.6,864,.74,28,11,6),(-.38,881,.71,38,11,-7),
+    (-.55,914,.7,32,11,6),(.12,936,.65,-27,15,-5),(-.56,982,.43,23,10,4),
+    (2.75,824,.88,-26,15,6),(2.97,860,.71,26,12,-6),(3.42,889,.79,34,14,6),
+    (2.46,992,.73,27,15,4)]
 
 
 def utility(p,surface,w,h,cloth,metal):
     def at(x,y,d):
         return surface(x,y,d+2.4*bell(x/(w*.26))*bell(y/(h*.5)))
-    p.panel(cloth,lambda u,v,d: at(w*(u-.5),h*(v-.5),d),w,h,11,16,24)
+    def gusset(u,v,d):
+        inset = .035*ease(.13,0,v)+.02*ease(.82,1,v)
+        tension = 2.7*bell((u-.6)/.26)*bell((v-.35-.32*u)/.09)
+        return at(w*(u-.5)*(1.-inset),h*(v-.5),d+tension)
+    p.panel(cloth,gusset,w,h,11,16,24)
+    p.cord("Stone" if cloth=="Canvas" else "Indigo",lambda t: gusset(.69,t,11.5),.9)
     p.panel(cloth,lambda u,v,d: at(w*(u-.5),h*(.23+.26*v-.047*u),11+d),w,h*.26,6,16,6)
     p.stud(metal,at,0,h*.31,4.2,18)
-    p.panel("Bound",lambda u,v,d: at(-w*.43+7*u,h*(v-.5)*.94,d+12),7,h,3,3,18)
+    p.panel("Bound",lambda u,v,d: at(-w*.43+7*u,h*(v-.5)*.94,d+12),7,h,3,3,24)
     p.cord(metal,lambda t: at(-w*.43+3,h*(t-.5)*.94,16),1.1,24)
     zip_pull(p,lambda x,y,d: at(-w*.43+4+x*.6,h*.37+y,d+16))
 
@@ -269,6 +355,15 @@ def sleeve(p,flight,s):
     else:
         p.cord("Lining",lambda t: arm(mix(-.53,3.72,t),1332+24*cos(TAU*t),2),2.2,56)
     if not flight and s>0:
+        # A recessed display and a guarded thumb switch on the left cuff.
+        def screen(x,y,d):
+            return arm(.82+x/39,994+y,d+3.)
+        p.grid("Tape",45,8,lambda u,v,d: arm(TAU*u,969+46*v,4-d),(270,46),"y",1.3)
+        p.panel("Alloy",lambda u,v,d: screen(50*(u-.5),50*(v-.5),d),50,50,5)
+        p.panel("Glass",lambda u,v,d: screen(41*(u-.5),39*(v-.5),d+5),41,39,2.)
+        p.cord("Light",lambda t: screen(13*cos(TAU*t),12*sin(TAU*t),8),.95,30)
+        p.cord("Light",lambda t: screen(0,12*t,8.4),1.,4)
+        p.stud("Lining",screen,24,0,4,6)
         for i in range(2):
             p.panel("Lining" if i else "Canvas",
                     lambda u,v,d: arm(.34+1.94*u,1266+15*i-20*abs(u-.5)+8*v,d),
@@ -296,12 +391,15 @@ def trousers(p,flight,s):
     def leg(a,h,d=0):
         x,z,w,r = spline(LEG,h)
         seat = ease(864,952,h)
-        fold = crease(a,h+7*s*sin(a)+s*5,LEG_FOLDS)*(1.18 if flight else .74)*ease(.0,.54,abs(a+pi/2))*ease(.0,.54,abs(a-1.5*pi))
+        bias = s*(5+9*sin(a)+10*bell((h-502)/145)*cos(2*a))
+        fold = crease(a,h+bias,LEG_FOLDS)*(1.15 if flight else .70)
+        fold *= ease(0,.54,a+pi/2)*ease(0,.54,1.5*pi-a)
         lift = d+fold-(0 if flight else 7*(1.-ease(700,865,h)))
         lift -= (13 if flight else 7)*(1-ease(bottom+20,bottom+53,h))
         lift += (6 if flight else 2)*bell((h-280)/45)
         if flight:
             lift += 4*bell((h-519)/136)
+            lift += 3*bell((h-565)/57)*bell(a/.84)
         t = (a+pi/2)/2
         # The inner seam stays on the centre line above the fork. Spread
         # the two leg sections into one waist, keeping fullness at the back.
@@ -333,6 +431,13 @@ def trousers(p,flight,s):
     p.panel(cloth,lambda u,v,d: leg(3.02+1.08*u,948+92*v+18*abs(u-.5),d),
             89,108,3.2,18,14)
     if flight:
+        # Double darts disappear into the side stripe at the knee.
+        for upper in (False,True):
+            def dart(t):
+                a = mix(-1.04,1.17,t)
+                h = 584+13*sin(pi*t) if upper else 493-9*sin(pi*t)
+                return leg(a,h,1.15)
+            p.cord("Stone",dart,1.08,42)
         p.grid("Tape",4,25,lambda u,v,d: leg(-pi/2+u*.058,974+121*v,3.4),(6,120))
         p.cord("Alloy",lambda t: leg(-pi/2+.009,975+120*t,4),1.,24)
         utility(p,lambda x,y,d: leg(.99+x/78,756+y,d),113,176,cloth,"Hide")
@@ -351,10 +456,12 @@ def build(flight):
     if flight:
         belt(p)
     for s in SIDES:
-        sleeve(p,flight,s)
-        hand(p,flight,s)
         trousers(p,flight,s)
         boot(p,flight,s)
+    p.fit = fit_arm
+    for s in SIDES:
+        sleeve(p,flight,s)
+        hand(p,flight,s)
     p.make()
 
 
