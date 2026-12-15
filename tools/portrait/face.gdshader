@@ -41,6 +41,8 @@ float eye_depth(float y){
 	return -.17*y-.008*y*y;
 }
 
+#include "res://tools/portrait/speech.gdshaderinc"
+
 void vertex(){
 	p=VERTEX*vec3(1.,-1.,1.)/.00076;
 	float corner=p.x>0.?corners.x:corners.y;
@@ -56,6 +58,10 @@ void vertex(){
 		if(part==1){
 			p.y-=corner*3.3*spot(vec2(abs(p.x)-37.,p.y-44.),vec2(18.,16.));
 		}
+	}
+	if(speaking){
+		if(part==20) lip_return(p,UV);
+		else articulate(p,p.x>0.?blink.x:blink.y);
 	}
 	VERTEX=p*vec3(1.,-1.,1.)*.00076;
 	vec3 side = MODEL_NORMAL_MATRIX[0], front = MODEL_NORMAL_MATRIX[2];
@@ -84,7 +90,8 @@ vec3 complexion(float d,float lid){
 	vec2 q=vec2(x,y);
 	float face=smoothstep(15.,70.,p.z);
 	float upperzone=spot(q-vec2(52.,-7.),vec2(36.,14.));
-	float cheek=spot(q-vec2(57.,18.),vec2(32.,13.));
+	float pad=speaking ? (p.x>0.?cheek_lift.x:cheek_lift.y) : 0.;
+	float cheek=spot(q-vec2(57.,18.-pad*4.),vec2(32.,13.));
 	float cheek2=spot(q-vec2(44.,34.),vec2(41.,23.));
 	vec3 c=vec3(.996,.847,.755);
 	c+=vec3(.016,.015,.015)*spot(q-vec2(14.,30.),vec2(60.,57.));
@@ -95,8 +102,8 @@ vec3 complexion(float d,float lid){
 	c-=vec3(.018,.12,.086)*spot(q-vec2(11.,0.),vec2(12.,13.))*face;
 	c-=vec3(.013,.058,.047)*spot(q-vec2(0.,35.),vec2(13.,10.))*face;
 	c+=vec3(.02,.052,.06)*spot(q-vec2(42.,12.),vec2(14.,1.7))*face;
-	c+=vec3(.045,.112,.125)*spot(vec2(x-60.,y-13.3+.16*(x-60.)),vec2(2.7,.61))*face;
-	c+=vec3(.052,.077,.072)*spot(vec2(x-63.2,y-12.1),vec2(.85,.68))*face;
+	c+=vec3(.045,.112,.125)*spot(vec2(x-60.,y-13.3+.16*(x-60.)+pad*2.8),vec2(2.7,.61))*face;
+	c+=vec3(.052,.077,.072)*spot(vec2(x-63.2,y-12.1+pad*2.8),vec2(.85,.68))*face;
 	// Threshold of the turning shadow is a designed curve at each facial height.
 	float across=-p.x*sign(toward.x);
 	float contour=77.-13.*spot(vec2(0.,y-3.),vec2(1.,19.))+6.*spot(vec2(0.,y-28.),vec2(1.,19.));
@@ -107,8 +114,8 @@ vec3 complexion(float d,float lid){
 	side+=.15*(p.z-98.);
 	// Keep the expression readable under a high key. The chin and
 	// upper lids take the shadow independently of the mouth.
-	float jaw = 101.-y-.0058*x*x+.09*p.x*toward.x;
-	side=mix(side,min(jaw,side+8.),high);
+	float jaw_shadow = 101.-y-.0058*x*x+.09*p.x*toward.x;
+	side=mix(side,min(jaw_shadow,side+8.),high);
 	float edge=mix((d+.22)*77.,side,face*.95);
 	float softness=cel ? 1.5 : mix(4.,11.,smoothstep(48.,104.,y));
 	float lit=smoothstep(-softness,softness,edge);
@@ -198,7 +205,18 @@ void fragment(){
 	float upper=1.-smoothstep(lid+2.5,lid+7.,y);
 	vec3 c;
 	if(part==1){
-		c=lips(complexion(d,lid));
+		c=complexion(d,lid);
+		if(speaking){
+			if(p.z>80. && abs(p.x)<34. && y>48. && y<101.){
+				vec4 opening=speaking_lips(c,p);
+				if(opening.a<0.) discard;
+				c=opening.rgb;
+			}
+			float cheek=p.x>0.?cheek_lift.x:cheek_lift.y;
+			c-=vec3(.008,.072,.046)*cheek*spot(vec2(x-53.,y-19.),vec2(28.,16.));
+		}else{
+			c=lips(c);
+		}
 		float graze = 1.-clamp(dot(n,VIEW),0.,1.);
 		c*=1.-.15*pow(graze,5.);
 	} else if(part==3){
@@ -216,6 +234,17 @@ void fragment(){
 		c=mix(vec3(.242,.102,.118),vec3(.68,.287,.207),.73*(1.-smoothstep(47.,78.,x)));
 	} else if(part==13){
 		c=vec3(.701,.397,.322);
+	} else if(part==20){
+		c=mix(vec3(.472,.148,.175),vec3(.235,.066,.113),smoothstep(0.,.57,UV.y));
+	} else if(part==17){
+		c=mix(vec3(.228,.073,.11),vec3(.404,.129,.15),UV.y);
+	} else if(part==18){
+		float visible=1.-smoothstep(.35,.5,abs(UV.x-.5));
+		c=mix(vec3(.33,.089,.107),vec3(1.,.897,.825),visible*(.56+.44*diction.z));
+		c*=.90+.10*UV.y;
+	} else if(part==19){
+		c=mix(vec3(.711,.26,.26),vec3(.33,.085,.117),smoothstep(.2,.84,UV.y));
+		c*=1.-.4*abs(UV.x-.5);
 	} else if(part==14){
 		float u=x/(23.9+2.*smile);
 		c=mix(vec3(.298,.121,.127),vec3(.792,.347,.278),.77*band(u-.41,.03,.36));
@@ -226,9 +255,9 @@ void fragment(){
 	} else {
 		c=vec3(.58,.23,.205);
 	}
-	float illum=(part==2||part==3)?.39:smoothstep(-.3,.84,d);
+	float illum=(part==2||part==3||part>=17)?.39:smoothstep(-.3,.84,d);
 	c*=mix(fill_color,light_color,illum);
 	float graze = pow(max(0.,dot(n,normalize(vec3(.97,.21,-.15)))),4.);
-	c+=vec3(.58,.313,.149)*graze*sunset;
+	if(part<17) c+=vec3(.58,.313,.149)*graze*sunset;
 	ALBEDO=pow(clamp(c,vec3(.001),vec3(1.)),vec3(2.2));
 }

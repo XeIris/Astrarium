@@ -4,6 +4,7 @@ render_mode unshaded, cull_disabled;
 #include "res://tools/portrait/neck.gdshaderinc"
 
 uniform bool refined;
+uniform vec2 sway;
 
 // This standalone studio works in display colors, then hands linear RGB to Godot.
 uniform int part;
@@ -26,6 +27,10 @@ varying vec3 eye_view;
 
 void vertex(){
 	p = VERTEX * vec3(1., -1., 1.) / 0.00076;
+	if(part==9){
+		float tip=smoothstep(12.,135.,p.y);
+		VERTEX.xz+=sway*tip*vec2(.00076,.00076);
+	}
 	key = mat3(VIEW_MATRIX)*light_dir;
 	front = MODEL_NORMAL_MATRIX[2];
 	side = MODEL_NORMAL_MATRIX[0];

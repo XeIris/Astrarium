@@ -20,7 +20,7 @@ def boot(p,flight,s):
         arch = (1.-flat*.115*bell((t-.39)/.17))*(1.-flat*.13*(1.-t))
         x = (w+d)*round_power(sin(a),mix(.89,.63,flat))*arch
         x -= 6*t**4*flat
-        return s*(147+x+.113*z),h,z-.113*x
+        return s*(122+x+.105*(z+14)),h,z-.105*x
     def sole(a,h,d):
         rise = 13*ease(.74,.99,.5+.5*cos(a))+4*ease(.8,1.,-cos(a))
         rise += 11*bell((cos(a)+.28)/.19)
@@ -37,7 +37,7 @@ def boot(p,flight,s):
                (669,h1-h0),"y")
     def base(u,v,d):
         x,h,z = sole(TAU*u,0,1)
-        return mix(s*152,x,v),h*v,z*v+49*(1-v)
+        return mix(s*128,x,v),h*v,z*v+49*(1-v)
     p.grid("Rubber",72,7,base)
     for i in range(12):
         p.grid("Rubber",6,4,lambda u,v,d: sole((i+u*.8)*TAU/12,12*v,3.6),

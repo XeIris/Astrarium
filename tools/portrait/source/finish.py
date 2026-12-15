@@ -7,6 +7,7 @@ from mathutils.bvhtree import BVHTree
 from math import sin, pi
 import numpy as np
 sys.path.insert(0,str(Path(__file__).parent))
+import oral
 from terrace import UNIT, Part, aperture, curve, depth, ear_lines, eyebrows, eyelid, mix, smooth
 
 
@@ -119,6 +120,7 @@ def build(folder):
     mouth.grid(72,6,lips,('Smile',)+poses)
     for part in (liner,lower,crease,mouth,brow):
         part.make()
+    oral.build()
     bpy.ops.export_scene.gltf(filepath=str(folder/'strokes.glb'),export_format='GLB',
                               export_animations=False,export_morph=True,
                               export_morph_normal=False,export_tangents=False)

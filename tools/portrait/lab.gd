@@ -1,5 +1,7 @@
 extends Node3D
 
+const Dialogue := preload("res://tools/portrait/dialogue.gd")
+const ORAL := {"Cavity":17,"Teeth":18,"Tongue":19,"LipReturn":20}
 const MODEL := "res://tools/portrait/terrace.glb"
 const SURFACE := preload("res://tools/portrait/portrait.gdshader")
 const FACE_SHADER := preload("res://tools/portrait/face.gdshader")
@@ -47,6 +49,13 @@ var backdrop := ShaderMaterial.new()
 var ui: CanvasLayer
 var status: Label
 var roll := 0.
+var voice := AudioStreamPlayer.new()
+var line := Dialogue.new()
+var speaking := false
+var speaking_time := 0.
+var output_latency := 0.
+var talk_requested := false
+var head_nodes: Array[MeshInstance3D] = []
 var reel := false
 var review := -1
 const REVIEW_ANGLES := [Vector2(45,0), Vector2(45,-22), Vector2(0,-22),
@@ -59,6 +68,7 @@ func _ready() -> void:
 		if arg == "cel": cel = true
 		if arg == "original": refined = false
 		if arg == "reel": reel = true
+		if arg == "talk": talk_requested = true
 		if arg.begins_with("dump="): dump = arg.trim_prefix("dump=")
 	if not ResourceLoader.exists(MODEL):
 		push_error("Build the portrait with tools/portrait/source/terrace.py first.")
@@ -86,7 +96,26 @@ func _ready() -> void:
 			paint.set_shader_parameter("part",FACE_PARTS[id])
 			paint.set_shader_parameter("hair_depth",FRINGE_DEPTH)
 			new_face[id] = [replacement.mesh if replacement else node.mesh,paint]
+	# These parts share the portrait origin, behind the lip aperture.
+	for id in ORAL:
+		var node: MeshInstance3D = details.get_node(id)
+		node.hide()
+		node.owner = null
+		node.reparent(model,false)
+		var mat := ShaderMaterial.new()
+		mat.shader = FACE_SHADER
+		mat.set_shader_parameter("part",ORAL[id])
+		node.material_override = mat
+		materials[id] = mat
+		portrait_nodes.append(node)
+	for node in portrait_nodes:
+		if str(node.name) not in ["Neck","Rib","Piping","Lining","Canvas","Edge"]:
+			head_nodes.append(node)
 	details.free()
+	voice.stream = Dialogue.VOICE
+	add_child(voice)
+	voice.finished.connect(stop_line)
+	if talk_requested and dump.is_empty(): start_line.call_deferred()
 	select_face(refined)
 	var wall := MeshInstance3D.new()
 	wall.mesh = QuadMesh.new()
@@ -104,6 +133,69 @@ func _ready() -> void:
 	camera.environment.background_mode = Environment.BG_COLOR
 	camera.environment.background_color = Color("d8d3ce")
 	get_viewport().msaa_3d = Viewport.MSAA_4X
+
+func line_view() -> void:
+	camera.size = .338
+	yaw = 0.
+	tilt = 0.
+	roll = 0.
+
+func start_line() -> void:
+	line_view()
+	sample_line(0.)
+	output_latency = AudioServer.get_output_latency()
+	voice.play()
+
+func sample_line(seconds: float) -> void:
+	if not speaking:
+		if not refined: select_face(true)
+		paused = true
+		watch_camera = false
+		speaking = true
+		set_expression(1)
+	speaking_time = seconds
+	line.sample(seconds)
+	gaze = line.aim
+	lids = Vector2.ONE*line.blink
+	smile = line.smile
+	corners = line.corners
+
+func stop_line() -> void:
+	if not speaking: return
+	speaking = false
+	voice.stop()
+	set_expression(1)
+	lids = Vector2.ZERO
+	gaze = Vector2.ZERO
+	for node in head_nodes:
+		node.transform = Transform3D.IDENTITY
+	apply()
+
+func _advance_line() -> void:
+	# Subtract output latency, then guard against a stale mixer position
+	# moving the face backwards at an audio buffer boundary.
+	var seconds := voice.get_playback_position()+AudioServer.get_time_since_last_mix()
+	sample_line(maxf(speaking_time,seconds-output_latency))
+
+func _capture_line() -> void:
+	if frame==0: line_view()
+	sample_line(float(frame)/Dialogue.FPS)
+	apply()
+	# Let the new camera and head transforms reach the renderer, then
+	# draw explicitly even if the studio window is occluded.
+	pending = true
+	await get_tree().process_frame
+	RenderingServer.force_draw(false)
+	var img := get_viewport().get_texture().get_image()
+	if img.save_png(dump.path_join("%03d.png"%frame))!=OK:
+		get_tree().quit(1)
+		return
+	frame += 1
+	if frame>=ceili(voice.stream.get_length()*Dialogue.FPS):
+		print("DIALOGUE DONE ",frame)
+		get_tree().quit()
+	else:
+		pending = false
 
 func face_label() -> String:
 	return "Terrace XI" if refined else "Terrace X"
@@ -150,6 +242,16 @@ func _camera_aim() -> Vector2:
 
 func apply() -> void:
 	model.rotation = Vector3(tilt,yaw,roll)
+	if speaking:
+		# Pivot near the base of the skull. The collar and jacket stay put.
+		var hinge := Vector3(0.,-.044,-.013)
+		var turn := Basis.from_euler(line.head)
+		for node in head_nodes:
+			node.transform = Transform3D(turn,hinge-turn*hinge)
+	var talking := speaking and speaking_time>.10 and speaking_time<9.99
+	model.get_node("Mouth").visible = not talking
+	for id in ORAL: model.get_node(id).visible = talking
+	set_key("Curl",line.lips.w if speaking else 0.)
 	var sunset := 1. if light == 1 else 0.
 	backdrop.set_shader_parameter("evening",sunset)
 	set_key("BlinkL",lids.x)
@@ -174,7 +276,14 @@ func apply() -> void:
 		mat.set_shader_parameter("cel",cel)
 		if mat.shader != FACE_SHADER:
 			mat.set_shader_parameter("refined",refined)
-		if id in FACE_PARTS:
+		else:
+			mat.set_shader_parameter("speaking",talking)
+			if talking:
+				mat.set_shader_parameter("diction",line.lips)
+				mat.set_shader_parameter("jaw",line.jaw)
+				mat.set_shader_parameter("cheek_lift",line.cheeks)
+				mat.set_shader_parameter("brow_lift",line.brows)
+		if id in FACE_PARTS or id in ORAL:
 			mat.set_shader_parameter("blink",lids)
 			mat.set_shader_parameter("fringe",hair)
 			mat.set_shader_parameter("look_y",aim.y)
@@ -186,6 +295,7 @@ func apply() -> void:
 				# Ease off the lift when following a downward glance.
 				mat.set_shader_parameter("iris_lift",IRIS_LIFT*(1.-.56*maxf(0.,aim.y)))
 		if id in ["Hair","Fringe","Pin"]:
+			mat.set_shader_parameter("sway",line.sway if speaking else Vector2.ZERO)
 			model.get_node(id).visible = hair
 
 func _pose(idx: int) -> void:
@@ -197,13 +307,20 @@ func _pose(idx: int) -> void:
 	watch_camera = false
 	light = maxi(0,idx-12)
 
+# The labs share Astrarium's theme without loading the entire game HUD.
+func studio_bar(content: Control) -> PanelContainer:
+	var bar := PanelContainer.new()
+	bar.theme = HudTheme.theme().duplicate()
+	bar.theme.set_stylebox("panel","PanelContainer",HudTheme.stylebox({"bg":HudTheme.PANEL,"bw":0,"pad":[9,14,9,14]}))
+	bar.add_child(content)
+	ui.add_child(bar)
+	return bar
+
 func _panel() -> void:
 	ui = CanvasLayer.new()
 	status = Label.new()
 	add_child(ui)
-	var bar := Hud.frame(status,{"bg":HudTheme.PANEL,"bw":0,"pad":[9,14,9,14]})
-	ui.add_child(bar)
-	bar.theme = HudTheme.theme()
+	var bar := studio_bar(status)
 	bar.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
 	bar.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -220,13 +337,23 @@ func _input(e: InputEvent) -> void:
 			yaw = clampf(yaw+.007*e.relative.x,-PI,PI)
 			tilt = clampf(tilt+.006*e.relative.y,-.39,.39)
 		if e.button_mask & MOUSE_BUTTON_MASK_RIGHT:
+			stop_line()
 			paused = true
 			if watch_camera:
 				gaze = _camera_aim()
 				watch_camera = false
 			gaze = (gaze+e.relative*.012).clamp(Vector2(-1,-1),Vector2.ONE)
 	if e is InputEventKey and not e.echo:
+		if e.pressed and e.keycode==KEY_T:
+			if speaking:
+				stop_line()
+			else:
+				start_line()
+			return
+		if speaking and e.pressed and e.keycode in [KEY_P,KEY_R,KEY_G,KEY_SPACE,KEY_1,KEY_2,KEY_3,KEY_4,KEY_5]:
+			stop_line()
 		if e.keycode==KEY_B:
+			if speaking: return
 			lids = Vector2.ONE if e.pressed else Vector2.ZERO
 			return
 		if not e.pressed: return
@@ -301,6 +428,10 @@ func _film(t: float) -> void:
 
 func _process(dt: float) -> void:
 	if pending or model == null: return
+	if talk_requested and not dump.is_empty():
+		_capture_line()
+		return
+	if speaking: _advance_line()
 	if not dump.is_empty():
 		if reel:
 			_film(float(frame)/FPS)
@@ -313,8 +444,8 @@ func _process(dt: float) -> void:
 			yaw = sin(clock*.67)*1.4
 			lids = Vector2.ONE*maxf(_blink(fposmod(clock,3.2),1.8),float(Input.is_key_pressed(KEY_B)))
 			gaze = Vector2(-.44*sin(clock*.67),.29*sin(1.5*clock))
-		status.text = "P   %s     %s   /   %s    C   %s     Drag   Turn      Right drag   Gaze      G   %s      V   Angles      B   Blink      1–5   Expression      H   Hair      L   Light      Space   Play      R   Reset      Tab   Hide" % [
-			face_label(), LIGHTS[light][0], "Still" if paused else "Turn", "Cel" if cel else "Soft", "Camera" if watch_camera else "Free gaze"]
+		status.text = "P  %s    T  %s    %s  /  %s    C  %s    Drag  Turn    Right drag  Gaze    G  %s    V  Angles    B  Blink    1–5  Expression    H  Hair    L  Light    Space  Play    R  Reset    Tab  Hide" % [
+			face_label(), "Stop" if speaking else "Talk", LIGHTS[light][0], "Still" if paused else "Turn", "Cel" if cel else "Soft", "Camera" if watch_camera else "Free gaze"]
 	apply()
 	if not dump.is_empty():
 		pending = true

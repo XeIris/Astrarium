@@ -73,8 +73,7 @@ HEIGHTS = [(0,0),(240,240),(290,283),(538,491),(755,686),(866,789),
 
 
 def fit(x,h,z):
-    stance = 18*(1.-ease(244,815,h))
-    return Vector((x+copysign(stance,x),-z,spline(HEIGHTS,h)[0]))
+    return Vector((x,-z,spline(HEIGHTS,h)[0]))
 
 
 def fit_arm(x,h,z):

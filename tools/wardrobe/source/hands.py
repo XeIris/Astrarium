@@ -28,7 +28,7 @@ def union(a,b,width):
     return np.minimum(a,b)-.25/width*np.maximum(0,width-np.abs(a-b))**2
 
 
-def surface(field,origin,step):
+def surface(field,origin,step,label="hand"):
     """One vertex per boundary cell, at the mean of its edge crossings."""
     shape = np.subtract(field.shape,1)
     total = np.zeros((*shape,4),dtype=np.float32)
@@ -62,7 +62,7 @@ def surface(field,origin,step):
     edges = np.stack([quads,np.roll(quads,1,axis=1)],axis=2).reshape(-1,2)
     unique,counts = np.unique(np.sort(edges,axis=1),axis=0,return_counts=True)
     if np.any(counts!=2) or len(points)-len(unique)+len(faces)!=2:
-        raise ValueError("Check the hand grid for a pinch or an unintended join")
+        raise ValueError(f"Check the {label} grid for a pinch or an unintended join")
     return points,faces
 
 
@@ -77,6 +77,11 @@ def shell(flight):
     cx,cz,w,r = np.array([spline(PALM,y) for y in h.ravel()]).T[:,:,None]
     q = (np.abs((x-cx)/(w+extra))**2.6+np.abs((z-cz)/(r+extra))**2.6)**(1/2.6)
     field = np.maximum((q-1)*(w+extra),np.maximum(h-934,807-h))
+    field = fingers(field,x,h,z,extra)
+    return surface(field,origin,step)
+
+
+def fingers(field,x,h,z,extra):
     for digit in DIGITS:
         part = np.inf
         for start,end in zip(digit,digit[1:]):
@@ -86,7 +91,7 @@ def shell(flight):
             distance = np.sqrt((u-along*dx)**2+(v-along*dh)**2+(t-along*dz)**2)
             part = np.minimum(part,distance-start[3]-dr*along-extra)
         field = union(field,part,1.2+9.2*np.clip((h-792)/25,0,1))
-    return surface(field,origin,step)
+    return field
 
 
 def hand(p,flight,s):

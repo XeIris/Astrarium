@@ -81,6 +81,106 @@ func inspect_fit(lab, name: String) -> void:
 		var mat: ShaderMaterial = lab.materials.get(name+id)
 		expect(mat!=null and mat.get_shader_parameter("finish")==lab.FINISH[id],name+" "+id+" finish")
 
+func check_leg(points: PackedVector3Array) -> void:
+	# Transverse sections in the barefoot frame keep the stance independent
+	# of the camera and the folds on either set of trousers.
+	var knee := Rect2(Vector2(.102,.0),Vector2.ZERO)
+	var calf := Rect2(Vector2(.114,-.023),Vector2.ZERO)
+	var ankle := Rect2(Vector2(.122,-.014),Vector2.ZERO)
+	var heel := INF
+	var toe := -INF
+	var arch := INF
+	var contacts := Vector2i.ZERO
+	for p in points:
+		var section := Vector2(absf(p.x),p.z)
+		if absf(p.y-.457)<.003: knee = knee.expand(section)
+		if absf(p.y-.325)<.003: calf = calf.expand(section)
+		if absf(p.y-.125)<.003: ankle = ankle.expand(section)
+		if p.y>.095: continue
+		heel = minf(heel,p.z)
+		toe = maxf(toe,p.z)
+		if absf(p.z-.03)<.004: arch = minf(arch,p.y)
+		if p.y<.0003:
+			if p.z<-.025: contacts.x += 1
+			if p.z>.077 and p.z<.12: contacts.y += 1
+	expect(knee.size.x>.075 and knee.size.x<.086 and knee.end.y<.055,"knee width and forward reach")
+	expect(ankle.get_center().distance_to(Vector2(.122,-.014))<.004 and ankle.size.x>.04,"ankle over boot")
+	expect(calf.get_center().x>knee.get_center().x and calf.get_center().x<ankle.get_center().x,"calf stays inside stance")
+	expect(calf.position.y<knee.position.y-.022 and calf.end.y<knee.end.y-.015,"calf fullness behind shin")
+	expect(contacts.x>5 and contacts.y>5 and arch>.002 and arch<.009,"heel and ball planted with a raised arch")
+	var length := toe-heel
+	var fraction := (ankle.get_center().y-heel)/length
+	expect(length>.235 and length<.255 and fraction>.225 and fraction<.265,"ankle position along sole")
+
+func check_top(points: PackedVector3Array) -> void:
+	var peak := Vector3.ZERO
+	var center := 0.
+	var band := 0.
+	for p in points:
+		if absf(p.y-1.218)<.01:
+			if p.z>peak.z: peak = p
+			if absf(p.x)<.004: center = maxf(center,p.z)
+		if absf(p.y-1.147)<.004: band = maxf(band,p.z)
+	expect(absf(peak.x)>.044 and absf(peak.x)<.064,"top rounds outside the centre panel")
+	expect(peak.z-center>.013 and peak.z-center<.024,"front panel spans the sternum")
+	expect(band>.08 and band<.095 and peak.z-band>.048,"lower edge returns to the ribs")
+
+func check_body(lab) -> void:
+	var shell: MeshInstance3D = lab.figure.get_node("Figure")
+	expect(lab.fitting and shell.is_visible_in_tree(),"open on fitting body")
+	expect(not lab.clothes.get_node("Flight").visible and not lab.clothes.get_node("Base").visible,"only body on entry")
+	var height := shell.get_aabb().size.y
+	expect(height>1.50 and height<1.52,"barefoot shell reaches portrait")
+	expect(is_equal_approx(lab.figure.position.y-lab.clothes.position.y,lab.FOOTBED),"reference registered at boot footbed")
+	var ranges := {}
+	var floor_y := Vector2(INF,INF)
+	for i in shell.mesh.get_surface_count():
+		var id := shell.mesh.surface_get_material(i).resource_name
+		var points: PackedVector3Array = shell.mesh.surface_get_arrays(i)[Mesh.ARRAY_VERTEX]
+		var mat: ShaderMaterial = shell.get_surface_override_material(i)
+		expect(mat!=null and mat.get_shader_parameter("fabric")>=0,"mapped body material "+id)
+		var layers := Vector2i.ZERO
+		for p in points:
+			if not p.is_finite():
+				expect(false,"finite body vertex")
+				break
+			var side := int(p.x>0.)
+			floor_y[side] = minf(floor_y[side],p.y)
+			if absf(p.x)<.090 and p.z>.04:
+				if p.y>.737 and p.y<.915: layers.x += 1
+				if p.y>1.136 and p.y<1.266: layers.y += 1
+		ranges[id] = layers
+		if id=="Skin": check_leg(points)
+		if id=="Jersey": check_top(points)
+	expect(floor_y.length()<.0002,"both feet stand on the floor")
+	expect(ranges.has("Binding") and ranges.has("Elastic"),"separate binding and elastic")
+	expect(ranges.get("Skin")==Vector2i.ZERO,"covered front panels")
+	var panels: Vector2i = ranges.get("Jersey",Vector2i.ZERO)
+	expect(panels.x>200 and panels.y>200,"upper and lower panels present")
+	var pose: Transform3D = lab.model.global_transform
+	key(lab,KEY_M)
+	expect(lab.guides and lab.marks.footbed==lab.FOOTBED,"barefoot height guides")
+	key(lab,KEY_X)
+	expect(lab.split and lab.figure.visible and lab.clothes.get_node("Flight").visible,"compare body and flight")
+	var drag := InputEventMouseMotion.new()
+	drag.button_mask = MOUSE_BUTTON_MASK_LEFT
+	drag.shift_pressed = true
+	drag.position = Vector2(root.size.x*.37,20.)
+	lab._input(drag)
+	lab.apply()
+	expect(absf(lab.divider-.37)<.01,"comparison divider moves")
+	for id in ["FigureSkin","FlightCanvas","BaseMarine"]:
+		expect(is_equal_approx(lab.materials[id].get_shader_parameter("divider"),lab.divider),"matching divider on "+id)
+	key(lab,KEY_F)
+	expect(lab.figure.visible and lab.clothes.get_node("Base").visible,"compare body and base")
+	key(lab,KEY_F)
+	key(lab,KEY_X)
+	key(lab,KEY_U)
+	expect(not lab.figure.visible and lab.clothes.get_node("Flight").visible,"switch to flight suit")
+	expect(lab.model.global_transform==pose and lab.marks.footbed==0.,"keep pose with dressed floor")
+	key(lab,KEY_M)
+
+
 func run() -> void:
 	var lab = LAB.instantiate()
 	root.add_child(lab)
@@ -90,6 +190,7 @@ func run() -> void:
 		return
 	for id in ["Neck","Rib","Piping","Lining","Canvas","Edge"]:
 		expect(not lab.model.get_node(id).visible,"portrait crop hidden "+id)
+	check_body(lab)
 	var face: MeshInstance3D = lab.model.get_node("Face")
 	var hair: MeshInstance3D = lab.model.get_node("Hair")
 	var crown := hair.get_aabb().end.y
@@ -130,10 +231,21 @@ func run() -> void:
 	expect(absf(lab.model.global_basis.y.x)<.0001,"pitch preserves the upright profile")
 	key(lab,KEY_R)
 	expect(lab.framing==0 and lab.yaw==0. and lab.tilt==0.,"reset framing and turn")
+	lab.line_view()
+	lab.sample_line(2.86)
+	lab.apply()
+	var held := face.global_transform
+	key(lab,KEY_F)
+	expect(lab.speaking and lab.speaking_time==2.86 and face.global_transform==held,"change outfit mid-line")
+	expect(lab.framing==5 and lab.camera.size<.4,"dialogue framing")
+	key(lab,KEY_R)
+	expect(not lab.speaking and lab.framing==0,"reset stops dialogue")
 	var instances: int = lab.model.get_child_count()
 	var active := get_node_count()
 	for i in 20:
+		key(lab,KEY_U)
 		key(lab,KEY_F)
+		key(lab,KEY_X)
 		key(lab,KEY_Z)
 	expect(active==get_node_count() and instances==lab.model.get_child_count(),"reuse outfits and framing nodes")
 	lab.free()

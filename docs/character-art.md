@@ -271,6 +271,7 @@ python3 tools/check.py --timeout 1800 --run --resolution 1120x900 res://tools/po
 | V | Step through both 45° turns, their low views, low front and neutral |
 | B | Hold a blink |
 | P | Pause and switch between Terrace XI and the original Terrace X face |
+| T | Play or stop the spoken line in close-up |
 | G | Track the camera with the eyes. Right drag returns to manual gaze |
 | 1 / 2 / 3 | Neutral, smile or concentration |
 | 4 / 5 | One-sided smile or parted lips on Terrace XI |
@@ -652,7 +653,7 @@ the direction of the gaze.
 and brow. **5** parts the lips a little. Both select XI because the old
 mesh lacks those poses. Comparing with P still preserves the selected
 pose for the return to XI. The lip opening uses a shaded inner strip.
-It has no teeth or tongue geometry for a wide opening or dialogue.
+Dialogue uses a separate set of interior surfaces described below.
 
 [finish.py](../tools/portrait/source/finish.py) generates the replacement
 lashes, crease, brow and lip meshes in `strokes.glb` and bakes the front
@@ -663,3 +664,155 @@ The shader uses a short projected shadow in head space, so it assumes
 the bob stays fixed. The cheeks, eyelids and jaw have separate lighting
 boundaries. [Neck shading](../tools/portrait/neck.gdshaderinc) uses the
 same eye-relative coordinates in the cropped portrait and the standing fit.
+
+## Terrace XII and the spoken line
+
+Run the [portrait lab](../tools/portrait_lab.tscn) or the
+[wardrobe lab](../tools/wardrobe_lab.tscn) and press **T**. The camera
+moves to a close-up. Press **T** again to stop. Try turning the head
+with left drag, changing the light with **L**, or switching the outfit
+with **F** in the wardrobe lab. Right drag and manual expressions give
+control back to the user and end the performance.
+
+> Hey… can you see that little blue dot? That's home. I know. I thought
+> it would look bigger, too.
+
+The temporary English voice in [home.wav](../tools/portrait/home.wav)
+was synthesized locally with [Kokoro ONNX](https://github.com/thewh1teagle/kokoro-onnx/releases/tag/model-files-v1.0)
+using a blend of af_heart, af_nicole and af_bella. Playback in Godot
+uses the recorded WAV. No speech model or network connection is needed.
+
+[dialogue.gd](../tools/portrait/dialogue.gd) holds the timed mouth
+shapes for this recording. The jaw smooths over quick transitions.
+The lips close on the B in “blue” before rounding, then close again on
+the M in “home”. The eyes move toward the window before the head turns.
+The cheek lift during “I know” also raises the lower lids. Scrubbing uses
+the same absolute-time curves as playback. Another line needs its own
+audio, cues and acting choices.
+
+[oral.py](../tools/portrait/source/oral.py) adds a recessed lining, an
+upper tooth arch, a tongue and the inside lip edges to the stroke asset.
+Run finish.py to rebuild them. [The speech shader](../tools/portrait/speech.gdshaderinc)
+opens the face along the lip curves and deforms the cheeks, jaw and
+inner lip edges. The studio's still poses keep the original resting
+mouth. Inspect in profile as well as head-on. The mouth interior is
+stylized and the turn at the neck is limited to this performance.
+
+### Capture the performance
+
+Append `-- talk` to start playback on launch. For a reproducible
+30 fps render, use an existing empty output directory. The frame
+capture is silent. Mux the same WAV at frame zero.
+
+```sh
+python3 tools/check.py --timeout 180 --budget 200 --expect '^DIALOGUE DONE 301$' --run --disable-render-loop --fixed-fps 30 --resolution 1080x1080 res://tools/wardrobe_lab.tscn -- talk dump=/absolute/directory
+ffmpeg -framerate 30 -i /absolute/directory/%03d.png -i tools/portrait/home.wav -c:v libx264 -pix_fmt yuv420p -crf 15 -c:a aac -ar 48000 -movflags +faststart /absolute/directory/home.mp4
+```
+
+## Terrace XIII and the standing reference
+
+The [wardrobe lab](../tools/wardrobe_lab.tscn) opens on the barefoot
+body. For a separate Godot project, run the packaging tool from the
+Astrarium root with a new external destination. It writes a directory
+with its own project.godot and a ZIP beside it. The astronomy game keeps
+its existing main scene.
+
+```sh
+python3 tools/wardrobe/package_studio.py "$HOME/Documents/Terrace Studio"
+```
+
+Import that project.godot in Godot 4.7 and run the project with F5.
+[Studio controls](../tools/wardrobe/START.md) include U for the body, F
+for outfits, X for a split comparison and M for height guides. Shift-drag
+moves the split. The guides use the barefoot floor while comparing. The
+eyes stay fixed as the sole changes. Chest, waist, hip and knee labels
+mark the chosen pattern levels above the floor, not circumferences.
+
+[foundation.py](../tools/wardrobe/source/foundation.py) samples the
+body in the same millimetre frame as the two outfits. It shares the sleeve centre
+line and the hand drawing. The final mesh shifts down by
+34 mm to put the feet on the floor. The assembled figure stands 1.699 m
+barefoot, with the eye line at 1.544 m. To align a new layer with the
+booted outfit files, add the 34 mm back to its height. The head remains
+a separate asset.
+
+```sh
+blender --background --factory-startup --python-exit-code 1 --python tools/wardrobe/source/foundation.py -- /absolute/path/Body.blend
+python3 tools/check.py --only wardrobecheck
+```
+
+The fitting reference is one closed surface. Its athletic top and
+shorts use shared edges and separate material regions. For a close layer,
+duplicate the desired region and fit it to Figure with Shrinkwrap.
+Try a 3 mm offset, check clearance, then add thickness away from the body.
+The existing base and flight outfits still use their own geometry and
+replace covered surfaces. The standing comparison cannot verify joint
+clearance during a bend, step or seated pose.
+
+## Terrace XIV and the standing silhouette
+
+### What the reference models show
+
+I measured the supplied Chisa, Lynae, Changli and Belle FBXs in their
+rest poses. The samples below use the leg surfaces, including stockings,
+with accessories excluded. The knee level comes from the lower leg
+bone origin where available. The calf section is about a quarter of the
+way down from there to the floor. Changli has a different import scale
+and no matching joint labels, so I used comparable cuts in the stocking
+at 485 and 365 units after scaling by 0.365. The ratios describe these
+particular stylized models in their supplied poses.
+
+| Model | Calf width / knee width | Knee width / knee depth |
+| --- | ---: | ---: |
+| Chisa | 1.03 | 0.90 |
+| Lynae | 1.12 | 0.79 |
+| Changli | 1.02 | 0.96 |
+| Belle | 1.09 | 0.82 |
+| Terrace XIII | 1.08 | 0.91 |
+| Terrace XIV | 1.02 | 0.89 |
+
+The width ratios alone miss the bend. Chisa and Lynae share a rig. The
+horizontal positions of one hip, knee and ankle are 70, 80 and 90 mm
+from centre in the imported files. The knee sits almost halfway between
+the other two in the front view. The calf swells mostly to the rear.
+Belle has a more pronounced outer calf and a small forward bend. The
+standing fit keeps a wider stance for the boots. Its inner and outer leg
+contours are independent of the trousers.
+
+Across the chest, the supplied garments span the sternum to different
+degrees. The close panel on Changli returns quickly to the ribs below
+the fullest point. Chisa's outer layer hangs much straighter. Lynae
+and Belle have additional pieces over the torso. These are clothed
+silhouettes, so the study cannot recover the anatomy underneath. The
+training top uses a shallow centre span, a longer upper slope and a
+shorter lower turn. Each row of `TOP` in foundation.py controls a
+horizontal section of the front panel. The back is independent.
+
+All four references wear footwear. For a barefoot cross-check I measured
+the body group of the [MakeHuman base mesh](https://github.com/makehumancommunity/makehuman/blob/master/makehuman/data/3dobjs/base.obj).
+In side view, take the midpoint of the front and rear edges at 100 mm
+above the ground, then measure its horizontal distance from the heel
+as a fraction of projected foot length. This gives 22.8% on that mesh.
+The target for Terrace is near one quarter. The inside of the arch rises
+more than the outside, with separate heel and forefoot contact patches.
+
+### Measurements in the fitting lab
+
+Each value is a surface measurement from an orthographic section. Heights
+start at the barefoot floor. Forward is positive Z relative to the model
+origin. A contour midpoint is only a proxy for a joint.
+
+| Measurement | XIII | XIV |
+| --- | ---: | ---: |
+| Front panel peak distance from centre at 1,220 mm | 36 mm | 54 mm |
+| Panel peak ahead of the centre at 1,220 mm | 7.9 mm | 19.2 mm |
+| Knee front at 457 mm | 70.5 mm | 49.7 mm |
+| Knee to calf change in lateral midpoint, 457 to 325 mm | 28.5 mm | 12.9 mm |
+| Distance between ankle section centres at 125 mm | 333 mm | 244 mm |
+| Heel to ankle fraction at 100 mm | 30.1% | 24.5% |
+
+The body, both outfits and the contact shadows share the stance. Use
+`wardrobecheck` to verify the imported sections, arch clearance, forefoot
+and heel contact, and the return to the rib cage. To review a change,
+compare the same height at 0°, 35°, 90° and 180° with a level camera.
+The generators and studio package have no dependency on reference files.

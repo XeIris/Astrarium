@@ -4,6 +4,7 @@ render_mode unshaded, cull_disabled;
 #include "res://tools/portrait/neck.gdshaderinc"
 
 uniform bool refined;
+uniform float divider;
 uniform float eye_height;
 uniform vec3 base;
 uniform int finish;
@@ -28,6 +29,7 @@ float rib(float t){
 }
 
 void fragment(){
+	if(SCREEN_UV.x<divider) discard;
 	vec3 n = normalize(NORMAL);
 	if(dot(n,VIEW)<0.) n = -n;
 	float d = dot(n,key);

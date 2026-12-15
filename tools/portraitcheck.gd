@@ -162,6 +162,60 @@ func check_finish(lab) -> void:
 	key(lab,KEY_R)
 	expect(lab.corners==Vector2.ZERO and lab.part_lips==0. and lab.gaze==Vector2.ZERO,"reset new controls")
 
+func speech(lab) -> void:
+	var mouth: MeshInstance3D = lab.model.get_node("Mouth")
+	var face: MeshInstance3D = lab.model.get_node("Face")
+	var tongue: MeshInstance3D = lab.model.get_node("Tongue")
+	var length: float = lab.voice.stream.get_length()
+	expect(length>10.0 and length<10.04,"reference dialogue duration")
+	var last := -1.
+	var ordered := true
+	for cue: Array in lab.Dialogue.CUES:
+		ordered = ordered and cue[0]>last and cue[0]<length
+		last = cue[0]
+	expect(ordered,"lip cues within the recording")
+	var count := get_node_count()
+	key(lab,KEY_P)
+	lab.sample_line(2.34)
+	lab.apply()
+	expect(lab.refined and lab.speaking,"dialogue uses the expressive face")
+	expect(not mouth.visible and tongue.visible,"show recessed mouth for speech")
+	for time in [2.34,4.68,7.77]:
+		lab.sample_line(time)
+		expect(lab.line.lips.x==0. and lab.line.lips.z==0.,"sealed B or M at "+str(time))
+	lab.sample_line(2.52)
+	lab.apply()
+	var rounded: Vector4 = lab.materials.Face.get_shader_parameter("diction")
+	expect(rounded.y<-.9 and rounded.x>.24,"rounded blue vowel")
+	lab.sample_line(2.86)
+	lab.apply()
+	var turn := face.transform
+	expect(lab.line.jaw>.80 and lab.line.jaw<lab.line.lips.x and lab.line.lips.x>.9,"lips lead jaw on dot")
+	expect(lab.model.get_node("Rib").transform==Transform3D.IDENTITY and turn!=Transform3D.IDENTITY,
+		"head turns without moving collar")
+	expect(turn==tongue.transform,"inside of mouth follows the skull")
+	lab.sample_line(2.91)
+	expect(lab.line.jaw>.92 and lab.line.lips.x>.9,"sustained open dot vowel")
+	lab.sample_line(1.86)
+	lab.apply()
+	expect(morph(tongue,"Curl")>.9,"raised tongue on TH")
+	lab.sample_line(1.42)
+	expect(lab.gaze.x>.63 and absf(lab.line.head.y)<.03,"glance leads head")
+	lab.sample_line(3.39)
+	lab.apply()
+	expect(morph(face,"BlinkL")==1. and morph(face,"Smile")==0.,"close lids in pause")
+	lab.sample_line(5.85)
+	lab.apply()
+	expect(lab.smile>.8 and lab.line.cheeks.x>.5 and lab.line.cheeks.y>.5,"smiling cheeks")
+	expect(lab.materials.Face.get_shader_parameter("cheek_lift")==lab.line.cheeks,"cheek shading follows pose")
+	lab.sample_line(2.86)
+	lab.apply()
+	expect(face.transform==turn,"frame independent of playback order")
+	lab.stop_line()
+	expect(mouth.visible and not tongue.visible and not lab.speaking,"return to the still mouth")
+	expect(face.transform==Transform3D.IDENTITY and lab.smile==0. and lab.lids==Vector2.ZERO,"neutral face after playback")
+	expect(count==get_node_count(),"no nodes added by dialogue")
+
 func run() -> void:
 	var lab = LAB.instantiate()
 	root.add_child(lab)
@@ -249,6 +303,7 @@ func run() -> void:
 		lab._pose(i)
 		lab.apply()
 		expect(lab.model.transform.is_finite(),"valid view %d"%i)
+	speech(lab)
 	lab.free()
 	print("PORTRAITCHECK DONE checks=%d failures=%d"%[checks,failures])
 	quit(1 if failures else 0)
