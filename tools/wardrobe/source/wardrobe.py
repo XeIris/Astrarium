@@ -9,6 +9,8 @@ sys.path.insert(0,str(Path(__file__).parent))
 from cut import Pattern, SIDES, TAU, bell, crease, ease, export, fit_arm, mix, round_power, spline
 from extremities import boot
 from hands import hand
+from rig import skeleton
+from tailoring import attach
 
 
 # Stations are height above sole, half-width, forward depth and rear depth.
@@ -198,7 +200,9 @@ def jacket(p,flight):
             p.cord("Lining",lambda t: chest(pi*t,hem+26,5),1.6,64)
             p.panel("Ink",lambda u,v,d: chest(.51+u*.54,1084+34*u+13*v,d),
                     76,13,4.5,16,5)
+    p.finish_piece("jacket")
     throat(p,flight)
+    p.finish_piece("collar")
 
 
 def base_trim(p,chest,across,yoke,s,hem):
@@ -450,24 +454,30 @@ def trousers(p,flight,s):
         p.cord("Stone",lambda t: leg(.53+.93*t,965+71*t,3),1.,22)
 
 
-def build(flight):
+def build(flight,rig):
     p = Pattern("Flight" if flight else "Base")
     jacket(p,flight)
     if flight:
         belt(p)
+        p.finish_piece("belt")
     for s in SIDES:
         trousers(p,flight,s)
+        p.finish_piece("leg")
         boot(p,flight,s)
+        p.finish_piece("boot")
     p.fit = fit_arm
     for s in SIDES:
         sleeve(p,flight,s)
+        p.finish_piece("sleeve")
         hand(p,flight,s)
-    p.make()
+        p.finish_piece("hand")
+    attach(p.make(),p.pieces,rig)
 
 
 if __name__ == "__main__":
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.context.preferences.filepaths.file_preview_type = 'NONE'
-    build(True)
-    build(False)
+    rig = skeleton()
+    build(True,rig)
+    build(False,rig)
     export(Path(__file__).resolve().parents[1]/'wardrobe.glb')

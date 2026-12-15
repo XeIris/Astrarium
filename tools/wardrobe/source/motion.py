@@ -116,7 +116,9 @@ def arm(pose,sign,s,lift,swing,walk):
     # cap. The side of the top follows the collar with a smaller excursion.
     pose["Panel"+s] = chest @ Matrix.Translation((sign*.002*lift,.010*lift,.002*lift)) @ place(
         rot(Z,sign*.098*lift),pivot("Panel"+s),pivot("Panel"+s))
-    abduction = radians(141)*lift - .053*walk
+    # Allow the cuff and glove to pass the loaded thigh pocket at
+    # mid-swing. Keep the same silhouette at either end of the step.
+    abduction = radians(141)*lift - (.021+.032*swing*swing)*walk
     for name,fraction,outward,rise in [("Shoulder",.31,-.009,.008),
                                       ("Deltoid",.64,.016,.025),
                                       ("UpperArm",1.,.016,.033)]:

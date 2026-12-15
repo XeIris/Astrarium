@@ -88,6 +88,16 @@ class Pattern:
         self.name = name
         self.fit = fit
         self.sections = {}
+        self.pieces = {}
+
+    def finish_piece(self,region):
+        # Fabric sections combine disconnected parts. Preserve the cut
+        # boundaries before merging a sleeve with a jacket of the same dye.
+        for cloth,(verts,_,_,_) in self.sections.items():
+            pieces = self.pieces.setdefault(cloth,[])
+            start = pieces[-1][1] if pieces else 0
+            if start<len(verts):
+                pieces.append((start,len(verts),region))
 
     def surface(self,cloth,points,quads,flip):
         verts,faces,uv,edges = self.sections.setdefault(cloth,([],[],[],[]))
@@ -220,6 +230,7 @@ class Pattern:
                 weave.uv[loop.index].vector = (u,1-v)
                 shade.uv[loop.index].vector = (mask[i],1-edges[i])
         print(self.name,len(all_verts),"vertices")
+        return root
 
 
 def contact(mesh,verts,shell):
@@ -258,4 +269,5 @@ def export(path):
     if '--' in sys.argv:
         bpy.ops.wm.save_as_mainfile(filepath=str(Path(sys.argv[sys.argv.index('--')+1]).resolve()))
     bpy.ops.export_scene.gltf(filepath=str(path),export_format='GLB',export_animations=False,
-                              export_morph=False,export_tangents=False)
+                              export_morph=False,export_tangents=False,export_skins=True,
+                              export_vertex_color="ACTIVE",export_influence_nb=8)

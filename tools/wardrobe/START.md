@@ -15,10 +15,13 @@ The default scene is the wardrobe lab.
 - Click **Walk** or press W. Hold A or D to steer on the tracking floor.
 - Space pauses or resumes. Drag the timeline to hold a pose. Comma and
   period step by one frame. Click the speed button for half speed.
-- Drag to orbit while paused. Click **Body** or press R to return to rest.
+- Drag to orbit while paused. Press R to return to rest.
+- Choose **Base uniform** or **Flight suit** before or during playback.
+  F swaps outfits. U toggles the training body. X compares the body to
+  the selected outfit. Shift + drag moves the split while the pose holds.
 
-Movement uses the training outfit. Selecting either full outfit, the
-comparison, the height guides or the voiced line ends the motion study.
+All three looks use one skeleton. Switching keeps the clip, time, view
+and playback speed. Heights and the voiced line return to a standing pose.
 
 ## Standing fit
 
@@ -34,7 +37,8 @@ comparison, the height guides or the voiced line ends the motion study.
   faces, G follows the camera, 1–5 change expression and B closes the eyes.
 
 The body has a single continuous fitting surface with opaque underwear.
-The two uniforms remain standing references. Neither has been skinned.
+Each full outfit replaces the covered areas. The cloth, harness and
+hardware use bone weights. They have no dynamic cloth or collision solver.
 The portrait and wardrobe share one face. To view just the portrait, open
 `tools/portrait_lab.tscn` and choose **Run Current Scene** (F6).
 

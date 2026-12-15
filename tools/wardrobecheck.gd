@@ -35,6 +35,7 @@ func inspect_fit(lab, name: String) -> void:
 	var peak := Vector2.ZERO
 	var zipper := -INF
 	for node: MeshInstance3D in fit.find_children("*","MeshInstance3D"):
+		expect(node.skin!=null and node.get_node(node.skeleton)==lab.skeleton,str(node.name)+" uses the body rig")
 		var local: Transform3D = lab.clothes.global_transform.affine_inverse()*node.global_transform
 		var data := node.mesh.surface_get_arrays(0)
 		var points: PackedVector3Array = data[Mesh.ARRAY_VERTEX]
@@ -245,6 +246,57 @@ func skin_point(lab, skin: Skin, data: Array, index: int) -> Vector3:
 		result += w*(lab.skeleton.get_bone_global_pose(bone)*skin.get_bind_pose(bind)*point)
 	return result
 
+func garment_point(lab, fit: String, fabric: String, target: Vector3) -> Vector3:
+	var item: MeshInstance3D = lab.clothes.get_node(fit+"/"+fit+fabric)
+	var data := item.mesh.surface_get_arrays(0)
+	var vertices: PackedVector3Array = data[Mesh.ARRAY_VERTEX]
+	var nearest := -1
+	for i in vertices.size():
+		# Sample the tread blocks that bear weight, past the raised arch.
+		if fabric=="Rubber" and vertices[i].y>-.0338: continue
+		if nearest<0 or vertices[i].distance_squared_to(target)<vertices[nearest].distance_squared_to(target):
+			nearest = i
+	if nearest<0: return Vector3.INF
+	expect(vertices[nearest].distance_to(target)<.045,fit+" sample on "+fabric)
+	return skin_point(lab,item.skin,data,nearest)
+
+func check_suits(lab) -> void:
+	# Switch during a single-arm reach. Each material combines several
+	# pattern pieces, so sample both the sleeve and the centre front.
+	lab._choose(1)
+	key(lab,KEY_Y)
+	lab.seek_motion(.31)
+	var when: float = lab.elapsed
+	var face: Transform3D = lab.model.get_node("Face").global_transform
+	for fit in ["Base","Flight"]:
+		lab._choose(1 if fit=="Base" else 2)
+		var cloth := "Marine" if fit=="Base" else "Canvas"
+		var hand := "Skin" if fit=="Base" else "Glove"
+		expect(lab.motion==&"Reach" and lab.elapsed==when and not lab.running,"hold reach in "+fit)
+		expect(lab.model.get_node("Face").global_transform==face,fit+" holds the head")
+		var raised := garment_point(lab,fit,hand,Vector3(.255,.755,.048))
+		var lowered := garment_point(lab,fit,hand,Vector3(-.255,.755,.048))
+		expect(raised.y>1.83 and lowered.y<.85,fit+" hands follow opposite wrists")
+		var sleeve := garment_point(lab,fit,cloth,Vector3(.225,1.205,.022))
+		var front := garment_point(lab,fit,cloth,Vector3(.02,1.205,.135))
+		expect(sleeve.y>1.40 and absf(front.y-1.205)<.027,fit+" arm moves independently of zip")
+	key(lab,KEY_X)
+	key(lab,KEY_W)
+	lab.seek_motion(.21875)
+	expect(lab.split and lab.figure.visible and lab.clothes.get_node("Flight").visible,"compare while walking")
+	for fit in ["Flight","Base"]:
+		lab._choose(2 if fit=="Flight" else 1)
+		var heel := garment_point(lab,fit,"Rubber",Vector3(.122,-lab.FOOTBED,-.032))
+		var swing := garment_point(lab,fit,"Rubber",Vector3(-.122,-lab.FOOTBED,-.032))
+		expect(absf(heel.y+lab.FOOTBED)<.002 and swing.y>.035,fit+" boot contact and swing")
+		expect(lab.split and lab.motion==&"Walk" and not lab.running,fit+" keeps comparison")
+	key(lab,KEY_X)
+	key(lab,KEY_F)
+	expect(lab.flight and lab.motion==&"Walk" and not lab.fitting,"change suits without losing the walk")
+	key(lab,KEY_U)
+	expect(lab.fitting and lab.motion==&"Walk","return to moving body")
+	key(lab,KEY_R)
+
 func check_motion(lab) -> void:
 	var shell: MeshInstance3D = lab.skeleton.get_node("Figure")
 	var jersey: Array
@@ -310,6 +362,7 @@ func run() -> void:
 	for id in ["Neck","Rib","Piping","Lining","Canvas","Edge"]:
 		expect(not lab.model.get_node(id).visible,"portrait crop hidden "+id)
 	check_motion(lab)
+	check_suits(lab)
 	check_body(lab)
 	var face: MeshInstance3D = lab.model.get_node("Face")
 	var hair: MeshInstance3D = lab.model.get_node("Hair")

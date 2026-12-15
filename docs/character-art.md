@@ -918,10 +918,52 @@ includes the resulting GLB. No motion library is required.
   so a tight turn can still slide the planted foot. This is a studio
   preview without terrain, collision or a gameplay controller.
 - The portrait follows the head bone. Hair follows the skull as a unit
-  and the fingers keep their rest curl. The two full outfits remain
-  independent static meshes. Switching outfits restores the bind pose.
+  and the fingers keep their rest curl. The first motion study covers the training outfit.
 
 Run `python3 tools/check.py --only wardrobecheck` to verify that imported
 weights lift the fabric with the shoulder, a planted foot follows the
 floor, the stride loops, and the head and body return to rest. Inspect the
 inside shoulder and the shorts through the full cycle before retopology.
+
+
+## Terrace XVII and shared uniform motion
+
+The [wardrobe lab](../tools/wardrobe_lab.tscn) can switch the **Base uniform**,
+**Flight suit** and **Body** during either clip. F swaps the suits and X
+shows a body comparison. Pause Y's reach near 1.8 s for one arm, or 3.8 s
+for both. For W's walk, step around frames 6–8 and 22–24 to check the
+glove, cuff and thigh pocket as the arm passes the hip.
+
+Both GLBs use the barefoot skeleton's bind transforms. The wardrobe
+generator subtracts 34 mm at export and each outfit group restores the
+offset in the boot coordinate frame. The studio attaches the garment
+meshes to the figure's Skeleton3D and discards the duplicate skeleton.
+One player drives all three looks, including both halves of the split.
+
+[Pattern](../tools/wardrobe/source/cut.py) records vertex ranges at the
+end of each cut piece. [The binding pass](../tools/wardrobe/source/tailoring.py)
+can therefore distinguish the trouser pocket from the end of a sleeve
+even when both use the same material and occupy nearly the same space.
+The sleeve rolls through the deltoid and underarm helpers. The jacket
+yoke transfers some of that motion into the shoulder while the centre
+zip stays with the torso. Boot shafts blend into the shins and the soles
+roll onto the toes. Vertex colour stores bind coordinates so the neck
+shader never treats an overhead hand as skin under the chin.
+
+Regenerate both assets after changing rest joints. The motions are stored
+in foundation.glb. A change confined to pattern weights needs only the
+second build. Use an external directory for optional Blender outputs.
+
+```sh
+blender --background --factory-startup --python-exit-code 1 --python tools/wardrobe/source/foundation.py -- /absolute/path/Body.blend
+blender --background --factory-startup --python-exit-code 1 --python tools/wardrobe/source/wardrobe.py -- /absolute/path/Wardrobe.blend
+python3 tools/check.py --changed
+```
+
+The motion check samples skinned vertices at the hand, upper sleeve,
+zipper and boot tread, then checks that switching preserves the pose.
+For the walk preview the hand and sleeve meshes were also tested against
+the leg pieces at 64 equally spaced times per cycle in Blender. Turning,
+terrain and other poses need separate clearance checks. Folds are modelled
+into the garments. Rigid accessories share weights with their mountings,
+so tight bends can still distort hardware.

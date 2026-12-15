@@ -96,12 +96,17 @@ def influence(mesh,points):
 
 
 def bind(obj,points):
-    weights = influence(obj.data,points)
-    weights = np.stack([weights[name] for name in BONES],axis=1)
+    fields = influence(obj.data,points)
+    assign_weights(obj,np.stack([fields[name] for name in BONES],axis=1))
+
+
+def assign_weights(obj,weights):
     # Preserve low-weight ties around the armhole. Truncating to four
     # changes which side of the joint wins on neighbouring vertices.
     if np.count_nonzero(weights>1/8192,axis=1).max()>8:
         raise ValueError("Too many joint influences")
+    if not np.all(np.isfinite(weights)) or weights.min() < -1e-6:
+        raise ValueError("Invalid joint influence")
     if weights.sum(1).min()<=0: raise ValueError("Unbound vertex")
     weights /= weights.sum(1)[:,None]
     # Batch equal weights to avoid a Blender API call for each vertex.

@@ -54,11 +54,30 @@ func _ready() -> void:
 		model.get_node(id).hide()
 	# Pitch in camera space so a profile stays upright when viewed from below.
 	model.rotation_order = EULER_ORDER_XYZ
-	clothes = load(BODY).instantiate()
+	figure = FIGURE.instantiate()
+	model.add_child(figure)
+	figure.position.y = FOOTBED-EYES
+	skeleton = figure.get_node("Terrace/Skeleton3D")
+	player = figure.get_node("AnimationPlayer")
+	player.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+	# Both GLBs use the same barefoot bind matrices. Reuse the body
+	# skeleton so an outfit change never seeks or restarts a clip.
+	clothes = Node3D.new()
 	model.add_child(clothes)
 	clothes.position.y = -EYES
-	for node: MeshInstance3D in clothes.find_children("*","MeshInstance3D"):
-		var id := str(node.name).trim_prefix(str(node.get_parent().name))
+	for id in ["Base","Flight"]:
+		var group := Node3D.new()
+		group.name = id
+		clothes.add_child(group)
+		group.position.y = FOOTBED
+	var wardrobe := load(BODY).instantiate() as Node3D
+	for node: MeshInstance3D in wardrobe.find_children("*","MeshInstance3D"):
+		var fit := "Base" if str(node.name).begins_with("Base") else "Flight"
+		var id := str(node.name).trim_prefix(fit)
+		node.owner = null
+		node.reparent(clothes.get_node(fit),false)
+		node.owner = clothes
+		node.skeleton = node.get_path_to(skeleton)
 		var mat := ShaderMaterial.new()
 		mat.shader = CLOTH
 		var src: StandardMaterial3D = node.mesh.surface_get_material(0)
@@ -69,12 +88,7 @@ func _ready() -> void:
 		materials[str(node.name)] = mat
 		node.material_override = mat
 		fit_materials.append(mat)
-	figure = FIGURE.instantiate()
-	model.add_child(figure)
-	figure.position.y = FOOTBED-EYES
-	skeleton = figure.get_node("Terrace/Skeleton3D")
-	player = figure.get_node("AnimationPlayer")
-	player.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+	wardrobe.free()
 	var shell := skeleton.get_node("Figure") as MeshInstance3D
 	for i in shell.mesh.get_surface_count():
 		var id := shell.mesh.surface_get_material(i).resource_name
@@ -170,7 +184,7 @@ func _choose(index: int) -> void:
 		var clip := &"Reach" if index==5 else &"Walk"
 		play_motion(&"" if motion==clip else clip)
 		return
-	if motion!=&"": play_motion(&"")
+	if index==4 and motion!=&"": play_motion(&"")
 	match index:
 		0:
 			split = false
@@ -227,8 +241,6 @@ func play_motion(clip: StringName) -> void:
 	stop_line()
 	paused = true
 	guides = false
-	split = false
-	fitting = true
 	motion = clip
 	elapsed = 0.
 	motion_clock = 0.
@@ -318,7 +330,7 @@ func _input(e: InputEvent) -> void:
 				KEY_COMMA,KEY_PERIOD:
 					seek_motion(clampf((elapsed+(-1. if e.keycode==KEY_COMMA else 1.)/FPS)/player.current_animation_length,0.,1.))
 					return
-				KEY_F,KEY_U,KEY_R: play_motion(&"")
+				KEY_R: play_motion(&"")
 		match e.keycode:
 			KEY_Y: _choose(5)
 			KEY_W: _choose(6)
@@ -357,7 +369,7 @@ func _process(dt: float) -> void:
 			tool,"Stop" if speaking else "Talk",LIGHTS[light][0]]
 		if motion!=&"":
 			var steer := "A / D   Turn     " if motion==&"Walk" else ""
-			status.text = "%sSpace   Play / pause     , / .   Step     Z   Frame     Drag   Orbit     R   Rest     Tab   Hide"%steer
+			status.text = "F   Outfit    U   Body    X   Compare    %sSpace   Pause    , / .   Step    Z   Frame    R   Rest    Tab   Hide"%steer
 		apply()
 		return
 	var shot := frame%8

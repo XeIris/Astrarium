@@ -18,7 +18,7 @@ varying vec3 point;
 varying vec3 toward;
 
 void vertex(){
-	point = VERTEX;
+	point = vec3(COLOR.g-.5,2.*COLOR.r,COLOR.b-.5);
 	key = mat3(VIEW_MATRIX)*light_dir;
 	toward = transpose(MODEL_NORMAL_MATRIX)*light_dir;
 }
