@@ -25,22 +25,6 @@ TRUNK = [
     (1438, 54, 31, 53,2.),(1454, 38, 25, 48,2.),(1478, 32, 24, 47,2.),
     (1505, 36, 33, 48,2.),(1546, 33, 30, 47,2.)]
 
-# Extra cloth depth from the sternum to the side seam at 20 mm intervals.
-# The centre spans at the fullest level, then returns to the ribs first.
-TOP = [
-    (1155, 0, 0, 0, 0, 0, 0, 0,0),
-    (1177, 0, 1, 2, 3, 2, 1, 0,0),
-    (1191, 4, 6,11,16,15, 8, 1,0),
-    (1207,15,23,36,42,41,29, 8,0),
-    (1227,29,39,54,60,58,43,16,0),
-    (1250,39,47,61,68,65,49,18,0),
-    (1270,38,44,58,64,62,46,16,0),
-    (1294,28,34,46,51,49,35,12,0),
-    (1315,17,22,33,37,34,23, 8,0),
-    (1339, 8,11,18,21,19,13, 6,0),
-    (1364, 2, 3, 6, 8, 8, 7, 3,0),
-    (1393, 0, 0, 0, 0, 0, 0, 0,0)]
-
 # Barefoot height, inner and outer contour, front and rear in the side view.
 # The shin has a long straight front edge. Most of the calf sits behind it.
 LEG = [
@@ -74,12 +58,6 @@ def oval(x,z,w,r,power=2.):
 
 def trunk(x,h,z):
     w,front,back,power = spline(TRUNK,h)
-    if TOP[0][0]<h<TOP[-1][0]:
-        row = spline(TOP,h)
-        # Mirror the inner sample for a flat tangent at the centre seam.
-        profile = [(-20,row[1])]+[(20*i,p) for i,p in enumerate(row)]
-        lift = np.array([spline(profile,u)[0] for u in x[:,0]])[:,None]
-        z = z-lift*ease(0,60,z)
     front += 5*bell((x-37)/29)*bell((h-1011)/85) + 3*bell(x/67)*bell((h-954)/45)
     front -= 3*bell(x/9)*bell((h-1000)/78)
     front -= 3.8*bell(x/7)*bell((h-990)/5)
@@ -91,7 +69,24 @@ def trunk(x,h,z):
     mid = (front-back)*.5
     r = (front+back)*.5
     q = (np.abs(x/w)**power+np.abs((z-mid)/r)**power)**(1./power)
-    return np.maximum((q-1)*np.minimum(w,r),max(798-h,h-1544))
+    ribs = np.maximum((q-1)*np.minimum(w,r),max(798-h,h-1544))
+    return training_top(ribs,x,h,z)
+
+
+def training_top(ribs,x,h,z):
+    """Blend the support panel into the ribs in the shared boot frame (mm)."""
+    # The knit spans the sternum. Set a horizontal tangent there and
+    # preserve the full side radius as the panel wraps under the arm.
+    y = h-1254.
+    peak = 52.
+    across = np.where(x<peak,(x*x-peak*peak)/(2*peak),x-peak)
+    # The neckline loses tension towards the clavicles. Close to the
+    # elastic the fabric follows the underside before meeting the ribs.
+    release = 9*ease(18,66,y)+3.5*ease(-14,-47,y)
+    z = z+release*bell(x/36)
+    height = y/(64. if y<0 else 94.)
+    q = np.sqrt((across/68.)**2+height**2+((z-52.)/89.)**2)
+    return union(ribs,(q-1)*68.,31.)
 
 
 def arm_stations():
@@ -249,7 +244,7 @@ def panel_distances(points):
     front = ease(-37.,44.,z)
     band = h-1153+3*bell(x/73)
     scoop = 1316+56*ease(0,82,x)+42*(1-front)*ease(82,0,x)
-    armhole = 1251+115*ease(149,85,x)
+    armhole = 1251+120*ease(151,88,x) + 6*front*bell((x-119)/22)
     strap = 16+9*ease(1390,1342,h)-np.abs(x-(81+9*ease(1350,1410,h)))
     upper = np.minimum(scoop-h,armhole-h)
     neckline = -union(-upper,-strap,18.)

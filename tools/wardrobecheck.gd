@@ -112,18 +112,53 @@ func check_leg(points: PackedVector3Array) -> void:
 	var fraction := (ankle.get_center().y-heel)/length
 	expect(length>.235 and length<.255 and fraction>.225 and fraction<.265,"ankle position along sole")
 
-func check_top(points: PackedVector3Array) -> void:
-	var peak := Vector3.ZERO
+func section(data: Array, height: float) -> PackedVector2Array:
+	# Intersect the triangles at the tape height, independent of vertex spacing.
+	var points: PackedVector3Array = data[Mesh.ARRAY_VERTEX]
+	var indices: PackedInt32Array = data[Mesh.ARRAY_INDEX]
+	var cut := PackedVector2Array()
+	for i in range(0,indices.size(),3):
+		var a := points[indices[i+2]]
+		for j in 3:
+			var b := points[indices[i+j]]
+			if (a.y<height)!=(b.y<height):
+				var p := a.lerp(b,(height-a.y)/(b.y-a.y))
+				cut.append(Vector2(p.x,p.z))
+			a = b
+	return cut
+
+func tape_length(cut: PackedVector2Array) -> float:
+	# A taut tape spans concavities in the fabric.
+	if cut.size()<3: return 0.
+	var hull := Geometry2D.convex_hull(cut)
+	var length := 0.
+	for i in hull.size():
+		length += hull[i].distance_to(hull[i-1])
+	return length
+
+func check_top(cut: PackedVector2Array, points: PackedVector3Array) -> void:
+	var peak: Array[Vector2] = [Vector2.ZERO,Vector2.ZERO]
 	var center := 0.
-	var band := 0.
-	for p in points:
-		if absf(p.y-1.218)<.01:
-			if p.z>peak.z: peak = p
-			if absf(p.x)<.004: center = maxf(center,p.z)
-		if absf(p.y-1.147)<.004: band = maxf(band,p.z)
-	expect(absf(peak.x)>.044 and absf(peak.x)<.064,"top rounds outside the centre panel")
-	expect(peak.z-center>.013 and peak.z-center<.024,"front panel spans the sternum")
-	expect(band>.08 and band<.095 and peak.z-band>.048,"lower edge returns to the ribs")
+	for p in cut:
+		var side := int(p.x>0.)
+		if p.y>peak[side].y: peak[side] = p
+		if absf(p.x)<.002: center = maxf(center,p.y)
+	for point: Vector2 in peak:
+		expect(absf(point.x)>.044 and absf(point.x)<.064,"top rounds outside the centre panel")
+		expect(point.y-center>.004 and point.y-center<.009,"knit spans the sternum")
+		var breadth := 0.
+		for p in cut:
+			if p.x*point.x>0. and p.y>=point.y-.01:
+				breadth = maxf(breadth,absf(p.x))
+		expect(breadth>.078 and breadth<.089,"broad leading curve of the training top")
+		# The upper slope is longer than the turn into the lower band.
+		var low := INF
+		var high := -INF
+		for p in points:
+			if absf(p.x-point.x)<.002 and p.z>=point.y-.010 and p.y>1.:
+				low = minf(low,p.y)
+				high = maxf(high,p.y)
+		expect(low>1.184 and low<1.196 and high>1.258 and high<1.271,"rounded side silhouette")
 
 func check_body(lab) -> void:
 	var shell: MeshInstance3D = lab.figure.get_node("Figure")
@@ -133,10 +168,13 @@ func check_body(lab) -> void:
 	expect(height>1.50 and height<1.52,"barefoot shell reaches portrait")
 	expect(is_equal_approx(lab.figure.position.y-lab.clothes.position.y,lab.FOOTBED),"reference registered at boot footbed")
 	var ranges := {}
+	var bust := 0.
+	var underbust := 0.
 	var floor_y := Vector2(INF,INF)
 	for i in shell.mesh.get_surface_count():
 		var id := shell.mesh.surface_get_material(i).resource_name
-		var points: PackedVector3Array = shell.mesh.surface_get_arrays(i)[Mesh.ARRAY_VERTEX]
+		var data := shell.mesh.surface_get_arrays(i)
+		var points: PackedVector3Array = data[Mesh.ARRAY_VERTEX]
 		var mat: ShaderMaterial = shell.get_surface_override_material(i)
 		expect(mat!=null and mat.get_shader_parameter("fabric")>=0,"mapped body material "+id)
 		var layers := Vector2i.ZERO
@@ -151,7 +189,18 @@ func check_body(lab) -> void:
 				if p.y>1.136 and p.y<1.266: layers.y += 1
 		ranges[id] = layers
 		if id=="Skin": check_leg(points)
-		if id=="Jersey": check_top(points)
+		if id=="Jersey":
+			var cut := section(data,1.220)
+			check_top(cut,points)
+			bust = tape_length(cut)
+		if id=="Elastic":
+			var cut := section(data,1.132)
+			underbust = tape_length(cut)
+			var front := 0.
+			for p in cut: front = maxf(front,p.y)
+			expect(front>.08 and front<.095,"lower edge returns to the ribs")
+	print("Training top circumference %.1f cm, band %.1f cm"%[bust*100.,underbust*100.])
+	expect(absf(underbust-.701)<.004 and absf(bust-.845)<.004,"standing fit tape lengths")
 	expect(floor_y.length()<.0002,"both feet stand on the floor")
 	expect(ranges.has("Binding") and ranges.has("Elastic"),"separate binding and elastic")
 	expect(ranges.get("Skin")==Vector2i.ZERO,"covered front panels")

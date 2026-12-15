@@ -785,8 +785,8 @@ the fullest point. Chisa's outer layer hangs much straighter. Lynae
 and Belle have additional pieces over the torso. These are clothed
 silhouettes, so the study cannot recover the anatomy underneath. The
 training top uses a shallow centre span, a longer upper slope and a
-shorter lower turn. Each row of `TOP` in foundation.py controls a
-horizontal section of the front panel. The back is independent.
+shorter lower turn. The XIV study used horizontal sections of the front
+panel. The back is independent.
 
 All four references wear footwear. For a barefoot cross-check I measured
 the body group of the [MakeHuman base mesh](https://github.com/makehumancommunity/makehuman/blob/master/makehuman/data/3dobjs/base.obj).
@@ -816,3 +816,78 @@ The body, both outfits and the contact shadows share the stance. Use
 and heel contact, and the return to the rib cage. To review a change,
 compare the same height at 0°, 35°, 90° and 180° with a level camera.
 The generators and studio package have no dependency on reference files.
+
+## Terrace XV and the shape of the training top
+
+The old size was close to the target. In profile the upper surface ran
+almost straight to a small forward peak. From three quarters the central
+dip produced two separate dark crescents. The useful change was to
+redistribute volume out across the ribs while holding the band steady.
+
+### Garment study
+
+At a representative horizontal section, cast parallel rays toward the
+front panel at 1 mm intervals. On one side, locate the most forward
+point. Subtract the depth at the centre seam from that depth. Divide by
+the horizontal distance from the centre to the peak to compare models
+with different scales. These are the visible garment pieces in the
+supplied files, including any modelling shortcuts. They cannot give a
+wearer's measurements or establish a universal proportion.
+
+| Surface | Sample height | Centre recess | Peak offset | Recess / offset |
+| --- | ---: | ---: | ---: | ---: |
+| Changli, fitted panel | 1175 | 6.2 | 45 | 0.14 |
+| Lynae, main upper panel | 1170 | 3.4 | 39 | 0.09 |
+| Belle, inner top | 1190 | 4.5 | 36 | 0.12 |
+| Chisa, draped outer layer | 1165 | 12.5 | 60 | 0.21 |
+| Terrace XIV | 1220 | 19.2 | 54 | 0.35 |
+| Terrace XV | 1220 | 6.5 | 51 | 0.13 |
+
+Lengths are in imported millimetres, using the same Changli scale as
+the leg study. For Belle, select the connected inner shirt in the
+0002 material group. For Lynae and Chisa, isolate the large connected
+upper piece to keep trim and accessories out of the section. Chisa's
+outer fabric continues forward below the sampled level, so its recess
+has less bearing on the training top.
+
+### Fit and curvature
+
+For sizing, use two level sections as in [REI's fitting guide](https://www.rei.com/learn/expert-advice/sports-bras.html?related-style-id=C01029).
+Pin the rib cage and adjust the upper panel independently, following
+the [MetaHuman body measurement workflow](https://dev.epicgames.com/documentation/metahuman/metahuman-creator-body-params-tool-in-unreal-engine).
+Here the measurements come from the outside of the finished training
+top. A virtual tape follows the convex hull of each section so it
+bridges small hollows. Do not infer a cup size from this garment.
+
+| Measurement in the barefoot frame | XIV | XV |
+| --- | ---: | ---: |
+| Circumference at 122.0 cm | 84.3 cm | 84.5 cm |
+| Band circumference at 113.2 cm | 70.2 cm | 70.1 cm |
+| Frontmost Z at 122.0 cm | 145.3 mm | 140.6 mm |
+| Vertical span within 10 mm of the foremost point | 56 mm | 72 mm |
+
+The last row counts vertical samples 1 mm apart through the peak at the
+122.0 cm section. It distinguishes a wide turn from a sharp one even
+when two tops have similar circumferences.
+
+[Bookyakuno's Blender modelling walkthrough](https://bookyakuno.com/breasts-modeling/)
+and [Celsys's character tutorial](https://howto.clip-studio.com/library/page/view/metasequoia_002_013_005)
+both treat the upper attachment and the rounded lower contour differently.
+[CoderNunk's clothing workflow](https://codernunk.com/tutorials/complete-3d-character-guide/)
+also smooths the centre and underside for fabric under tension.
+
+In [foundation.py](../tools/wardrobe/source/foundation.py), `training_top`
+blends a continuous rounded volume into the rib cage. Its upper and lower
+extents are 94 and 64 mm. The inner half turns tangent to the centre
+plane. The outer half keeps its radius toward the armhole. The release
+near the neckline and elastic allows the panel to turn back to the body.
+Keep the shader and camera fixed when comparing shapes.
+
+Run `python3 tools/check.py --only wardrobecheck` to measure the imported
+jersey and elastic sections. Check both sides at 0°, 36°, 60° and 90°
+and look down over the shoulder. For the XV standing pose I also sampled
+the front panels of BaseMarine and FlightCanvas at 2 mm intervals from 2 to 124 mm
+on each side of the zipper, from 1132 to 1320 mm at 1 mm intervals. Where a front panel
+was present, the smallest forward gaps were 0.8 and 0.7 mm respectively.
+These are sampled Z distances. The open collar, back, seam interiors
+and motion need separate clearance checks.
