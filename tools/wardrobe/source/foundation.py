@@ -6,7 +6,8 @@ import bpy
 import numpy as np
 
 sys.path.insert(0,str(Path(__file__).parent))
-from cut import fit_arm, spline, export
+from cut import fit_arm, spline
+from rig import export_figure
 from hands import fingers, PALM, surface, union
 from wardrobe import SLEEVE
 
@@ -353,7 +354,7 @@ def build():
     uv[:,1] = 1.-uv[:,1]
     mapping.uv.foreach_set('vector',uv[index].astype(np.float32).ravel())
     print('Standing fit',len(points),len(faces),'bounds',points.min(0),points.max(0))
-    export(Path(__file__).resolve().parents[1]/'foundation.glb')
+    export_figure(obj,Path(__file__).resolve().parents[1]/'foundation.glb')
 
 
 if __name__=='__main__':

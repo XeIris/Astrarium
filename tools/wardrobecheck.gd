@@ -161,7 +161,7 @@ func check_top(cut: PackedVector2Array, points: PackedVector3Array) -> void:
 		expect(low>1.184 and low<1.196 and high>1.258 and high<1.271,"rounded side silhouette")
 
 func check_body(lab) -> void:
-	var shell: MeshInstance3D = lab.figure.get_node("Figure")
+	var shell: MeshInstance3D = lab.skeleton.get_node("Figure")
 	expect(lab.fitting and shell.is_visible_in_tree(),"open on fitting body")
 	expect(not lab.clothes.get_node("Flight").visible and not lab.clothes.get_node("Base").visible,"only body on entry")
 	var height := shell.get_aabb().size.y
@@ -230,6 +230,76 @@ func check_body(lab) -> void:
 	key(lab,KEY_M)
 
 
+func skin_point(lab, skin: Skin, data: Array, index: int) -> Vector3:
+	# Sample the imported binding rather than trusting joint positions
+	# alone. A wrong arm weight can move the top with the wrist.
+	var point: Vector3 = data[Mesh.ARRAY_VERTEX][index]
+	var count: int = data[Mesh.ARRAY_BONES].size()/data[Mesh.ARRAY_VERTEX].size()
+	var result := Vector3.ZERO
+	for i in count:
+		var w: float = data[Mesh.ARRAY_WEIGHTS][index*count+i]
+		if w==0.: continue
+		var bind: int = data[Mesh.ARRAY_BONES][index*count+i]
+		var bone: int = lab.skeleton.find_bone(skin.get_bind_name(bind))
+		if bone<0: return Vector3.INF
+		result += w*(lab.skeleton.get_bone_global_pose(bone)*skin.get_bind_pose(bind)*point)
+	return result
+
+func check_motion(lab) -> void:
+	var shell: MeshInstance3D = lab.skeleton.get_node("Figure")
+	var jersey: Array
+	for i in shell.mesh.get_surface_count():
+		var data := shell.mesh.surface_get_arrays(i)
+		var n: int = data[Mesh.ARRAY_VERTEX].size()
+		expect(data[Mesh.ARRAY_WEIGHTS]!=null and data[Mesh.ARRAY_WEIGHTS].size()>=4*n,"weighted surface")
+		expect(data[Mesh.ARRAY_TEX_UV2]!=null and data[Mesh.ARRAY_TEX_UV2].size()==n,"bind coordinates")
+		if shell.mesh.surface_get_material(i).resource_name=="Jersey": jersey = data
+	var closest := INF
+	var marker := -1
+	for i in jersey[Mesh.ARRAY_VERTEX].size():
+		var delta: float = jersey[Mesh.ARRAY_VERTEX][i].distance_to(Vector3(.052,1.22,.141))
+		if delta<closest:
+			closest = delta
+			marker = i
+	expect(closest<.004,"fabric marker at the front of the top")
+	var rest := skin_point(lab,shell.skin,jersey,marker)
+	expect(rest.distance_to(jersey[Mesh.ARRAY_VERTEX][marker])<.001,"rest pose skinning")
+	key(lab,KEY_Y)
+	expect(lab.motion==&"Reach" and lab.running and lab.fitting and not lab.split,"start reach on body")
+	lab.seek_motion(.3)
+	var wrist: int = lab.skeleton.find_bone("Hand.L")
+	var other: int = lab.skeleton.find_bone("Hand.R")
+	expect(lab.skeleton.get_bone_global_pose(wrist).origin.y>1.75 and lab.skeleton.get_bone_global_pose(other).origin.y<.95,"isolated lift")
+	lab.seek_motion(.63)
+	var raised := skin_point(lab,shell.skin,jersey,marker)
+	var local: Vector3 = lab._skin_transform("Chest").affine_inverse()*raised
+	expect(local.y-rest.y>.004 and local.distance_to(rest)<.02,"fabric rises locally while the rib cage turns")
+	expect(lab.skeleton.get_bone_global_pose(other).origin.y>1.75,"both arms overhead")
+	var frozen: float = lab.elapsed
+	lab._process(.1)
+	expect(lab.elapsed==frozen,"scrub holds the pose")
+	key(lab,KEY_PERIOD)
+	expect(is_equal_approx(lab.elapsed,frozen+1./30.),"step one frame")
+	key(lab,KEY_W)
+	expect(lab.motion==&"Walk" and lab.running,"start walk")
+	lab.seek_motion(.15)
+	var planted := Vector3(.122,0.,-.03)
+	var start: Vector3 = lab._skin_transform("Foot.L")*planted
+	lab.seek_motion(.34)
+	var end: Vector3 = lab._skin_transform("Foot.L")*planted
+	expect(absf(start.y)<.001 and absf(end.y)<.001 and absf(start.z-end.z-lab.STRIDE*.19)<.001,"planted heel follows ground")
+	expect((lab._skin_transform("Foot.R")*Vector3(-.122,0.,-.03)).y>.03,"swing foot clears the floor")
+	lab._advance_motion(.125,1.)
+	expect(lab.heading>0. and lab.travelled.x>0.,"steer on the studio floor")
+	lab.seek_motion(0.)
+	var strike: Transform3D = lab._skin_transform("Shin.L")
+	lab.seek_motion(1.)
+	expect(lab._skin_transform("Shin.L").is_equal_approx(strike),"seamless walk loop")
+	key(lab,KEY_R)
+	expect(lab.motion==&"" and lab.heading==0. and lab.fitting,"return to standing fit")
+	expect(skin_point(lab,shell.skin,jersey,marker).distance_to(rest)<.0001,"release deformation")
+	expect(lab.model.get_node("Face").transform==Transform3D.IDENTITY,"release head pose")
+
 func run() -> void:
 	var lab = LAB.instantiate()
 	root.add_child(lab)
@@ -239,6 +309,7 @@ func run() -> void:
 		return
 	for id in ["Neck","Rib","Piping","Lining","Canvas","Edge"]:
 		expect(not lab.model.get_node(id).visible,"portrait crop hidden "+id)
+	check_motion(lab)
 	check_body(lab)
 	var face: MeshInstance3D = lab.model.get_node("Face")
 	var hair: MeshInstance3D = lab.model.get_node("Hair")

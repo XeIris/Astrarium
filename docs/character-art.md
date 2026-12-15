@@ -891,3 +891,37 @@ on each side of the zipper, from 1132 to 1320 mm at 1 mm intervals. Where a fron
 was present, the smallest forward gaps were 0.8 and 0.7 mm respectively.
 These are sampled Z distances. The open collar, back, seam interiors
 and motion need separate clearance checks.
+
+## Terrace XVI and the first body rig
+
+Run the [wardrobe lab](../tools/wardrobe_lab.tscn). **Y** raises one arm
+and then both. **W** walks, with **A** and **D** steering. Space pauses,
+the slider holds a pose, and comma and period step by one frame.
+[Studio controls](../tools/wardrobe/START.md) also cover the fitting views.
+
+The fitting GLB contains a 29-bone armature and two clips, baked at 30 fps.
+Rebuild it with the foundation.py command above. The standalone packager
+includes the resulting GLB. No motion library is required.
+
+- [rig.py](../tools/wardrobe/source/rig.py) diffuses weights across connected
+  edges at the shoulder so nearby arm and rib vertices stay distinct.
+  It permits up to eight influences at the underarm. UV2 stores the
+  original lateral position and height. Vertex red encodes forward depth
+  so the seams and emblem remain attached to the knit.
+- [motion.py](../tools/wardrobe/source/motion.py) spreads the upper arm turn
+  over the collar, shoulder and deltoid. The axilla and training panel
+  have separate helper bones. Their travel is authored. The top is
+  integrated with the body and has no independent cloth simulation.
+- The walk solves a two-link leg from the hip to the rolling foot. A
+  complete 32-frame cycle advances the tracking floor by 1.12 m. The
+  skeleton stays in camera-relative space. Steering changes the heading,
+  so a tight turn can still slide the planted foot. This is a studio
+  preview without terrain, collision or a gameplay controller.
+- The portrait follows the head bone. Hair follows the skull as a unit
+  and the fingers keep their rest curl. The two full outfits remain
+  independent static meshes. Switching outfits restores the bind pose.
+
+Run `python3 tools/check.py --only wardrobecheck` to verify that imported
+weights lift the fabric with the shoulder, a planted foot follows the
+floor, the stride loops, and the head and body return to rest. Inspect the
+inside shoulder and the shorts through the full cycle before retopology.

@@ -18,7 +18,8 @@ varying vec3 key;
 varying vec3 toward;
 
 void vertex(){
-	point = VERTEX;
+	// Skinning has already moved VERTEX. Keep seams and markings on the same fibres.
+	point = vec3(UV2,(COLOR.r-.5)*.5);
 	surface_normal = NORMAL;
 	key = mat3(VIEW_MATRIX)*light_dir;
 	toward = transpose(MODEL_NORMAL_MATRIX)*light_dir;
