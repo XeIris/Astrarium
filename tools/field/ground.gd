@@ -10,6 +10,9 @@ const END := DOWN+4.*DEPTH
 const HILLS := 22.
 const FLAT := 30.
 const BASE := 33.
+const LADDER_X := -2.35
+const WALL := BASE+.97
+const APRON := WALL-.48
 const RUN := .14
 const LIFT := .27
 const STEPS := 8
@@ -39,13 +42,17 @@ static func support(x: float, z: float) -> float:
 
 static func limit(p: Vector3, from_z: float) -> Vector3:
 	p.x = clampf(p.x,-WIDTH+.5,WIDTH-.5)
-	p.z = clampf(p.z,TOP,39.5) if from_z>=TOP-.01 else clampf(p.z,-3.5,BASE)
+	if from_z>BASE and from_z<TOP-.01:
+		p.x = clampf(p.x,LADDER_X-.49,LADDER_X+.49)
+	var lower := APRON if absf(p.x-LADDER_X)<=.491 else BASE
+	p.z = clampf(p.z,TOP,39.5) if from_z>=TOP-.01 else clampf(p.z,-3.5,lower)
 	return p
 
 static func landing(p: Vector3, from_z: float) -> Vector3:
 	# The root stops short of the rail to leave space for a stance.
 	p.x = clampf(p.x,-WIDTH+.29,WIDTH-.29)
-	p.z = clampf(p.z,TOP-.076,39.68) if from_z>=TOP-.01 else clampf(p.z,-3.69,BASE+.04)
+	var lower := APRON if absf(p.x-LADDER_X)<.73 else BASE
+	p.z = clampf(p.z,TOP-.076,39.68) if from_z>=TOP-.01 else clampf(p.z,-3.69,lower+.04)
 	return p
 
 static func plant(at: Vector3, yaw: float) -> Transform3D:
@@ -79,7 +86,11 @@ static func plant(at: Vector3, yaw: float) -> Transform3D:
 				at.y += maxf(0.,height(contact.x,contact.z)-contact.y)
 	return Transform3D(axes,at)
 
-static func rung(i: int, side: float) -> Vector3:
+static func rung(i: int, side: float, vertical := false) -> Vector3:
+	if vertical:
+		if i<=0: return Vector3(LADDER_X+.107*side,0.,APRON)
+		if i>=STEPS: return Vector3(LADDER_X+.107*side,HIGH,TOP)
+		return Vector3(LADDER_X+.129*side,i*LIFT,WALL-.143)
 	if i<=0: return Vector3(.107*side,0.,BASE)
 	if i>=STEPS: return Vector3(.107*side,HIGH,TOP)
 	return Vector3(.138*side,i*LIFT,BASE+i*RUN+.036)

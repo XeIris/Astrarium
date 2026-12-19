@@ -69,6 +69,7 @@ func contacts(rig: Rig, m: Motion, samples: Array) -> void:
 				for j in range(1,Ground.STEPS):
 					var at := Ground.rung(j,0.)
 					var dz := .0775-absf(point.z-at.z-.07)
+					if m.vertical: dz = .041-absf(point.z-Ground.WALL)
 					var dy := point.y-at.y
 					if dz>0. and dy>-.046:
 						rung_overlap = maxf(rung_overlap,minf(dz,minf(-dy,.046+dy)))
@@ -79,12 +80,9 @@ func contacts(rig: Rig, m: Motion, samples: Array) -> void:
 			loaded += 1
 			hover = maxf(hover,lowest)
 
-func tour(lab) -> void:
+func tour(lab, boots: Array) -> void:
 	var m: Motion = lab.motion
 	var rig: Rig = lab.actor.rig
-	var boots := []
-	for fit in ["Flight","Base"]:
-		boots.append(tread(lab.actor.clothes.get_node(fit+"/"+fit+"Rubber"),rig))
 	var names := {}
 	var lift := 0.
 	var slope := 0.
@@ -140,18 +138,183 @@ func tour(lab) -> void:
 	print("Tread samples in stance %d, sink %.2f mm, hover %.2f mm, rail error %.2f mm"%[
 		loaded,penetration*1000.,hover*1000.,reach*1000.])
 
+func sprint(lab, boots: Array) -> void:
+	key(lab,KEY_7)
+	var m: Motion = lab.motion
+	var rig: Rig = lab.actor.rig
+	var prev := m.pos
+	var start := 0.
+	var distance := 0.
+	var peak := 0.
+	var knee := 0.
+	var height := 0.
+	var dip := 0.
+	var lean := 0.
+	var twist := 0.
+	var impact_at := 0.
+	var follow_at := 0.
+	var lag := 0.
+	var turned := false
+	var settled := false
+	for i in 1250:
+		lab.tick()
+		rig.apply(m)
+		if i%2==0: contacts(rig,m,boots[(i/2)%2])
+		if m.time<1.81:
+			peak = maxf(peak,m.speed)
+			start = m.pos.z
+			lean = maxf(lean,-rig.pose.Chest.basis.z.y)
+			var shoulder: Basis = rig.pose["Clavicle.L"].basis
+			twist = maxf(twist,shoulder.x.angle_to(rig.pose.Chest.basis.x))
+		if m.time>1.81 and m.time<3.4:
+			distance = maxf(distance,m.pos.z-start)
+			settled = settled or (m.settled and m.speed<.002)
+		if m.time>5. and m.time<6.65 and m.speed>4. and m.pos.z<prev.z and cos(m.yaw)<-.999:
+			turned = true
+		prev = m.pos
+		if m.air==1. and m.jump>=0.:
+			var y: float = (rig.pose.Pelvis*rig.pivot("Pelvis")).y
+			if height==0.: height = y
+			dip = maxf(dip,height-y)
+			if m.impact>impact_at:
+				impact_at = m.impact
+				knee = m.time
+			if m.follow>follow_at:
+				follow_at = m.follow
+				lag = m.time-knee
+		if lab.route.done: break
+	expect(peak>4.14 and distance>.65 and distance<1.34 and settled,"sprint to a planted stop")
+	expect(lean>.4 and twist>.13,"chest inclination and independent collar motion")
+	expect(turned and lab.route.done and m.settled,"return to sprint and finish the drill")
+	expect(dip>.104 and dip<.24 and lag>.025 and lag<.09 and m.impact==0. and m.follow==0.,"landing drop, delayed chest and recovery")
+	print("Stop %.2f m, landing dip %.1f cm, follow-through %.0f ms"%[distance,dip*100.,lag*1000.])
+
+func reversals(lab) -> void:
+	var rig: Rig = lab.actor.rig
+	var snap := 0.
+	var drift := 0.
+	var yaw_step := 0.
+	var slip := 0.
+	var plants := 0
+	var sides := {}
+	var stops := 0
+	var turns := 0
+	# Shift the command through a full stride, including the flight
+	# between contacts. Either foot must be able to take the load.
+	for reverse in [false,true]:
+		for frame in range(157,228,2):
+			var m := Motion.new()
+			for i in frame:
+				m.advance(lab.STEP,Vector3.BACK,Motion.SPRINT,false,false,false)
+			rig.apply(m)
+			var initial := m.pos.z
+			var end := initial
+			for i in 195:
+				var knee := rig.knee_bend
+				var heading := m.yaw
+				var wish := Vector3.FORWARD if reverse else Vector3.ZERO
+				m.advance(lab.STEP,wish,Motion.SPRINT,false,false,false)
+				rig.apply(m)
+				snap = maxf(snap,knee.distance_to(rig.knee_bend))
+				yaw_step = maxf(yaw_step,absf(angle_difference(heading,m.yaw)))
+				end = maxf(end,m.pos.z)
+				drift = maxf(drift,absf(m.pos.x))
+				if reverse and m.brace.active and m.brace.time>=m.brace.contact:
+					var index := m.brace.outside
+					var ball := Vector3.BACK*.121
+					var anchor := m.brace.plants[index]*ball
+					var sole := m.feet[index].sole*ball
+					slip = maxf(slip,anchor.distance_to(sole))
+					if m.feet[index].planted: plants += 1
+					sides[index] = true
+			if reverse and cos(m.yaw)<-.999 and m.speed>3.5 and m.pos.z<end-.84: turns += 1
+			if not reverse and m.settled and end-initial<1.34 and end-initial>.68: stops += 1
+	expect(stops==36 and turns==36,"both commands work through a complete stride")
+	expect(sides.size()==2 and plants>1350 and slip<.0001,"both pivot boots turn on a fixed ball")
+	expect(drift<.01 and yaw_step<.09 and snap<.31,"no steering loop or sudden change of heading or knee bend")
+	print("Reversals %d, stops %d, ball slip %.3f mm, peak knee delta %.3f rad"%[turns,stops,slip*1000.,snap])
+
+func cuts(lab) -> void:
+	var rig: Rig = lab.actor.rig
+	var drop := 0.
+	var gap := 0.
+	var snap := 0.
+	var finished := 0
+	for direction: Vector3 in [Vector3.RIGHT,Vector3.LEFT,Vector3.FORWARD]:
+		for frame in range(157,228,6):
+			var m := Motion.new()
+			for i in frame:
+				m.advance(lab.STEP,Vector3.BACK,Motion.SPRINT,false,false,false)
+			for i in 170:
+				# A keyboard reversal often has a brief gap between key presses.
+				var wish := Vector3.ZERO if direction==Vector3.FORWARD and i<13 else direction
+				var a := m.feet[0].sole.origin
+				var b := m.feet[1].sole.origin
+				m.advance(lab.STEP,wish,Motion.SPRINT,false,false,false)
+				rig.apply(m)
+				drop = maxf(drop,rig.pelvis_drop)
+				snap = maxf(snap,maxf(a.distance_to(m.feet[0].sole.origin),b.distance_to(m.feet[1].sole.origin)))
+				for j in 2:
+					var name: String = "Foot"+Rig.SUFFIX[j]
+					var ankle: Vector3 = rig.pose[name]*rig.pivot(name)
+					gap = maxf(gap,ankle.distance_to(rig.foot[j].origin))
+			if Basis(Vector3.UP,m.yaw).z.dot(direction)>.995 and m.speed>3.: finished += 1
+	expect(finished==36,"sharp left and right cuts and late reversals")
+	expect(drop<.06 and snap<.09 and gap<.005,"boots stay reachable during cuts")
+
+func ladder(lab, boots: Array) -> void:
+	key(lab,KEY_8)
+	var m: Motion = lab.motion
+	var rig: Rig = lab.actor.rig
+	var reach := 0.
+	var holds := 0
+	var error := 0.
+	var previous := 0.
+	var drop := 0.
+	var high := 0.
+	var steps := {}
+	for i in 1900:
+		lab.tick()
+		rig.apply(m)
+		if i%2==0: contacts(rig,m,boots[(i/2)%2])
+		high = maxf(high,m.pos.y)
+		if m.on_ladder() and m.vertical:
+			var world := rig.local.affine_inverse()
+			var y: float = (world*(rig.pose.Pelvis*rig.pivot("Pelvis"))).y
+			if previous>0.: drop = maxf(drop,absf(y-previous))
+			previous = y
+			for j in 2:
+				var name: String = Rig.SUFFIX[j]
+				var ankle: Vector3 = rig.pose["Foot"+name]*rig.pivot("Foot"+name)
+				error = maxf(error,ankle.distance_to(rig.foot[j].origin))
+				if m.grip[j]>.999:
+					var hand: Vector3 = world*(rig.pose["Hand"+name]*rig.pivot("Hand"+name))
+					reach = maxf(reach,hand.distance_to(m.palm[j]))
+					holds += 1
+				if m.feet[j].planted:
+					var at := m.feet[j].sole.origin
+					var rung := roundi(at.y/Ground.LIFT)
+					if rung>0 and rung<Ground.STEPS and absf(at.z-Ground.WALL)<.16:
+						steps[Vector2i(rung,int(m.descend))] = true
+		if lab.route.done: break
+	expect(steps.size()==2*(Ground.STEPS-1),"each vertical rung takes weight both ways")
+	expect(high>2.15 and lab.route.done and m.settled and m.pos.y==0.,"complete the ladder round trip")
+	expect(holds>1500 and reach<.002 and error<.002,"vertical rail and ankle reach")
+	expect(drop<.016,"smooth ladder weight transfer")
+	print("Vertical ladder wrist %.2f mm, ankle %.2f mm, hip step %.2f mm"%[reach*1000.,error*1000.,drop*1000.])
+
 func manual(lab) -> void:
 	key(lab,KEY_5)
 	expect(not lab.guided and lab.motion.near_ladder(),"lower station")
-	for code in [KEY_5,KEY_6]:
+	for code in [KEY_5,KEY_6,KEY_9,KEY_0]:
 		key(lab,code)
 		var m: Motion = lab.motion
-		m.pos.x = .34
+		m.pos.x += .34
 		m.yaw = -2.7
 		for f in m.feet: f.reset(m.pos,m.yaw)
 		for i in 1500: m.advance(lab.STEP,Vector3.ZERO,0.,false,false,i==0)
 		expect(not m.approach and not m.on_ladder() and m.settled,"off-axis approach finishes")
-		var end := Ground.HIGH if code==KEY_5 else 0.
+		var end := Ground.HIGH if code in [KEY_5,KEY_9] else 0.
 		expect(absf(m.pos.y-end)<.001,"climb in both directions")
 	key(lab,KEY_2)
 	key(lab,KEY_SPACE)
@@ -178,7 +341,17 @@ func run() -> void:
 	var lab = LAB.instantiate()
 	root.add_child(lab)
 	lab.set_process(false)
-	tour(lab)
+	var boots := []
+	for fit in ["Flight","Base"]:
+		boots.append(tread(lab.actor.clothes.get_node(fit+"/"+fit+"Rubber"),lab.actor.rig))
+	tour(lab,boots)
+	sprint(lab,boots)
+	reversals(lab)
+	cuts(lab)
+	ladder(lab,boots)
+	print("All routes %d samples, sink %.2f mm, gap %.2f mm, rung overlap %.2f mm"%[
+		loaded,penetration*1000.,hover*1000.,rung_overlap*1000.])
+	expect(loaded>3900 and penetration<.005 and hover<.005 and rung_overlap<.001,"all routes clear the deck and rungs")
 	manual(lab)
 	lab.free()
 	expect(get_node_count()==initial,"release field scene")

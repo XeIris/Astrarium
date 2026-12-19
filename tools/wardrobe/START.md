@@ -14,14 +14,20 @@ Click **Field course** at the bottom of the left column. A 38-second
 demonstration starts automatically. In the Godot editor you can also
 open `tools/field_lab.tscn` and use **Run Current Scene** (F6).
 
+- **Sprint drill** or **7** plays a hard stop, a second sprint into a
+  180° pivot and a running jump. **Ladder** or **8** plays the vertical
+  climb, a pause on the upper deck and the descent.
 - **WASD** takes over and moves relative to the camera. Drag to orbit
   and scroll to zoom. **Q** toggles walk and brisk walk. Hold **Shift**
-  to run, or hold it in brisk mode to sprint.
+  to run, or hold it in brisk mode to sprint. From the start, press **Q**,
+  hold **Shift + W**, then release **W** to brake. Switch from **W** to
+  **S** at speed to pivot, or to **A** or **D** to cut across the lane.
 - **Space** jumps from standing or moving. **C** toggles crouch.
   The marked strip is a flat takeoff and landing reference.
-- **1–6** go to the start, jump approach, stairs, uneven lane, ladder
-  foot and upper deck. At station **5** or **6**, press **E** to line up
-  and climb. The crossing finishes automatically.
+- **1–4** go to the start, jump approach, stairs and uneven lane.
+  **5** and **6** start at the foot or top of the inclined ladder.
+  **9** and **0** do the same for the vertical ladder. Press **E** near
+  either end to line up and climb. The crossing finishes automatically.
 - **F** changes outfits in place. **P** pauses or resumes. **Period**
   advances a paused pose by 1/30 s. **Z** toggles 0.4× speed.
   **Tab** hides or restores the controls.

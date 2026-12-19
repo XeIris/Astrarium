@@ -981,8 +981,8 @@ flat-ground targets are 1.15, 1.70, 3.05 and 4.15 m/s. Acceleration, turns,
 crouching and uneven terrain adjust the actual speed. One continuous step
 phase coordinates arm swing, weight transfer, braking and foot timing.
 The jump has an anticipation, a 0.68 s arc and a landing compression.
-The service ladder has eight rises of 27 cm. The same sequence runs in
-reverse on descent.
+Both service ladders have eight rises of 27 cm. The same sequence runs
+in reverse on descent.
 
 - [Ground](../tools/field/ground.gd) supplies metre heights to the course
   mesh and foot planner. The root follows a continuous ramp over stairs.
@@ -993,10 +993,10 @@ reverse on descent.
   ankles reachable. The knees and climbing elbows use two-link inverse
   kinematics. The face, shoulders, wrists and hair follow the motion.
   The glove shader curls the fingers in palm space for a run or grip.
-- The course is a height field with a dedicated ladder. The marked jump
+- The course is a height field with two dedicated ladders. The marked jump
   is over level ground. General obstacle collisions, free climbing,
   individual finger contact and dynamic cloth are outside this scene.
-  Tight reversals and jumps across step edges deserve separate inspection.
+  Jumps across step edges deserve separate inspection.
 
 The structure of the course draws on Epic's
 [Game Animation Sample](https://dev.epicgames.com/documentation/en-us/unreal-engine/game-animation-sample-project-in-unreal-engine).
@@ -1005,9 +1005,30 @@ informed the separation of heading, stride and slope adjustments. All
 poses here are generated locally on the Terrace rig. No movement library
 or Unreal assets are required.
 
-Run `python3 tools/check.py --only fieldcheck` for the complete tour,
-boot skinning and rung samples, hand targets, controls, both ladder
-directions and release on close. The check compares sampled tread vertices
+## Terrace XIX and changes of direction
+
+**Sprint drill** (7) repeats a stop, a full reversal and a running landing
+on level ground. The scripted inputs use the same controller as manual
+movement. The checks vary the command over the whole stride to exercise
+both feet and the time between footfalls.
+
+- Above 2.65 m/s, releasing movement or requesting a near reversal
+  starts a [braking step](../tools/field/brake.gd). The phase determines
+  which boot catches the body and which braces. A pivot swivels around
+  the ball of the bracing foot. The eyes and shoulders lead the hips
+  and the trailing heel stays raised through push-off. Smaller turns
+  steer continuously, with swing targets aimed through the bend.
+- Landing strength depends on forward and downward speed. The pelvis
+  yields first, then the chest folds as the shoulders follow. The back
+  also responds to acceleration, stair pitch, cross-slope and reaching.
+- **Ladder** (8) goes up and down the vertical ladder. The boots withdraw
+  to clear the next bar and the last step reaches across the deck lip.
+  The hands aim for the side rails. **5 / 6** and **9 / 0** let you try
+  the inclined and vertical climbs manually from either end with **E**.
+
+Run `python3 tools/check.py --only fieldcheck` for the tour, both drills,
+manual cuts, boot skinning and rung samples, hand targets, controls, both
+ladder directions and release on close. The check compares sampled tread vertices
 to the analytic course surface. It does not certify all mesh intersections
 or every possible manual path. Use the side view and slow playback to
 judge rhythm, heel clearance, knee motion and the hand passing the belt.

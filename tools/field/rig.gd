@@ -74,15 +74,21 @@ func _torso(m: Motion) -> void:
 	var walk := (1.-m.drive)*stride
 	var run := m.drive*stride
 	var idle := (1.-m.stride)*(1.-climb)
-	var twist := swing*(.097+.062*m.drive)
+	var twist := swing*(.097+.082*m.drive)
+	var transfer := climb*sin(PI*(m.level+.16))
+	var brace := m.plant_load
+	var wind := m.look_turn
 	var side := .026*bob*(1.-.48*m.drive)+.024*shift*idle+.045*m.turn*stride
+	side -= .052*wind+.044*m.bank
 	var down := walk*(.039+.016*cos(2.*cycle-.52))
 	down += run*(.073+.031*cos(2.*cycle-1.62))
 	down += .184*m.crouch+.129*m.compression+.068*climb+.26*absf(m.pitch)*stride+.006*idle+.042*absf(m.turn)*stride
 	down += .059*m.launch+.039*m.braking*(1.-climb)
-	var balance := -.135*m.crouch-.071*m.compression+.036*run
+	down += .071*brace+.024*m.impact+.018*absf(transfer)
+	var balance := -.135*m.crouch-.087*m.compression+.017*run-.072*brace-.044*climb
 	var hips := pivot("Pelvis")
-	var basis := Basis.from_euler(Vector3(.04*run,-twist+.049*shift*idle,.034*bob-.036*shift*idle))
+	var hinge_angle := .092*run+.049*climb+.068*m.compression-.047*brace
+	var basis := Basis.from_euler(Vector3(hinge_angle,-twist+.049*shift*idle-.08*transfer,.034*bob-.036*shift*idle+.38*m.bank))
 	var origin := hips+Vector3(side,-down,balance)
 	# Lower the pelvis to respect stance reach. The weight falls away
 	# during swing so a retiring toe cannot drag the hips down.
@@ -102,14 +108,17 @@ func _torso(m: Motion) -> void:
 	pelvis_drop = maxf(0.,-limit)
 	origin.y -= pelvis_drop
 	place("Pelvis",basis,origin)
-	lean = .06*walk+.279*run+.079*m.acceleration+.47*m.crouch+.27*m.compression
-	lean += .57*m.pitch+.174*climb+.108*m.launch+.009*breath
-	var bank := -.168*m.turn*m.stride
-	turn("Spine","Pelvis",Vector3(.56*lean,twist,.61*bank-.051*bob+.063*shift*idle))
-	turn("Chest","Spine",Vector3(.44*lean,twist+.069*m.turn+.098*glance,.39*bank-.026*bob))
-	turn("Neck","Chest",Vector3(-.42*lean,-.58*twist+.19*m.turn,-.28*bank))
-	turn("Head","Neck",Vector3(-.39*lean-.19*climb+.115*maxf(-m.pitch,0.)+.016*sin(2.*cycle)*stride,
-		-.42*twist+.18*glance+.23*m.turn,.034*bob-.44*bank-.039*shift*idle))
+	lean = .092*walk+.379*run+.119*m.acceleration+.47*m.crouch+.225*m.compression
+	lean += .68*maxf(0.,m.pitch)+.29*minf(0.,m.pitch)+.28*climb+.106*m.launch+.014*breath
+	lean += .135*m.follow+.029*run*sin(2.*cycle-.86)+.041*absf(transfer)+.206*brace+.465*m.push_off
+	var bank := -.168*m.turn*m.stride-.56*m.bank+.074*transfer-.087*wind
+	var fold := .045*run+.052*climb+.082*m.follow+.04*brace
+	turn("Spine","Pelvis",Vector3(.53*lean-fold,twist+.18*wind+.11*transfer,.61*bank-.051*bob+.063*shift*idle))
+	turn("Chest","Spine",Vector3(.47*lean+fold,twist+.069*m.turn+.098*glance+.23*wind+.098*transfer,.39*bank-.026*bob))
+	var level := lean+hinge_angle
+	turn("Neck","Chest",Vector3(-.43*level,-.58*twist+.12*m.turn+.16*wind,-.28*bank))
+	turn("Head","Neck",Vector3(-.39*level-.21*climb+.115*maxf(-m.pitch,0.)+.016*sin(2.*cycle)*stride,
+		-.42*twist+.18*glance+.16*m.turn+.32*wind,.034*bob-.44*bank-.039*shift*idle))
 
 func hinge(a: Vector3, b: Vector3, pole: Vector3, upper: float, lower: float) -> Vector3:
 	var axis := (b-a).normalized()
@@ -127,6 +136,7 @@ func _leg(m: Motion, i: int) -> void:
 	var lower := knee.distance_to(ankle)
 	var b: Vector3 = a+(foot[i].origin-a).limit_length(upper+lower-.001)
 	var pole := Z+X*(m.feet[i].side*(.076+.15*m.crouch+.21*m.climbing))
+	pole = pole.lerp(foot[i].basis.z,.48*m.plant_load)
 	var k := hinge(a,b,pole,upper,lower)
 	knee_bend[i] = (k-a).angle_to(b-k)
 	place("Thigh"+s,Basis(Quaternion(knee-hip,k-a)),a)
@@ -146,8 +156,9 @@ func _arm(m: Motion, i: int) -> void:
 	var chest: Transform3D = pose.Chest
 	var pump := sign_x*swing
 	var run := m.drive*stride
-	var rise := .003*breath+.014*reach+.004*run
-	var pull := pump*(.016+.022*run)
+	var rise := .003*breath+.019*reach+.009*run-.008*pump+.011*m.follow
+	rise += .012*reach*m.hand_open[i]-.011*m.impact
+	var pull := pump*(.021+.028*run)-.034*run-.036*reach-.024*m.follow-.017*m.plant_load
 	turn("Clavicle"+s,"Chest",Vector3(0.,sign_x*pull*4.,sign_x*rise*6.))
 	var pivot_arm: Vector3 = pose["Clavicle"+s]*shoulder
 	place("Panel"+s,chest.basis,chest*(pivot("Panel"+s)+Vector3(0.,rise*.53,.002*breath)))
@@ -156,6 +167,9 @@ func _arm(m: Motion, i: int) -> void:
 	back += .77*toss-(.35-.34*m.air)*m.launch-.14*m.crouch-.56*lean+.032*sin(m.time*1.59+sign_x)
 	var out := -.018+.071*run+.11*m.crouch+.31*m.launch+.09*m.compression
 	var flex := .104+.119*stride+1.16*run-.134*pump+.61*m.launch+.43*m.crouch
+	back += sign_x*(.53*m.look_turn-.45*m.brace_side*m.plant_load+.49*m.brace_side*m.push_off)+.21*m.impact-.17*m.follow
+	out += .24*m.plant_load+.15*m.follow
+	flex += .69*m.plant_load+.84*m.push_off+.25*m.follow
 	var arm := chest.basis*Basis(X,back)*Basis(Z,sign_x*out)
 	var fore := arm*Basis(Y,-sign_x*(.025+.17*run*(1.-pump)))*Basis(X,-flex)
 	var hand := fore*Basis(X,.089*pump+.068*sin(m.time*1.8))

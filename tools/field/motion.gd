@@ -1,6 +1,7 @@
 extends RefCounted
 
 const Ground := preload("res://tools/field/ground.gd")
+const Brake := preload("res://tools/field/brake.gd")
 const Step := preload("res://tools/field/step.gd")
 const UP := Vector3.UP
 const WALK := 1.15
@@ -9,7 +10,7 @@ const RUN := 3.05
 const SPRINT := 4.15
 const PREPARE := .19
 const FLIGHT := .68
-const RECOVER := .32
+const RECOVER := .46
 const MOUNT := .62
 const CLIMB_TIME := 4.5
 const CLIMB_END := MOUNT*2.+CLIMB_TIME
@@ -34,7 +35,16 @@ var takeoff_pos := Vector3.ZERO
 var leading := 0
 var air := 0.
 var braking := 0.
+var brace := Brake.new()
+var plant_load := 0.
+var look_turn := 0.
+var push_off := 0.
+var brace_side := 0.
 var compression := 0.
+var impact := 0.
+var follow := 0.
+var load_scale := 0.
+var bank := 0.
 var launch := 0.
 var jump_from: Array[Transform3D] = []
 var jump_flex := Vector2.ZERO
@@ -42,6 +52,7 @@ var hand_open := Vector2.ZERO
 var climb := -1.
 var approach := false
 var descend := false
+var vertical := false
 var climbing := 0.
 var level := 0.
 var entry := Vector3.ZERO
@@ -58,7 +69,8 @@ func on_ladder() -> bool:
 	return climb>=0.
 
 func near_ladder() -> bool:
-	return absf(pos.x)<.46 and (absf(pos.z-Ground.BASE)<.68 or absf(pos.z-Ground.TOP)<.68)
+	var lane := absf(pos.x)<.46 or absf(pos.x-Ground.LADDER_X)<.46
+	return lane and pos.z>Ground.BASE-.68 and pos.z<Ground.TOP+.68
 
 func label() -> String:
 	if approach: return "Line up"
@@ -68,6 +80,7 @@ func label() -> String:
 		if jump<PREPARE+FLIGHT: return "Jump" if air<.5 else "Fall"
 		return "Land"
 	if crouch>.45: return "Crouch walk" if speed>.1 else "Crouch"
+	if brace.active: return "Pivot" if brace.reversing else "Hard stop"
 	if absf(turn)>.45: return "Turn"
 	if stopping and not settled: return "Brake"
 	if speed>.2 and Ground.steep(pos.z): return "Steps"
@@ -79,13 +92,16 @@ func label() -> String:
 
 func advance(dt: float, wish: Vector3, pace: float, low: bool, leap: bool, mount: bool) -> void:
 	time += dt
-	if mount and near_ladder() and jump<0. and not on_ladder():
+	if mount and near_ladder() and jump<0. and not on_ladder() and not brace.active:
 		approach = true
-		descend = pos.z>Ground.BASE+.7
+		vertical = absf(pos.x-Ground.LADDER_X)<.46
+		descend = pos.z>=Ground.TOP-.01
 	var face_rail := false
 	if approach:
-		var at := Ground.TOP+.045 if descend else Ground.BASE-.045
-		var delta := Vector3(-pos.x,0.,at-pos.z)
+		var bottom := Ground.APRON if vertical else Ground.BASE
+		var at := Ground.TOP+.045 if descend else bottom-.045
+		var lane := Ground.LADDER_X if vertical else 0.
+		var delta := Vector3(lane-pos.x,0.,at-pos.z)
 		face_rail = delta.length()<.054
 		low = false
 		leap = false
@@ -100,7 +116,7 @@ func advance(dt: float, wish: Vector3, pace: float, low: bool, leap: bool, mount
 	if on_ladder():
 		_climb(dt)
 		return
-	if leap and jump<0. and crouch<.25:
+	if leap and jump<0. and crouch<.25 and not brace.active:
 		jump = 0.
 		leading = 0 if sin(PI*(phase+PREPARE/period))<0. else 1
 	var airborne := jump>=PREPARE and jump<PREPARE+FLIGHT
@@ -109,6 +125,17 @@ func advance(dt: float, wish: Vector3, pace: float, low: bool, leap: bool, mount
 	stopping = wish.length_squared()<.01
 	var steer := 0. if stopping else angle_difference(yaw,atan2(wish.x,wish.z))
 	if face_rail: steer = angle_difference(yaw,0.)
+	if not brace.active and not approach and jump<0. and speed>2.65 and (stopping or absf(steer)>2.68):
+		brace.begin(pos,yaw,speed,phase,period,not stopping)
+	if brace.active and not brace.reversing and not stopping and brace.time<brace.contact-.14:
+		if absf(steer)>2.68: brace.reverse()
+		elif absf(steer)<.55: brace.active = false
+	if brace.active:
+		_stop(dt)
+		return
+	plant_load *= exp(-9.*dt)
+	look_turn *= exp(-14.*dt)
+	push_off *= exp(-3.8*dt)
 	var rate := lerpf(4.4,3.4,smoothstep(.4,3.,speed))
 	if airborne: rate = 1.2
 	yaw = wrapf(yaw+clampf(steer,-rate*dt,rate*dt),-PI,PI)
@@ -123,7 +150,7 @@ func advance(dt: float, wish: Vector3, pace: float, low: bool, leap: bool, mount
 	if pos.z>Ground.HILLS-1. and pos.z<Ground.FLAT+.4:
 		goal = minf(goal,2.24)
 	goal = minf(goal,lerpf(SPRINT,2.02,smoothstep(.27,.73,absf(turn))))
-	var force := 8. if goal<speed else 5.4
+	var force := 8. if goal<speed else 5.4+5.6*push_off
 	speed = move_toward(speed,goal,dt*(1.2 if airborne else force))
 	var previous := pos
 	pos = Ground.limit(pos+along*(.5*(speed+old_speed)*dt),pos.z)
@@ -142,12 +169,58 @@ func advance(dt: float, wish: Vector3, pace: float, low: bool, leap: bool, mount
 	var front := pos+along*.35
 	var back := pos-along*.35
 	var slope := Ground.height(front.x,front.z)-Ground.height(back.x,back.z)
+	if pos.z>=Ground.TOP-.01: slope = 0.
 	pitch = lerpf(pitch,clampf(slope,-.22,.22),smooth)
+	var across := Basis(UP,yaw).x*.17
+	var cross_slope := Ground.height(pos.x+across.x,pos.z+across.z)-Ground.height(pos.x-across.x,pos.z-across.z)
+	bank = lerpf(bank,clampf(cross_slope,-.12,.12),smooth)
 	if not airborne:
 		var deck := Ground.support(pos.x,pos.z)
 		pos.y = lerpf(pos.y,deck,1.-exp(-25.*dt))
 		_walk(dt,steer)
 	if jump>=0.: _jump(dt)
+
+func _stop(dt: float) -> void:
+	brace.advance(dt)
+	var after := brace.time-brace.contact
+	var axes := Basis(UP,brace.heading)
+	var old := pos
+	pos = Ground.limit(brace.entry+axes.z*brace.travel(brace.time),old.z)
+	pos.y = lerpf(old.y,Ground.support(pos.x,pos.z),1.-exp(-25.*dt))
+	speed = Vector2(pos.x-old.x,pos.z-old.z).length()/dt
+	var u := smoothstep(maxf(-.22,brace.request-brace.contact),.012,after)
+	yaw = wrapf(brace.heading+brace.spin*(.52*u+2.55*brace.pivot),-PI,PI)
+	phase = fposmod(brace.phase+minf(brace.time,brace.contact)/brace.period+maxf(0.,after)/Brake.PIVOT,2.)
+	var smooth := 1.-exp(-14.*dt)
+	stopping = true
+	turn = lerpf(turn,.64*brace.anticipation,smooth)
+	acceleration = lerpf(acceleration,-smoothstep(.0,.8,speed),smooth)
+	plant_load = brace.load_amount
+	look_turn = brace.anticipation
+	push_off = brace.rebound
+	brace_side = feet[brace.outside].side
+	braking = lerpf(braking,1.,smooth)
+	drive = lerpf(drive,smoothstep(1.71,2.92,speed),smooth)
+	stride = lerpf(stride,smoothstep(.0,1.7,speed),smooth)
+	period = Brake.PIVOT
+	for i in 2:
+		var foot := feet[i]
+		var t := fposmod(phase+i,2.)
+		if after>=0. and i==brace.outside:
+			if not foot.planted: brace.plants[i] = foot.target
+			foot.planted = true
+			foot.anchor = brace.plants[i]
+			foot.release = 1. if brace.reversing else 1.12
+			foot.strike = 0.
+			if brace.reversing:
+				brace.swivel(foot)
+			else:
+				foot.sole = foot.anchor
+				foot.flex = 0.
+				foot.push = 0.
+			continue
+		foot.advance(t,pos,yaw,speed,period,drive,stride,true,crouch,brace.target(i))
+		if i!=brace.outside and t<1.01 and foot.planted: foot.release = 1.06
 
 func _walk(dt: float, steer: float) -> void:
 	if settled and (speed>.005 or absf(steer)>.02):
@@ -175,7 +248,7 @@ func _walk(dt: float, steer: float) -> void:
 			foot.release = 1.16
 			continue
 		settled = false
-		foot.advance(t,pos,yaw,speed,period,drive,stride,stopping,crouch)
+		foot.advance(t,pos,yaw,speed,period,drive,stride,stopping,crouch,Transform3D.IDENTITY,steer)
 
 func _jump(dt: float) -> void:
 	var prior := jump
@@ -183,7 +256,11 @@ func _jump(dt: float) -> void:
 	air = clampf((jump-PREPARE)/FLIGHT,0.,1.)
 	var after := jump-PREPARE-FLIGHT
 	compression = sin(PI*smoothstep(0.,PREPARE,jump))
-	compression += sin(PI*clampf(after/RECOVER,0.,1.))
+	# Impact reaches the knees first. The chest continues down for
+	# another few frames before the body recovers over the next step.
+	impact = load_scale*(1.-pow(1.-clampf(after/.107,0.,1.),2.))*(1.-smoothstep(.107,.383,after))
+	follow = load_scale*smoothstep(.011,.159,after)*(1.-smoothstep(.159,RECOVER,after))
+	compression += impact
 	launch = smoothstep(.035,.30,jump)*(1.-smoothstep(-.12,.24,after))
 	if prior<PREPARE and jump>=PREPARE:
 		takeoff_pos = pos
@@ -194,6 +271,8 @@ func _jump(dt: float) -> void:
 		var axes := Basis(UP,yaw)
 		var landing := Ground.limit(pos+axes.z*speed*FLIGHT*(1.-air),pos.z)
 		var floor_y := Ground.support(landing.x,landing.z)
+		var fall_speed := .5*9.81*FLIGHT+(takeoff_pos.y-floor_y)/FLIGHT
+		load_scale = clampf(.23*fall_speed+.062*speed,.56,1.18)
 		pos.y = lerpf(takeoff_pos.y,floor_y,air)+.5*9.81*FLIGHT*FLIGHT*air*(1.-air)
 		for i in 2:
 			var foot := feet[i]
@@ -234,6 +313,8 @@ func _climb(dt: float) -> void:
 	stride *= exp(-dt*8.)
 	crouch *= exp(-dt*8.)
 	pitch = 0.
+	bank = 0.
+	braking *= exp(-dt*9.)
 	climbing = smoothstep(.0,MOUNT,t)*(1.-smoothstep(CLIMB_END-MOUNT,CLIMB_END,t))
 	level = clampf((t-MOUNT)/CLIMB_TIME,0.,1.)*(Ground.STEPS+1)
 	# The hips follow the average support level with a small lateral
@@ -241,17 +322,34 @@ func _climb(dt: float) -> void:
 	var rung := clampf(level-.88,0.,Ground.STEPS)
 	var center := Vector3(-.043*sin(PI*level),Ground.LIFT*rung,Ground.BASE+Ground.RUN*rung)
 	center.z += .32*smoothstep(7.9,9.,level)-.082*climbing
+	if vertical:
+		center.x += Ground.LADDER_X
+		center.y = Ground.LIFT*clampf(level-1.16,0.,Ground.STEPS)
+		center.y = lerpf(center.y,Ground.HIGH,smoothstep(8.,9.,level))
+		center.z = Ground.APRON+.068*climbing
+		center.z = lerpf(center.z,Ground.TOP,smoothstep(7.29,8.96,level))
 	pos = entry.lerp(center,align)
 	yaw = lerp_angle(entry_yaw,0.,align)
 	for i in 2:
 		var foot := feet[i]
 		var n := floori((level-i)*.5)*2+i
 		var u := clampf(level-n,0.,1.)
-		var start := Ground.rung(n-1,foot.side)
-		var end := Ground.rung(n+1,foot.side)
+		var start := Ground.rung(n-1,foot.side,vertical)
+		var end := Ground.rung(n+1,foot.side,vertical)
 		var step := start.lerp(end,smoothstep(.35,1.,u))
 		step.y = lerpf(start.y,end.y,smoothstep(.0,.73,u))+.058*pow(sin(PI*u),2.)
 		step.z -= .144*pow(sin(PI*pow(u,.9)),2.)
+		if vertical:
+			# Withdraw before lifting past the next rung. Land from above
+			# even on the last long step over the edge of the deck.
+			var retreat := minf(minf(start.z,end.z),Ground.WALL-.294)
+			step.z = lerpf(start.z,retreat,smoothstep(0.,.24,u))
+			step.z = lerpf(step.z,end.z,smoothstep(.61,1.,u))
+			step.y = lerpf(start.y,end.y,smoothstep(.19,.74,u))+.047*pow(sin(PI*u),2.)
+			if n==Ground.STEPS:
+				step.z = lerpf(start.z,end.z,smoothstep(.08,.95,u))
+				step.y = lerpf(start.y,end.y,smoothstep(0.,.56,u))+.09*pow(sin(PI*u),2.)
+			foot.approach = 1.-smoothstep(.12,.33,u)+smoothstep(.72,.96,u)
 		foot.sole = foot.anchor.interpolate_with(Transform3D(Basis.IDENTITY,step),align)
 		foot.flex = 0.
 		foot.planted = u>=1. or u<=0.
@@ -261,8 +359,15 @@ func _climb(dt: float) -> void:
 		var v := clampf(hand_level-a,0.,1.)
 		hand_open[i] = sin(PI*v)
 		var h := lerpf(maxf(a-1,0.),a+1,smoothstep(0.,1.,v))
-		palm[i] = Vector3(.308*foot.side,1.138+h*Ground.LIFT,Ground.BASE+.207+h*Ground.RUN-.085*sin(PI*v))
-		grip[i] = smoothstep(.12+i*.14,MOUNT,t)*(1.-smoothstep(6.25+i*.43,7.95+i*.43,level))
+		grip[i] = smoothstep(.12+i*.14,MOUNT,t)
+		if vertical:
+			palm[i].x = Ground.LADDER_X+foot.side*(.342+.037*hand_open[i])
+			palm[i].z = Ground.WALL-.095-.135*hand_open[i]
+			palm[i].y = minf(1.214+h*Ground.LIFT,Ground.HIGH+.963)
+			grip[i] *= 1.-smoothstep(7.18+i*.22,8.2+i*.23,level)
+		else:
+			palm[i] = Vector3(.308*foot.side,1.138+h*Ground.LIFT,Ground.BASE+.207+h*Ground.RUN-.085*hand_open[i])
+			grip[i] *= 1.-smoothstep(6.25+i*.43,7.95+i*.43,level)
 	if climb>=CLIMB_END:
 		climb = -1.
 		settled = true

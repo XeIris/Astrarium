@@ -50,7 +50,8 @@ func contact(t: float, p: Vector3, forward: Vector3, drive: float) -> void:
 	push = flex
 
 func advance(t: float, p: Vector3, yaw: float, speed: float, period: float,
-		drive: float, amount: float, stopping: bool, crouch: float) -> void:
+		drive: float, amount: float, stopping: bool, crouch: float,
+		planned := Transform3D.IDENTITY, steer := 0.) -> void:
 	var orientation := Basis(UP,yaw)
 	approach = 0.
 	if planted and t<release and t>.25:
@@ -77,11 +78,33 @@ func advance(t: float, p: Vector3, yaw: float, speed: float, period: float,
 	var ahead := (2.-t)*period*speed+reach
 	if stopping: ahead = minf(ahead,speed*speed/15.)
 	var aim := p+orientation.x*width*side+orientation.z*ahead
-	var next := Ground.plant(Ground.landing(aim,p.z),yaw)
+	var touchdown := yaw
+	if absf(steer)>.001 and not stopping:
+		# Aim through the bend. A straight-line prediction can put the
+		# inside boot across the path of the other knee in a fast cut.
+		var duration := (2.-t)*period
+		var change := clampf(steer,-3.65*duration,3.65*duration)
+		var heading := Basis(UP,yaw+change)
+		var pace := minf(speed,maxf(2.02,speed-8.*duration))
+		var distance := duration*.5*(speed+pace)
+		var direction := Basis(UP,yaw+change*.56).z
+		aim = p+direction*distance+heading.x*side*width
+		aim += heading.z*minf(reach,.4*pace*period)
+		touchdown += change
+	var next := planned
+	if next==Transform3D.IDENTITY: next = Ground.plant(Ground.landing(aim,p.z),touchdown)
 	var lock := smoothstep(.05,.88,u)
 	if u>.25 and Ground.steep(target.origin.z) and absf(target.origin.y-next.origin.y)>.05:
 		lock = 1.
-	target = target.interpolate_with(next,1.-lock)
+	var weight := 1.-lock
+	if u>.14:
+		# A last-second change of input must not teleport the swinging
+		# leg. Blend toward the new goal within the time left to plant.
+		var travel := target.origin.distance_to(next.origin)
+		var angle := target.basis.z.angle_to(next.basis.z)
+		weight = minf(weight,.044/maxf(.044,travel))
+		weight = minf(weight,.162/maxf(.162,angle))
+	target = target.interpolate_with(next,weight)
 	extended = -.16*amount*(1.-drive)*(1.-crouch)
 	if Ground.steep(target.origin.z): extended *= .34
 	var rise := target.origin.y-anchor.origin.y

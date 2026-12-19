@@ -141,6 +141,21 @@ func _lip(z: float, up: bool) -> void:
 	box(Vector3(0.,y,z+.017*sign_z),Vector3(10.,.004,.034),GOLD)
 
 func _ladder() -> void:
+	var pad := Vector3(Ground.LADDER_X,0.,Ground.BASE+.49)
+	box(pad-.083*Y,Vector3(1.85,.166,.50),STEEL)
+	for i in range(1,Ground.STEPS):
+		var bar := Ground.rung(i,0.,true)+.143*Z
+		box(bar-.023*Y,Vector3(.66,.046,.082),DARK)
+		box(bar-.012*Y-.036*Z,Vector3(.66,.024,.014),GOLD)
+	for side in [-1.,1.]:
+		var base := Vector3(Ground.LADDER_X+.33*side,0.,Ground.WALL)
+		var tip := base+Y*(Ground.HIGH+1.04)
+		rod(base-.13*Y,tip,.025,GOLD)
+		for h: float in [.06,Ground.HIGH-.07]:
+			var point := base+h*Y
+			rod(point,point+Z*(.34 if h>.1 else -.34),.028,STEEL)
+		rod(tip,tip+.34*Z,.025,GOLD)
+		rod(tip+.34*Z,base+.34*Z+Ground.HIGH*Y,.025,GOLD)
 	for i in range(1,Ground.STEPS):
 		var p := Ground.rung(i,0.)+.056*Z
 		box(p-.023*Y+.014*Z,Vector3(.825,.046,.155),DARK)

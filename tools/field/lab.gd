@@ -53,9 +53,13 @@ func _controls() -> void:
 	var bar := HBoxContainer.new()
 	var panel := actor.studio_bar(bar)
 	panel.position = Vector2(14.,14.)
-	summary.custom_minimum_size.x = 196.
+	summary.custom_minimum_size.x = 165.
 	bar.add_child(summary)
 	_button(bar,tour,_toggle_tour)
+	for item in [["Sprint drill",Route.Mode.SPRINT],["Ladder",Route.Mode.LADDER]]:
+		var button := Button.new()
+		button.text = item[0]
+		_button(bar,button,drill.bind(item[1]))
 	_button(bar,hold,func(): frozen = not frozen)
 	_button(bar,speed,func(): slow = not slow)
 	_button(bar,suit,actor_change)
@@ -75,7 +79,7 @@ func leave() -> void:
 func actor_change() -> void:
 	actor.dress(not actor.flight)
 
-func restart(index: int, watch: bool) -> void:
+func restart(index: int, watch: bool, vertical := false) -> void:
 	guided = watch
 	frozen = false
 	orbit = false
@@ -88,8 +92,16 @@ func restart(index: int, watch: bool) -> void:
 	elevation = .19
 	distance = 4.1
 	motion = Motion.new(Ground.STARTS[index])
+	if vertical:
+		motion.pos.x = Ground.LADDER_X
+		for foot in motion.feet: foot.reset(motion.pos,motion.yaw)
 	frame_y = motion.pos.y
 	route = Route.new()
+	display()
+
+func drill(mode: Route.Mode) -> void:
+	restart(4 if mode==Route.Mode.LADDER else 0,true,mode==Route.Mode.LADDER)
+	route.mode = mode
 	display()
 
 func _toggle_tour() -> void:
@@ -127,6 +139,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				frozen = true
 				for i in 4: tick()
 			KEY_1,KEY_2,KEY_3,KEY_4,KEY_5,KEY_6: restart(event.keycode-KEY_1,false)
+			KEY_7: drill(Route.Mode.SPRINT)
+			KEY_8: drill(Route.Mode.LADDER)
+			KEY_9: restart(4,false,true)
+			KEY_0: restart(5,false,true)
 			KEY_W,KEY_A,KEY_S,KEY_D: manual()
 			KEY_SPACE:
 				manual()
@@ -162,7 +178,15 @@ func _director() -> void:
 	var z := motion.pos.z
 	elevation = .145
 	distance = 3.88
-	if t<2.65:
+	if route.mode==Route.Mode.SPRINT:
+		bearing = -1.57-.51*smoothstep(2.35,4.75,t)+.72*smoothstep(5.37,6.38,t)
+		elevation = .093
+		distance = 3.92+.6*smoothstep(6.3,6.84,t)-.6*smoothstep(7.7,8.3,t)
+	elif route.mode==Route.Mode.LADDER:
+		bearing = 1.38-.63*smoothstep(2.,7.1,t)
+		elevation = .12+.14*smoothstep(5.,7.,t)
+		distance = 4.09
+	elif t<2.65:
 		bearing = 3.49-.21*t
 		elevation = .095
 		distance = lerpf(2.3,3.88,smoothstep(.2,2.65,t))
@@ -197,7 +221,7 @@ func display() -> void:
 	actor.sample(motion)
 	if guided and not orbit: _director()
 	var target := Vector3(motion.pos.x,frame_y+.9,motion.pos.z)
-	if guided and not orbit and motion.time<2.65:
+	if guided and not orbit and route.mode==Route.Mode.TOUR and motion.time<2.65:
 		target.y = lerpf(1.22,.88,smoothstep(.2,2.65,motion.time))
 	var back := -Basis(Vector3.UP,bearing).z
 	var eye := target+distance*(cos(elevation)*back+sin(elevation)*Vector3.UP)
@@ -218,9 +242,9 @@ func display() -> void:
 	for button: Button in [tour,hold,speed,suit]:
 		button.theme_type_variation = &"ToggleOn" if (button==hold and frozen) or (button==speed and slow) else &""
 	if guided:
-		actor.status.text = "WASD   Take over       1–6   Stations       Drag   Orbit       Wheel   Zoom       P   Pause       .   Step       R   Replay       Tab   Hide"
+		actor.status.text = "WASD   Take over       1–6   Stations       7   Sprint drill       8   Ladder       Drag   Orbit       Wheel   Zoom       P   Pause       .   Step       R   Replay       Tab   Hide"
 	elif motion.near_ladder() or motion.on_ladder():
-		actor.status.text = "E   Climb up or down       Drag   Orbit       Z   Slow       P   Pause       1–6   Stations       R   Replay"
+		actor.status.text = "E   Climb up or down       5 / 6   Incline       9 / 0   Vertical       Drag   Orbit       Z   Slow       P   Pause       R   Tour"
 	else:
 		var pace := "Walk" if brisk else "Brisk"
 		var run := "Sprint" if brisk else "Run"
