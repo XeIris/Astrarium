@@ -1,0 +1,85 @@
+extends RefCounted
+
+# The deck, sole probes and route bounds all use these metre coordinates.
+const WIDTH := 5.
+const FIRST := 14.
+const DEPTH := .52
+const RISE := .132
+const DOWN := FIRST+9.*DEPTH
+const END := DOWN+4.*DEPTH
+const HILLS := 22.
+const FLAT := 30.
+const BASE := 33.
+const RUN := .14
+const LIFT := .27
+const STEPS := 8
+const TOP := BASE+RUN*STEPS+.32
+const HIGH := LIFT*STEPS
+const STARTS := [0.,5.,12.7,21.5,BASE-.51,TOP+.6]
+
+static func height(x: float, z: float) -> float:
+	if z>=TOP-.2: return HIGH
+	if z>=FIRST and z<DOWN:
+		return RISE*minf(5.,1.+floorf((z-FIRST)/DEPTH))
+	if z>=DOWN and z<END:
+		return RISE*(4.-floorf((z-DOWN)/DEPTH))
+	if z>HILLS and z<FLAT:
+		var u := (z-HILLS)/(FLAT-HILLS)
+		return pow(sin(PI*u),2)*(.17+.22*sin(TAU*1.6*u+.73*x)+.116*sin(14.*u-1.3*x))
+	return 0.
+
+static func steep(z: float) -> bool:
+	return z>FIRST-1.1 and z<END+1.
+
+static func support(x: float, z: float) -> float:
+	if not steep(z): return height(x,z)
+	var up := clampf((z-FIRST)/DEPTH+.5,0.,5.)
+	var down := clampf((z-DOWN)/DEPTH+.5,0.,5.)
+	return (up-down)*RISE
+
+static func limit(p: Vector3, from_z: float) -> Vector3:
+	p.x = clampf(p.x,-WIDTH+.5,WIDTH-.5)
+	p.z = clampf(p.z,TOP,39.5) if from_z>=TOP-.01 else clampf(p.z,-3.5,BASE)
+	return p
+
+static func landing(p: Vector3, from_z: float) -> Vector3:
+	# The root stops short of the rail to leave space for a stance.
+	p.x = clampf(p.x,-WIDTH+.29,WIDTH-.29)
+	p.z = clampf(p.z,TOP-.076,39.68) if from_z>=TOP-.01 else clampf(p.z,-3.69,BASE+.04)
+	return p
+
+static func plant(at: Vector3, yaw: float) -> Transform3D:
+	var axes := Basis(Vector3.UP,yaw)
+	# Keep the heel and toe on one tread where possible. When facing
+	# across a stair, the width of the boot determines the clearance.
+	for i in 5:
+		for lip: float in [FIRST+i*DEPTH,DOWN+i*DEPTH]:
+			var gap := at.z-lip
+			var clearance := .151*absf(axes.z.z)+.056*absf(axes.x.z)
+			var center := gap+.061*axes.z.z
+			if absf(center)<clearance:
+				at.z += (clearance if center>=0. else -clearance)-center
+	at.y = height(at.x,at.z)
+	if at.z>HILLS-.15 and at.z<FLAT+.15:
+		var along := axes.z*.126
+		var side := axes.x*.052
+		var heel := at-.067*axes.z
+		var toe := heel+2.*along
+		var hz := (height(toe.x,toe.z)-height(heel.x,heel.z))/.252
+		var hx := (height(at.x+side.x,at.z+side.z)-height(at.x-side.x,at.z-side.z))/.104
+		at.y = maxf(at.y,height(heel.x,heel.z)+.067*hz)
+		var up := (Vector3.UP-hz*axes.z-hx*axes.x).normalized()
+		var right := up.cross(axes.z).normalized()
+		axes = Basis(right,up,right.cross(up))
+		# A cross-slope can curve across the sole. Probe both edges of
+		# the loaded heel and ball against the same surface as the deck.
+		for sx in [-.04,.04]:
+			for sz in [-.045,.132]:
+				var contact := at+axes*Vector3(sx,0.,sz)
+				at.y += maxf(0.,height(contact.x,contact.z)-contact.y)
+	return Transform3D(axes,at)
+
+static func rung(i: int, side: float) -> Vector3:
+	if i<=0: return Vector3(.107*side,0.,BASE)
+	if i>=STEPS: return Vector3(.107*side,HIGH,TOP)
+	return Vector3(.138*side,i*LIFT,BASE+i*RUN+.036)

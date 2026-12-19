@@ -7,6 +7,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 ROOT = Path(__file__).resolve().parents[2]
 FILES = ("LICENSE", "icon.svg", "icon.svg.import", "ui/theme.gd*", "ui/widgets/blur.gd*",
          "tools/portrait_lab.tscn", "tools/wardrobe_lab.tscn", "tools/portraitcheck.gd*",
+         "tools/field_lab.tscn", "tools/field/*", "tools/fieldcheck.gd*",
          "tools/wardrobecheck.gd*", "tools/portrait/*", "tools/wardrobe/*",
          "tools/portrait/source/*.py", "tools/wardrobe/source/*.py")
 

@@ -967,3 +967,47 @@ the leg pieces at 64 equally spaced times per cycle in Blender. Turning,
 terrain and other poses need separate clearance checks. Folds are modelled
 into the garments. Rigid accessories share weights with their mountings,
 so tight bends can still distort hardware.
+
+## Terrace XVIII and the field course
+
+Open **Field course** in the wardrobe or run [the scene](../tools/field_lab.tscn).
+The [studio guide](../tools/wardrobe/START.md) has the controls. This isolated
+Godot test range uses the same head, armature and two sets of clothing
+as the wardrobe. It leaves the main game and its clocks alone.
+
+The [demonstration](../tools/field/route.gd) and manual controls feed
+the same [motion controller](../tools/field/motion.gd) at 120 Hz. The
+flat-ground targets are 1.15, 1.70, 3.05 and 4.15 m/s. Acceleration, turns,
+crouching and uneven terrain adjust the actual speed. One continuous step
+phase coordinates arm swing, weight transfer, braking and foot timing.
+The jump has an anticipation, a 0.68 s arc and a landing compression.
+The service ladder has eight rises of 27 cm. The same sequence runs in
+reverse on descent.
+
+- [Ground](../tools/field/ground.gd) supplies metre heights to the course
+  mesh and foot planner. The root follows a continuous ramp over stairs.
+  Each [step](../tools/field/step.gd) chooses a discrete landing, probes the
+  boot width and length on slopes, and rolls around the heel or ball.
+- The [pose solver](../tools/field/rig.gd) reads bind axes and limb lengths
+  from the imported skeleton. The pelvis lowers to keep the planted
+  ankles reachable. The knees and climbing elbows use two-link inverse
+  kinematics. The face, shoulders, wrists and hair follow the motion.
+  The glove shader curls the fingers in palm space for a run or grip.
+- The course is a height field with a dedicated ladder. The marked jump
+  is over level ground. General obstacle collisions, free climbing,
+  individual finger contact and dynamic cloth are outside this scene.
+  Tight reversals and jumps across step edges deserve separate inspection.
+
+The structure of the course draws on Epic's
+[Game Animation Sample](https://dev.epicgames.com/documentation/en-us/unreal-engine/game-animation-sample-project-in-unreal-engine).
+Its [pose warping notes](https://dev.epicgames.com/documentation/en-us/unreal-engine/pose-warping-in-unreal-engine)
+informed the separation of heading, stride and slope adjustments. All
+poses here are generated locally on the Terrace rig. No movement library
+or Unreal assets are required.
+
+Run `python3 tools/check.py --only fieldcheck` for the complete tour,
+boot skinning and rung samples, hand targets, controls, both ladder
+directions and release on close. The check compares sampled tread vertices
+to the analytic course surface. It does not certify all mesh intersections
+or every possible manual path. Use the side view and slow playback to
+judge rhythm, heel clearance, knee motion and the hand passing the belt.

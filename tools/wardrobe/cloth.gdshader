@@ -4,6 +4,9 @@ render_mode unshaded, cull_disabled;
 #include "res://tools/portrait/neck.gdshaderinc"
 
 uniform bool refined;
+uniform vec2 finger_curl;
+uniform mat3 left_hand;
+uniform mat3 right_hand;
 uniform float divider;
 uniform float eye_height;
 uniform vec3 base;
@@ -17,8 +20,34 @@ varying vec3 key;
 varying vec3 point;
 varying vec3 toward;
 
+// The glove, nail plates and hand use the same palm-local knuckle
+// lines. Apply the curl in bind space and carry it through the wrist.
+mat2 knuckle(float a){
+	return mat2(vec2(cos(a),-sin(a)),vec2(sin(a),cos(a)));
+}
+
 void vertex(){
 	point = vec3(COLOR.g-.5,2.*COLOR.r,COLOR.b-.5);
+	float s = sign(point.x);
+	float curl = s>0. ? finger_curl.x : finger_curl.y;
+	if(curl>0. && abs(point.x)>.19 && point.y<.823){
+		vec3 across = vec3(.825*s,0.,.565);
+		vec3 axis = vec3(-.565*s,0.,.825);
+		vec3 delta = point-vec3(.259*s,.812,.046);
+		vec2 finger = vec2(dot(delta,across),delta.y);
+		float thumb = smoothstep(.024,.041,dot(delta,axis))*smoothstep(.006,.027,-finger.x);
+		float bend = curl*(1.-thumb);
+		float end = .66*bend*smoothstep(.016,.044,-finger.y);
+		float base_joint = .68*bend*smoothstep(-.009,.022,-finger.y);
+		vec2 joint = vec2(0.,-.033);
+		vec2 move = knuckle(base_joint)*(joint+knuckle(end)*(finger-joint))-finger;
+		mat3 wrist = s>0. ? left_hand : right_hand;
+		VERTEX += wrist*(across*move.x+vec3(0.,move.y,0.));
+		vec3 n = transpose(wrist)*NORMAL;
+		vec2 n2 = vec2(dot(across,n),n.y);
+		vec2 change = knuckle(base_joint+end)*n2-n2;
+		NORMAL = normalize(NORMAL+wrist*(across*change.x+vec3(0.,change.y,0.)));
+	}
 	key = mat3(VIEW_MATRIX)*light_dir;
 	toward = transpose(MODEL_NORMAL_MATRIX)*light_dir;
 }

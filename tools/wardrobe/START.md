@@ -8,7 +8,27 @@ On a Mac with media keys use Fn + F5.
 The model is built at runtime. An empty 3D editor viewport is expected.
 The default scene is the wardrobe lab.
 
-## Movement
+## Field course
+
+Click **Field course** at the bottom of the left column. A 38-second
+demonstration starts automatically. In the Godot editor you can also
+open `tools/field_lab.tscn` and use **Run Current Scene** (F6).
+
+- **WASD** takes over and moves relative to the camera. Drag to orbit
+  and scroll to zoom. **Q** toggles walk and brisk walk. Hold **Shift**
+  to run, or hold it in brisk mode to sprint.
+- **Space** jumps from standing or moving. **C** toggles crouch.
+  The marked strip is a flat takeoff and landing reference.
+- **1–6** go to the start, jump approach, stairs, uneven lane, ladder
+  foot and upper deck. At station **5** or **6**, press **E** to line up
+  and climb. The crossing finishes automatically.
+- **F** changes outfits in place. **P** pauses or resumes. **Period**
+  advances a paused pose by 1/30 s. **Z** toggles 0.4× speed.
+  **Tab** hides or restores the controls.
+- **R** restarts the tour. **Escape** returns to the wardrobe.
+  In the wardrobe, Escape quits the project.
+
+## Movement in the wardrobe
 
 - Click **Raise arms** or press Y. Pause around 1.8 s for the single-arm
   lift or 3.8 s for the overhead pose. Press Z to inspect the shoulders.

@@ -119,7 +119,7 @@ func _fitting_controls() -> void:
 	var column := VBoxContainer.new()
 	var bar := studio_bar(column)
 	bar.position = Vector2(14.,14.)
-	var labels := ["Body","Base uniform","Flight suit","Compare","Heights","Raise arms","Walk"]
+	var labels := ["Body","Base uniform","Flight suit","Compare","Heights","Raise arms","Walk","Field course"]
 	for i in labels.size():
 		var button := Button.new()
 		button.text = labels[i]
@@ -180,6 +180,9 @@ func _advance_motion(seconds: float, turn: float) -> void:
 		lids = Vector2.ONE*_blink(fposmod(motion_clock,3.41),.94)
 
 func _choose(index: int) -> void:
+	if index==7:
+		get_tree().change_scene_to_file("res://tools/field_lab.tscn")
+		return
 	if index in [5,6]:
 		var clip := &"Reach" if index==5 else &"Walk"
 		play_motion(&"" if motion==clip else clip)
@@ -202,7 +205,7 @@ func _choose(index: int) -> void:
 
 func _update_guides() -> void:
 	var active := [fitting or split, (not fitting or split) and not flight,
-		(not fitting or split) and flight,split,guides,motion==&"Reach",motion==&"Walk"]
+		(not fitting or split) and flight,split,guides,motion==&"Reach",motion==&"Walk",false]
 	transport.visible = motion!=&""
 	if transport.visible:
 		playback.text = "Pause" if running else "Play"
