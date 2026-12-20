@@ -46,10 +46,17 @@ vec3 cat_map(vec2 uv) {
 // The thinnest dust layer's scale height (kpc); large where there is none thinner.
 uniform float uThin = 1e9;
 
+#include "res://shaders/galaxy/gal_photo.gdshaderinc"
+
+#ifdef DUST_RING
+const int N_DISC = 64;
+const int N_SPHERE = 64;
+#else
 const int N_DISC = 32;
+const int N_SPHERE = 16;
+#endif
 // The asinh scale (kpc) about the camera for rays from inside the disc's layer.
 const float SC_INSIDE = 0.5;
-const int N_SPHERE = 16;
 const int N_NEAR = 4;
 const int N_TAU = N_DISC + 1;
 
@@ -318,6 +325,11 @@ vec3 march_disc(vec3 o, vec3 d, float t0, float t1, float tc, float sc, float ji
 		float kk = max(keep - wg, 0.0) * dk * ism_d + dg + rate;
 		float in_mask = step(uInner, t);
 		float near = (t < uRes ? faint : 1.0) * in_mask;
+		// An unresolved lane has both opaque and clear sightlines. Bound the
+		// photographic contrast of the broad CO envelope under the resolved structure.
+#ifdef MAP_DISC
+		if (uDustMap.x > 0.0) kk = mix(kk, min(kk, 2.0) * (1.0 - 0.9 * smoothstep(5.0, 8.0, R)), uPhoto);
+#endif
 		float kd = kk * ds;
 		vec3 att = even_step_kd(kd, invExt, trans);
 		acc += (jd * near * uDiscCol + jy * ism.y * in_mask * uYoungCol) * ds * att;
@@ -334,7 +346,9 @@ vec3 march_sphere(vec3 o, vec3 d, float t0, float t1, float tc, float sc, float 
 	float du = (u1 - u0) / float(N_SPHERE);
 	float tau_end = has_disc ? tv[N_DISC] : 0.0;
 	vec3 att_end = tau_end > 0.0 ? exp(-tau_end * uExt) : vec3(1.0);
-	// Transform the ray into the stretched bar frame once so each step evaluates r² as a scalar quadratic.
+	// Centre the quadratic at closest approach. With a telephoto view,
+	// subtracting two camera-distance squares loses the entire nucleus.
+	o += tc * d;
 	float inv_bz = 1.0 / uBar.z;
 	float inv_bw = 1.0 / uBar.w;
 	vec3 ob = vec3(o.x * uBar.x + o.z * uBar.y, o.y * inv_bw, (-o.x * uBar.y + o.z * uBar.x) * inv_bz);
@@ -353,7 +367,7 @@ vec3 march_sphere(vec3 o, vec3 d, float t0, float t1, float tc, float sc, float 
 		float inv_db2 = 1.0 / max(db2, 1e-12);
 		float te0 = (-0.5 * two_ob_db - sh_e) * inv_db2;
 		float te1 = (-0.5 * two_ob_db + sh_e) * inv_db2;
-		if (te1 <= t0 || te0 >= t1) return vec3(0.0);
+		if (te1 <= t0 - tc || te0 >= t1 - tc) return vec3(0.0);
 	}
 	float inv_dn = 1.0 / max(leg.y, 1e-9);
 	float sh_scale = sh.y / max(sh.x - leg.z, 1e-9);
@@ -365,11 +379,12 @@ vec3 march_sphere(vec3 o, vec3 d, float t0, float t1, float tc, float sc, float 
 	float ie_step = 1.0 / e_step;
 	vec3 acc = vec3(0.0);
 	for (int i = 0; i < N_SPHERE; i++) {
-		float t = tc + sc * 0.5 * (e - ie);
+		float offset = sc * 0.5 * (e - ie);
+		float t = tc + offset;
 		float ch = 0.5 * (e + ie);
 		e *= e_step;
 		ie *= ie_step;
-		float r2 = max(ob2 + t * (two_ob_db + db2 * t), 1e-6);
+		float r2 = max(ob2 + offset * (two_ob_db + db2 * offset), 1e-6);
 		if (r2 > max_r2) continue;
 		vec3 att = vec3(1.0);
 		if (tau_end > 0.0 && t > leg.x) {
@@ -424,6 +439,8 @@ void fragment() {
 	hh ^= hh >> 16u;
 	float jit = float(hh >> 8u) * (1.0 / 16777216.0);
 	vec3 disc = vec3(0.0);
+	vec2 medium = vec2(1.0);
+	vec3 plane = vec3(0.0);
 	mediump float tv[N_TAU];
 	vec4 leg = vec4(1e30);
 	vec4 arc = vec4(0.0, 1.0, 0.0, 1.0);
@@ -450,6 +467,8 @@ void fragment() {
 #else
 		const vec2 ism = vec2(1.0);
 #endif
+		medium = ism;
+		plane = o + d * tc;
 		disc = march_disc(o, d, tbx.x, tbx.y, tc, sc, jit, uFaint.x, ism, tv, leg, arc, sh);
 	}
 	vec3 sph = vec3(0.0);
@@ -460,7 +479,51 @@ void fragment() {
 		float tc = clamp(-dot(o, d), ts.x, ts.y);
 		sph = march_sphere(o, d, ts.x, ts.y, tc, sc, jit, uFaint.y, disc_on, tv, leg, arc, sh);
 	}
-	vec3 col = (disc + sph * uSphereCol) * uGain;
+	vec3 col = disc + sph * uSphereCol;
+	if (uPhoto > 0.0) {
+		vec3 imaged = col;
+		if (uSurveyHalf > 0.0) {
+			vec4 field = survey(o, d);
+			float y = dot(col, vec3(0.2126, 0.7152, 0.0722));
+			vec3 bands = mix(col, vec3(y), 0.85) * field.rgb;
+			float radial = length(cross(o, d)) / uSurveyHalf;
+			float halo = mix(1.0, uResponse.w, smoothstep(0.14, 0.85, radial));
+			imaged = mix(col * halo, bands, field.a) * uResponse.y * vec3(0.94, 1.0, uResponse.z);
+		} else if (uRing[0].z > 0.0) {
+			// A broad red filter retains the near-side lane against a pale bulge.
+			float ring = smoothstep(4.5, 6.0, length(plane.xz)) * (1.0 - smoothstep(9.0, 10.0, length(plane.xz)));
+			float foreground = smoothstep(-1.0, 3.0, dot(plane.xz, normalize(o.xz + vec2(1e-6))));
+			float clumps = clamp(medium.x, 0.15, 4.0) * foreground;
+			imaged = col * vec3(2.6, 3.05, 4.0) * mix(vec3(1.0), exp(-clumps * vec3(0.19, 0.38, 0.58)), ring);
+		} else if (uSpiral.x > 0.0) {
+#ifndef NO_ISM
+			float w = smoothstep(0.06, 0.25, abs(d.y)) * smoothstep(1.0, 3.0, abs(o.y));
+			if (w > 0.0) imaged = mix(col, milky_way(plane, medium, disc) + sph * uSphereCol, w);
+#endif
+		} else if (uSphere.x > 1.5) {
+			float jet = optical_jet(o, d);
+			// A compact, unresolved nucleus with a finite instrumental footprint.
+			vec3 impact = cross(o, d);
+			float width2 = 0.0014 + pow(length(o) * uPix, 2.0);
+			float core = dot(o, d) < 0.0 ? exp(-0.5 * dot(impact, impact) / width2) * 4.5e7 / width2 : 0.0;
+			// The Hubble jet exposure (heic2411b) has a much steeper radial
+			// stretch than the wide field that shows the globular clusters.
+			float r = length(impact);
+			float close_up = 1.0 - smoothstep(12.0, 40.0, length(o));
+			float halo = mix(0.88, 0.33, smoothstep(0.0, 4.6, r));
+			halo = mix(halo, 0.218 * exp(-0.06 * r) / (r + 0.14), close_up);
+			vec3 tint = mix(vec3(1.0, 0.98, 0.91), vec3(1.16, 0.97, 0.67), close_up * smoothstep(0.5, 3.0, r));
+			vec3 knot = mix(vec3(0.4, 0.78, 2.35), vec3(2.0, 2.15, 2.4), smoothstep(1.45, 6.0, jet));
+			imaged = col * tint * halo + jet * knot * 2.6e9 + core * vec3(0.86, 0.97, 1.2);
+		}
+		if (uSatellites) {
+			for (int i = 0; i < 2; i++) {
+				imaged += vec3(1.1, 1.0, 0.96) * companion_light(o, d, uCentres[i], uAxes[i]);
+			}
+		}
+		col = mix(col, imaged, uPhoto);
+	}
+	col *= uGain;
 #ifdef CAT_MAP
 	if (uCatGain > 0.0) {
 		vec3 s = transpose(uSunBasis) * d;

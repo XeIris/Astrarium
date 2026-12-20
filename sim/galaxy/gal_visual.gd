@@ -1,13 +1,14 @@
 class_name GalaxyVisual
 extends RefCounted
 
-# How a modelled galaxy is drawn, at every distance, from its model alone: the glow
+# How a modelled galaxy is drawn, at every distance, from its light model: the glow
 # (galaxy_glow.gdshader) integrates the light of its disc and spheroid along each
 # ray; near the camera the star lattice (galaxy_stars.gdshader) draws the brighter
 # stars one by one from the same density; the tracers are an overlay. The owner
 # places `group` at the galaxy's centre relative to the camera (floating origin).
 
 const GLOW_SHADER := preload("res://shaders/galaxy/galaxy_glow.gdshader")
+const GLOW_RING_SHADER := preload("res://shaders/galaxy/galaxy_glow_ring.gdshader")
 const GLOW_MAP_SHADER := preload("res://shaders/galaxy/galaxy_glow_map.gdshader")
 const GLOW_GRID_SHADER := preload("res://shaders/galaxy/galaxy_glow_grid.gdshader")
 const GLOW_INSIDE_SHADER := preload("res://shaders/galaxy/galaxy_glow_inside.gdshader")
@@ -148,6 +149,7 @@ var adaptation := 1.0
 var adapt_enabled := true
 var res_override := -1.0
 var show_tracers := true
+var photo := 0.0
 var show_stars := true
 var show_glow := true
 ## The real stars around the Sun (GalNeighbourhood), for the Milky Way when the asset is
@@ -361,6 +363,51 @@ const SPHERE_CORE := 0.5
 func _is_map_galaxy() -> bool:
 	return not disc_map.is_empty() and rings.is_empty() and dust.is_empty() and sphere_tab.is_empty() and spiral.is_empty()
 
+# Photographic contrast, relative exposure, blue response and residual halo.
+# Display parameters only, independent of the population model and exposure slider.
+const SURVEY := {
+	"m51": Vector4(2.2, 0.30, 1.03, 0.09), "ngc5195": Vector4(2.2, 0.64, 1.0, 0.22),
+	"m31": Vector4(2.5, 0.92, 1.02, 0.11), "m33": Vector4(2.4, 0.95, 1.08, 0.3),
+	"lmc": Vector4(2.6, 1.8, 1.06, 0.035), "smc": Vector4(2.3, 1.8, 1.08, 0.045),
+}
+
+# M32 and NGC 205, McConnachie (2012), tables 1 and 3. The apparent
+# separation constrains their position on the sky much better than their depth.
+const M31_SATELLITES := [
+	{"ra": 10.67417, "dec": 40.86528, "pa": 159.0, "re": 0.110, "q": 0.75, "mv": -16.4},
+	{"ra": 10.09208, "dec": 41.68528, "pa": 28.0, "re": 0.590, "q": 0.57, "mv": -16.5},
+]
+
+func _bind_satellites(host: Dictionary) -> void:
+	var centres := PackedVector4Array()
+	var axes := PackedVector4Array()
+	for sat in M31_SATELLITES:
+		var frame := GalLandmarks.relative_frame(host, sat.merged({"i": 0.0, "d": host.d}))
+		var p: Vector3 = frame[0]
+		var a: float = sat.re
+		var b: float = a * sat.q
+		var axis := (frame[1] as Basis).x * sqrt(a * a - b * b)
+		centres.append(Vector4(p.x, p.y, p.z, GalNeighbourhood.l_vis(sat.mv) / PI))
+		axes.append(Vector4(axis.x, axis.y, axis.z, b * b))
+	glow_mat.set_shader_parameter("uSatellites", true)
+	glow_mat.set_shader_parameter("uCentres", centres)
+	glow_mat.set_shader_parameter("uAxes", axes)
+
+func _bind_survey() -> void:
+	if not SURVEY.has(_model_key): return
+	var file := FileAccess.open("res://assets/galaxy/%s.bin" % _model_key, FileAccess.READ)
+	if file == null: return
+	var n := file.get_32()
+	var half_size := file.get_float()
+	if n < 1 or n > 2048 or not is_finite(half_size) or half_size <= 0.0: return
+	var data := file.get_buffer(file.get_length() - 8).decompress(4 * n * n, FileAccess.COMPRESSION_DEFLATE)
+	if data.size() != 4 * n * n: return
+	var img := Image.create_from_data(n, n, false, Image.FORMAT_RGBA8, data)
+	img.generate_mipmaps()
+	glow_mat.set_shader_parameter("uSurvey", ImageTexture.create_from_image(img))
+	glow_mat.set_shader_parameter("uSurveyHalf", half_size)
+	glow_mat.set_shader_parameter("uResponse", SURVEY[_model_key])
+
 func _build_glow(model: Dictionary) -> void:
 	var ext: float = model.get("extent", 30.0)
 	sphere_r = GalModels.sphere_reach(model)
@@ -369,8 +416,13 @@ func _build_glow(model: Dictionary) -> void:
 	box.size = Vector3(ext, h, ext) * 2.0
 	glow_mat = ShaderMaterial.new()
 	var local := String(model.key) == "milky_way" and GalNeighbourhood.available() and GalLocalDust.available()
-	glow_mat.shader = GLOW_LOCAL_SHADER if local else (GLOW_MAP_SHADER if _is_map_galaxy() else GLOW_SHADER)
+	if local: glow_mat.shader = GLOW_LOCAL_SHADER
+	elif _is_map_galaxy(): glow_mat.shader = GLOW_MAP_SHADER
+	elif not rings.is_empty(): glow_mat.shader = GLOW_RING_SHADER
+	else: glow_mat.shader = GLOW_SHADER
 	_light_uniforms(model, glow_mat)
+	_bind_survey()
+	if _model_key == "m31": _bind_satellites(model.sky)
 	_glow_box = Vector3(ext, h, ext)
 	glow_mat.set_shader_parameter("uBox", _glow_box)
 	glow_mat.set_shader_parameter("uSphereR", sphere_r)
@@ -481,13 +533,17 @@ func update(cam_local: DVec3, t_myr: float, tr: GalTracers, ahead: float, fov_ra
 	if not show_stars: res = 0.0
 	if res_override >= 0.0: res = res_override
 	glow_mat.set_shader_parameter("uCamLocal", cl)
+	var imaging := photo * smoothstep(0.4, 4.0, cl.length())
+	glow_mat.set_shader_parameter("uPhoto", imaging)
 	glow_mat.set_shader_parameter("uGain", gain / (4.0 * PI))
 	var sampled_h := glow_h if glow_h > 0.0 and glow.layers == RenderPipeline.GALAXY_GLOW_LAYER else viewport_h
 	glow_mat.set_shader_parameter("uPix", 2.0 * tan(fov_rad * 0.5) / maxf(sampled_h, 1.0))
 	if hii != null:
 		hii.visible = show_hii and (show_glow or not hii_with_glow)
 		hii_mat.set_shader_parameter("uCamLocal", cl)
-		hii_mat.set_shader_parameter("uGain", gain / (4.0 * PI))
+		# The survey already includes the bright associations in its red channel.
+		var weight := imaging * smoothstep(0.25, 1.4, absf(cl.y)) * smoothstep(0.035, 0.18, absf(cl.normalized().y))
+		hii_mat.set_shader_parameter("uGain", gain * lerpf(1.0, 0.012, weight) / (4.0 * PI))
 		hii_mat.set_shader_parameter("uPix", pix)
 	glow_mat.set_shader_parameter("uRes", res)
 	if show_stars and res > 0.0: _place_lattice(cam_local, t_myr, gain, pix_sr)
@@ -497,7 +553,8 @@ func update(cam_local: DVec3, t_myr: float, tr: GalTracers, ahead: float, fov_ra
 	if tracers != null:
 		var fade := clampf((view_r - 0.5) / 1.5, 0.0, 1.0)
 		tracers.visible = show_tracers and fade > 0.0
-		tracer_mat.set_shader_parameter("uOpacity", fade)
+		tracer_mat.set_shader_parameter("uOpacity", fade * lerpf(1.0, 0.08, photo))
+		tracer_mat.set_shader_parameter("uSize", lerpf(3.0, 1.6, photo))
 		# Panning the camera leaves the galaxy-local marker positions unchanged.
 		if tracers.visible and tr != null and (
 				tr.steps != _tracer_uploaded_step or ahead != _tracer_uploaded_ahead):
@@ -1122,6 +1179,8 @@ func _sync_glow_shader(cam_local: Vector3) -> void:
 		want = GLOW_GRID_SHADER if outside else GLOW_INSIDE_SHADER
 	elif is_map:
 		want = GLOW_MAP_SHADER
+	elif not rings.is_empty():
+		want = GLOW_RING_SHADER
 	else:
 		want = GLOW_SHADER
 	if glow_mat.shader != want:

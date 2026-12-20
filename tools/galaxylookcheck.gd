@@ -126,6 +126,36 @@ func pin(v: GalaxyVisual, exposure: float) -> void:
 	stage.galaxy._adapted = true
 	v.adapt_enabled = false
 
+# Test the default photographic rendering, then switch through the same control
+# as the observer. The numerical comparisons below measure population light in V.
+func photo_mode(key: String) -> void:
+	var g: GalaxyScene = stage.galaxy
+	g.frame("whole")
+	var v := g.visual
+	var visuals := [v]
+	for nb in g.neighbours: visuals.append(nb.visual)
+	for viz: GalaxyVisual in visuals:
+		if GalaxyVisual.SURVEY.has(viz._model_key):
+			var tex = viz.glow_mat.get_shader_parameter("uSurvey")
+			check(viz._model_key + ": deprojected survey has a mip chain", tex is ImageTexture and tex.get_image().has_mipmaps())
+		if viz._model_key == "m31":
+			var centres = viz.glow_mat.get_shader_parameter("uCentres")
+			check("M32 and M110 have separate light profiles", centres is PackedVector4Array and centres.size() == 2
+				and centres[0].w > 0.0 and centres[1].w > 0.0 and centres[0] != centres[1])
+	var first := await hdr()
+	save(first, "photo-" + key)
+	check(key + ": visible photography is on by default", g.photographic and v.photo == 1.0 and stage.pipe.postfx.galaxy_photo == 1.0)
+	if key == "gal_m51":
+		stage.set_band(0)
+		await settle()
+		check("photographic colour stays out of other bands", g.photographic and v.photo == 0.0 and stage.pipe.postfx.galaxy_photo == 0.0)
+		stage.set_band(Spectrum.VISIBLE_BAND)
+	stage._on_galaxy_action("layer", "photo")
+	var plain := await hdr()
+	var delta := glow_error(first, plain)
+	check("%s: Photo changes the frame (%.3f) and turns off for photometry" % [key, delta],
+		is_finite(delta) and delta > 0.02 and v.photo == 0.0 and stage.pipe.postfx.galaxy_photo == 0.0)
+
 func _ready() -> void:
 	if DisplayServer.get_name() == "headless":
 		printerr("GALAXYLOOKCHECK requires graphical rendering")
@@ -162,6 +192,7 @@ func _ready() -> void:
 	check("the scene is up with its tracers", stage.galaxy.active and v != null and stage.galaxy.tracers != null)
 	if v != null:
 		await views(v)
+		await photo_mode("milky_way")
 		await profile(v)
 		await through_dust(v, "edge")
 		v.local_dust_enabled = false
@@ -508,6 +539,8 @@ func type_dust(preset: String, framing := "whole") -> void:
 	stage.state.paused = true
 	var g = stage.galaxy
 	var v: GalaxyVisual = g.visual
+	if framing == "whole": await photo_mode(preset)
+	else: stage._on_galaxy_action("layer", "photo")
 	g.frame(framing)
 	var label := preset if framing == "whole" else preset + " " + framing
 	# The galaxy's glow alone: its companions and H II regions are not in the CPU's integral.

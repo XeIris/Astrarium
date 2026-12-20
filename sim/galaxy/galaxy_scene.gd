@@ -17,6 +17,15 @@ const RATES := [0.0, 0.1, 1.0, 5.0, 20.0, 100.0, 1000.0]
 
 var stage
 var active := false
+var photographic := true
+
+# A longer lens keeps the galaxies close to parallel projection, especially M51's
+# companion 35 kpc behind it. Other framings retain the wide angle for flying inside.
+const PORTRAITS := {
+	"m51": [460.0, 2.5], "m104": [100.0, 9.0], "m87": [70.0, 50.0],
+	"m31": [126.0, 32.0], "m33": [48.0, 22.0], "lmc": [18.0, 39.0], "smc": [13.0, 37.0],
+}
+
 var key := ""
 var preset: Dictionary = {}
 var model: Dictionary = {}
@@ -93,6 +102,7 @@ static func request_error(req, model: Dictionary) -> String:
 func enter(k: String) -> void:
 	if active: leave()
 	active = true
+	photographic = true
 	key = k
 	preset = GalModels.PRESETS[k]
 	model = GalModels.build(String(preset.model), int(stage._cmd.get("seed", 1)))
@@ -283,6 +293,8 @@ func _adopt() -> void:
 func leave() -> void:
 	if not active: return
 	stage.pipe.set_galaxy_glow(false)
+	stage.pipe.postfx.galaxy_photo = 0.0
+	stage.cam_fov = 50.0
 	if _task >= 0:
 		_task_cancel[0] = true
 		WorkerThreadPool.wait_for_task_completion(_task)
@@ -431,17 +443,24 @@ func _advance_encounter(dt: float) -> float:
 
 ## Per frame, after the camera: place and update the drawing.
 func update(dt: float) -> void:
-	if active and enc_visual != null:
+	if not active: return
+	var photo := 1.0 if photographic and stage.pipe.postfx.band == Spectrum.VISIBLE_BAND else 0.0
+	if visual != null:
+		photo *= smoothstep(0.4, 4.0, stage.cam.radius)
+		visual.photo = photo
+	stage.pipe.postfx.galaxy_photo = photo
+	if enc_visual != null:
 		if not _enc_pending_draw.is_empty():
 			enc_visual.upload_snapshot(_enc_pending_draw)
 			_enc_pending_draw = PackedByteArray()
+		enc_visual.mat.set_shader_parameter("uPhoto", photo > 0.0)
 		enc_visual.update(stage.cam_pos, deg_to_rad(stage.cam_fov), float(stage.pipe.render_size.y), SkyModel.star_gain())
 		_hud_acc += dt
 		if _hud_acc >= 0.25:
 			_hud_acc = 0.0
 			sync_hud()
 		return
-	if not active or visual == null: return
+	if visual == null: return
 	var pipe: RenderPipeline = stage.pipe
 	pipe.set_galaxy_glow(visual.show_glow and visual.glow.layers == RenderPipeline.GALAXY_GLOW_LAYER)
 	var glow_h := float(pipe.galaxy_glow_size().y)
@@ -460,9 +479,13 @@ func update(dt: float) -> void:
 	visual.update(cam_pos, t_myr, tracers, ahead, deg_to_rad(stage.cam_fov), float(pipe.render_size.y), SkyModel.star_gain(), stage.cam.radius, glow_h)
 	_update_neighbours(cam_pos, glow_h)
 	if _objects_mat != null:
-		_objects.visible = visual.show_stars and visual.show_catalogue
+		var cluster_view := CLUSTERS.has(model.key)
+		_objects.visible = visual.show_stars and visual.show_catalogue and (not cluster_view or photo > 0.0)
 		_objects_mat.set_shader_parameter("uSunRel", DVec3.new().rel_v3(cam_pos))
-		_objects_mat.set_shader_parameter("uFarW", 1.0)
+		var weight := photo if cluster_view else 1.0
+		# The short exposure on the jet leaves only the brightest clusters visible.
+		if model.key == "m87": weight *= lerpf(0.065, 1.0, smoothstep(12.0, 40.0, cam_pos.length()))
+		_objects_mat.set_shader_parameter("uFarW", weight)
 		_objects_mat.set_shader_parameter("uGain", visual.last_gain)
 		_objects_mat.set_shader_parameter("uPixSr", visual.last_pix_sr)
 	_place_labels(cam_pos)
@@ -481,6 +504,7 @@ func frame(kind: String) -> void:
 	follow_sun = kind == "sun" and visual != null and visual.has_sun
 	if kind == "sun" and not follow_sun: kind = "whole"
 	landmark = ""
+	stage.cam_fov = 50.0
 	match kind:
 		"whole":
 			cam.target.set_v(0, 0, 0)
@@ -494,7 +518,7 @@ func frame(kind: String) -> void:
 			if side != Vector3.ZERO:
 				cam.theta = acos(clampf(side.y, -1.0, 1.0))
 				cam.phi = atan2(side.z, side.x)
-			stage.jump_cam_radius(float(preset.get("camRadius", 60.0)))
+			_frame_portrait(String(model.key), float(preset.get("camRadius", 60.0)))
 		"face":
 			cam.target.set_v(0, 0, 0)
 			cam.theta = 0.03
@@ -517,6 +541,11 @@ func frame(kind: String) -> void:
 			stage.jump_cam_radius(8.0)
 	stage.update_orbit_cam()
 
+func _frame_portrait(id: String, distance: float) -> void:
+	var lens: Array = PORTRAITS.get(id, [distance, 50.0])
+	stage.cam_fov = lens[1]
+	stage.jump_cam_radius(lens[0])
+
 ## Fly to a landmark and show its card: the Sun is the "sun" framing; anything else is a
 ## glide to where it is now, at its own viewing distance.
 func fly(id: String) -> void:
@@ -530,7 +559,7 @@ func fly(id: String) -> void:
 		_adapted = false
 		var p := GalLandmarks.position(lm, model, t_myr)
 		stage.glide_target_to(DVec3.from_v3(p))
-		stage.jump_cam_radius(float(lm.view[0]))
+		_frame_portrait(id, float(lm.view[0]))
 		stage.cam.theta = float(lm.view[1])
 		if lm.at == "sky":
 			# From the Sun's side, as we see it.
@@ -563,6 +592,10 @@ func _build_landmarks() -> void:
 	hud.set_prose("galCard", "")
 	_build_objects()
 
+# Hubble counts (heic0815f, NASA Messier 104). The radii and luminosity
+# distributions illustrate the halo, not a catalogue of individual clusters.
+const CLUSTERS := {"m87": [13000, 18.0], "m104": [2000, 9.0]}
+
 ## Compact landmarks with a measured V drawn as one point of that light each, by the
 ## real stars' shader, in the galaxy's own frame. Their colour is the old spheroid's.
 var _objects: MeshInstance3D = null
@@ -583,6 +616,19 @@ func _build_objects() -> void:
 		var d_pc := (p - sun).length() * 1000.0
 		custom.append_array([c.r, c.g, c.b, GalNeighbourhood.l_vis(float(lm.v) - 5.0 * log(d_pc / 10.0) / log(10.0))])
 		sets.append_array([1.0, 0.0, 0.0, 0.0])
+	if CLUSTERS.has(model.key):
+		var spec: Array = CLUSTERS[model.key]
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 1947
+		for i in int(spec[0]):
+			var y := rng.randf_range(-1.0, 1.0)
+			var xz := Vector2.from_angle(rng.randf() * TAU) * sqrt(1.0 - y * y)
+			var r := float(spec[1]) * exp(clampf(rng.randfn(0.0, 0.95), -3.5, 2.0))
+			pos.append(Vector3(xz.x, y, xz.y) * r)
+			var colour := c.lerp(Color(0.7, 0.97, 1.5), rng.randf())
+			var lv := GalNeighbourhood.l_vis(clampf(rng.randfn(-7.4, 1.2), -11.0, -3.0))
+			custom.append_array([colour.r, colour.g, colour.b, lv])
+			sets.append_array([1.0, 0.0, 0.0, 0.0])
 	if pos.is_empty(): return
 	var arr := []
 	arr.resize(Mesh.ARRAY_MAX)
@@ -634,6 +680,7 @@ func _update_neighbours(cam_pos: DVec3, glow_h: float) -> void:
 		v.group.position = rel
 		v.group.basis = b
 		var cl := b.inverse() * -rel
+		v.photo = visual.photo
 		v.exposure = visual.exposure
 		v.adaptation = visual.adaptation
 		v.show_glow = visual.show_glow and not nb.get("hide", false)
@@ -744,6 +791,7 @@ func sync_hud() -> void:
 	hud.set_text("galDist", fmt_kpc(stage.cam.radius))
 	for r in RATES:
 		hud.set_active("[data-gal-rate=%s]" % str(r), absf(asked - float(r)) < 1e-9 or (float(r) == 0.0 and stage.state.paused))
+	hud.set_active("galPhoto", photographic)
 	if visual != null:
 		hud.set_active("galShowTracers", visual.show_tracers)
 		hud.set_active("galShowStars", visual.show_stars)

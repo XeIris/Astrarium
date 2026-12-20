@@ -254,6 +254,86 @@ The exposure slider multiplies that.
   pixel's solid angle; the check compares flux, not pixel sums. Comparing pixel sums
   reads 0.72 for a 50° frame, and this is why.
 
+## Visible-light photography
+
+**Photo** in the Galaxies panel starts on. **Whole** uses a longer lens for
+the Whirlpool and Sombrero. In particular, the projected separation of NGC 5195
+depends on the camera distance because the two galaxies are tens of kpc apart
+along the sightline. The Local Group landmarks have individual framings too.
+Switch Photo off (`galhide=photo` at startup) for the population light used in
+the quantitative checks here. The effect fades on the way into a galaxy and
+is disabled outside the visible band. The dynamics, masses, light integrals
+used for photometry and positions of the tracers are independent of the switch.
+
+### What a photograph contributes
+
+For M51, NGC 5195, M31, M33 and the Magellanic Clouds, the
+[source images and credits](../../THIRD_PARTY.md#optical-survey-fields)
+describe a single view in each team's chosen filters and display colours.
+They constrain the appearance of arm ridges, dark lanes and bright associations.
+Recovering a unique three-dimensional emissivity or dust distribution from
+such a picture is impossible. In particular, this pass does not solve for
+scattered light as a full radiative transfer calculation with
+[SKIRT](https://skirt.ugent.be/dustpedia/) would.
+
+`tools/build_galaxy_detail.py` registers the published fields by hand using
+the centre, image scale, north angle and the model's position angle and
+inclination. The Clouds have approximate centres and orientations. For a cell
+at (x,z) kpc, project z to z cos i, then rotate the pair into the JPEG with
+the difference between image north and position angle. The two nuclei in the
+Whirlpool have separate fields and the companion is masked out of the primary.
+M31's two bright satellites are removed before deprojection. Their separate
+elliptical Plummer profiles use the positions, V magnitudes, projected
+half-light radii, ellipticities and position angles in
+[McConnachie (2012)](https://arxiv.org/abs/1204.1562). For this illustration
+both lie at M31's distance. Their actual line-of-sight separations are uncertain.
+Outside the usable images the fields taper down, with a seeded, correlated
+extension around each Cloud.
+
+Each binary starts with a little-endian uint32 side length and float32 half-width
+in kpc, then a zlib stream of RGBA8 samples. The channels store log brightness
+relative to the local annular mean, log blue/red, red excess above the local
+continuum and a coverage weight. The red excess helps place bright nebulae but
+has no calibrated Hα units. Galactic foreground stars can leave residuals.
+
+`gal_photo.gdshaderinc` samples this field at the ray's crossing of the
+galaxy plane. A mip level follows the pixel footprint and foreshortening.
+Weight falls near the plane and at grazing incidence. The measured structure
+is static in the galaxy frame. It follows the camera projection and cannot
+predict which side of the disc contains a particular cloud. The model still
+sets the radial light profile. M51's photographic contrast limits opaque CO
+lanes and reduces the separate H II points where the image already contains them.
+The final display uses a common inverse hyperbolic sine stretch of luminance,
+following [Lupton et al. (2004)](https://arxiv.org/abs/astro-ph/0312483),
+with less bloom to retain the colours close to a bright nucleus.
+
+### Views constructed from the model
+
+* **Milky Way.** There is no external photograph. Compare the bar and
+  spiral pattern with [the Spitzer illustration](https://www.jpl.nasa.gov/images/pia10748-our-milky-way-gets-a-makeover-artist-concept/).
+  The renderer follows the rotating bar and maser ridges below, using the
+  turbulent field to break up the blue arms and light up red associations.
+* **M104.** Compare [the Hubble mosaic](https://esahubble.org/images/opo0328a/)
+  with the [De Looze et al. dust model](https://arxiv.org/abs/1109.0212).
+  A dedicated shader takes 64 samples each through disc and bulge to resolve
+  the narrow foreground lane. Photography emphasises the near side of the ring.
+* **M87.** Compare [the Hubble jet](https://esahubble.org/images/heic2411b/).
+  The approaching optical jet is a tapered line with knots in the galaxy frame.
+  Its inclination of about 17° follows [Walker et al. (2018)](https://www.aoc.nrao.edu/~cwalker/M87/Walker_etal_2018_M87_ApJ_855_128.pdf),
+  and its projected extent of about 1.5 kpc follows [ESO](https://www.eso.org/public/images/m87-bluejet/).
+  For the jet close-up, the display gain falls with projected radius to
+  approximate the sky-subtracted appearance of the Hubble image. The
+  ridge, knot intensities and compact nuclear light are illustrative.
+  The halo counts for [M87](https://esahubble.org/images/heic0815f/) and
+  [M104](https://science.nasa.gov/mission/hubble/science/explore-the-night-sky/hubble-messier-catalog/messier-104/)
+  set the sizes of seeded populations of globular clusters. Positions,
+  luminosities and colours are samples, with no individual identification.
+* **Encounters.** The same moving particles supply a diffuse component and a
+  narrow one. Disc stars get a bluer response and bulge stars a warmer one.
+  The [Antennae field](https://www.eso.org/public/images/eso1137f/) gives
+  context for the tidal tails. The calculation below models orbital evolution
+  and cannot predict the sites or colours of individual starbursts.
+
 ## The bar, the arms and the dust (phase 2a)
 
 ### Two rotating patterns

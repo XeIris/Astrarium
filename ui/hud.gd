@@ -1305,9 +1305,10 @@ func _build_galaxy(b: Node) -> void:
 		B(rg, "Toggle", r[1], "[data-gal-rate=%s]" % str(r[0]), r[2]).pressed.connect(func(): galaxy_action.emit("rate", r[0]))
 	m(L(s, "View", ROW_LABEL), 0.0, 4.0)
 	var vg := grid(s, [1.0, 1.0, 1.0], 4.0, 4.0, 0.0, 8.0)
-	for f in [["whole", "Whole", "The galaxy from 60 kpc"], ["face", "Face-on", "From above the north galactic pole"], ["edge", "Edge-on", "In the plane"],
+	for f in [["whole", "Whole", "Frame the entire galaxy"], ["face", "Face-on", "From above the north galactic pole"], ["edge", "Edge-on", "In the plane"],
 			["sun", "The Sun", "From the Sun, following it round the Galaxy: the real stars of our sky, measured by Gaia and Hipparcos, joined to the model"], ["centre", "Centre", "The inner galaxy and the bulge"]]:
 		B(vg, "Toggle", f[1], "[data-gal-frame=%s]" % f[0], f[2]).pressed.connect(func(): galaxy_action.emit("frame", f[0]))
+	B(vg, "Toggle", "Photo", "galPhoto", "Photographic stretch and survey detail in visible light. Turn off to see the underlying model.").pressed.connect(func(): galaxy_action.emit("layer", "photo"))
 	# Filled by GalaxyScene with its model's landmarks; a pressed one flies there and
 	# shows its card below.
 	m(L(s, "Landmarks", ROW_LABEL), 0.0, 4.0)

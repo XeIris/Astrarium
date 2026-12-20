@@ -21,9 +21,11 @@ uniform float uSigma[8];
 // The glow's: pixel value per L☉ kpc⁻² sr⁻¹ over 4π.
 uniform float uGain = 1.0;
 uniform float uPix = 1e-3;
+uniform bool uPhoto = false;
 
 varying vec3 vCol;
 varying vec2 vUV;
+varying float vCore;
 
 void vertex() {
 	int i = VERTEX_ID / 4;
@@ -35,6 +37,16 @@ void vertex() {
 	float dist = max(length(rel), 1e-6);
 	float s = max(uSigma[g], MIN_PX * uPix * dist);
 	vCol = uLight[g].rgb * uGain / (6.2831853 * s * s * HELD);
+	// A diffuse population carries the faint tidal tails between sparsely
+	// sampled stars. Concentrate the remaining light in a narrower kernel.
+	vCore = 1.0;
+	if (uPhoto) {
+		bool young = g < 4;
+		float blur = young ? 2.2 : 1.3;
+		vCol *= (young ? vec3(0.71, 1.04, 1.82) : vec3(1.15, 0.97, 0.86)) / (blur * blur);
+		vCore = min(blur * 1.45, blur * s / (MIN_PX * uPix * dist));
+		s *= blur;
+	}
 	vUV = corner * EXTENT;
 	vec4 view = VIEW_MATRIX * vec4(rel, 1.0);
 	view.xy += corner * EXTENT * s;
@@ -43,5 +55,11 @@ void vertex() {
 
 void fragment() {
 	if (is_temp_pass(CAMERA_VISIBLE_LAYERS)) discard;
-	ALBEDO = vCol * exp(-0.5 * dot(vUV, vUV));
+	float r = -0.5 * dot(vUV, vUV);
+	float weight = exp(r);
+	if (uPhoto) {
+		float k = vCore * vCore;
+		weight = mix(weight, HELD * k * exp(r * k), 0.32);
+	}
+	ALBEDO = vCol * weight;
 }

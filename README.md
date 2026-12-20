@@ -213,6 +213,8 @@ and its `SIM` console handle:
 | `flightclouds=full\|fast` | override Settings › Rendering › Local clouds for one run on Forward+. Performance halves cloud sampling on each axis in flight and on foot. |
 | `settings=default` | ignore the Settings and key bindings saved in `user://` and save none there (checks use it); `metalfx=` and `flightclouds=` still apply |
 | `band=5` | imaging band 0–6 |
+| `mode=sandbox preset=gal_m51 galframe=whole` | the Whirlpool in [visible-light photography](docs/physics/galaxies.md#visible-light-photography). Toggle **Photo** in the Galaxy panel or start with `galhide=photo` to compare with the population model. |
+| `mode=sandbox preset=gal_milkyway gallandmark=m31` | fly to Andromeda. Other galaxy destinations include `m33`, `lmc` and `smc`. |
 | `focus=Earth`, `truescale=1`, `cammode=surface`, `localtime=noon` | camera and view |
 | `frames=60 dt=0.0166 out=/abs/shot.png [hud=0] [shot3d=1]` | run N fixed steps, save a screenshot, quit |
 | `program=ascent` | with `mode=flight`, start an autopilot program on the vehicle before the shot |

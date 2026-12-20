@@ -2790,11 +2790,12 @@ func _on_galaxy_action(action: String, arg) -> void:
 		"landmark": galaxy.fly(String(arg))
 		"layer":
 			var v := galaxy.visual
-			if v == null: return
+			if v == null and arg != "photo": return
 			match String(arg):
 				"tracers": v.show_tracers = not v.show_tracers
 				"stars": v.show_stars = not v.show_stars
 				"glow": v.show_glow = not v.show_glow
+				"photo": galaxy.photographic = not galaxy.photographic
 			galaxy.sync_hud()
 
 func _on_climate_reset() -> void:
@@ -3771,7 +3772,7 @@ func _shot_tick() -> void:
 			# `gallandmark=<id>` flies to a landmark (GalLandmarks) and shows its card.
 			if _cmd.has("gallandmark"): galaxy.fly(String(_cmd.gallandmark))
 			if _cmd.has("galrate"): galaxy.set_rate(float(_cmd.galrate))
-			# `galhide=tracers,stars,glow` leaves layers out of an evidence frame.
+			# `galhide=tracers,stars,glow,photo` leaves layers out of an evidence frame.
 			for l in String(_cmd.get("galhide", "")).split(",", false): _on_galaxy_action("layer", l)
 			if _cmd.has("galexposure"): _on_slider("galExposure", U.log10(float(_cmd.galexposure)))
 			if _cmd.has("galt") and galaxy.tracers != null:
