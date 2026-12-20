@@ -25,26 +25,17 @@ asks of a redistributor.
 | The dust around the Sun in 3D | `assets/galaxy/local_dust.bin`, built by `tools/build_local_dust.py` | **[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)** (Zenodo record licence, read 2026-11-13). **Credit: Edenhofer, Zucker, Frank, Saydjari, Speagle, Finkbeiner & Enßlin (2024), A&A 685, A82**, "A parsec-scale Galactic 3D dust map out to 1.25 kpc from the Sun", data release [10.5281/zenodo.10658339](https://doi.org/10.5281/zenodo.10658339) v1.0.2, file `mean_and_std_healpix.fits` (md5 `10c823a5fcf81b47b6e15530bcdf54dc`). Changed: the posterior mean only, averaged from NSIDE 256 HEALPix onto 1440 × 458 cells even in l and sin b and from 516 radii onto 8 shells (each keeping its integral), the inner 69 pc integral added as a ninth shell, and each density stored as a logarithmic byte. Its units are E of Zhang, Green & Rix (2023), taken to A_V with their extinction curve ([10.5281/zenodo.7811871](https://doi.org/10.5281/zenodo.7811871), CC BY 4.0). sha256 `c3cc0b1cd42a69e7d1c9690ab051a45a7e37b51c6ee761fc939d7ee21a41f1de` as written by CPython's zlib; its header and payload, whatever zlib deflates them, sha256 `78077b9b9500b573620b0fcd1577c6633867d49038eeab039d50b4aae22e73cc`. Also `assets/galaxy/local_dust_grid.bin`, built by `tools/build_local_dust_grid.py` from the same file and under the same terms. Changed: the posterior mean averaged onto cubes in the Sun's galactic frame, 12.5 pc over a box 2.5 × 1 × 2.5 kpc and 2.5 pc within 200 pc of the Sun (100 pc vertically), each the mean of 8 points, stored as a logarithmic byte; sha256 `a6f76e560b19739e64b2d25e0c82764baf45a51ed4d4b4f018f7534bd5db4436` with CPython's zlib, content `cb7b5dd0bc663434cc19986663282c93307bb9d600f7c94f98007ae39e446409` |
 | Copernicus DEM GLO-30 | `assets/sites/*.terrain`, built by `tools/build_site_terrain.py` | Free to use and redistribute with this notice: produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved ([Copernicus DEM](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM)) |
 
-## Optical survey fields
+## Galaxy reference images
 
-The six files below in `assets/galaxy/` are derived from images under
-[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). See the usage terms for
-[ESA/Hubble](https://esahubble.org/copyright/) and [ESO](https://www.eso.org/public/copyright/).
-The changes include cropping, deprojection, filtering, masking, extraction of
-relative contrast and colour indices, and synthetic extensions of the Clouds.
-Please retain the credits and licence with the data.
+These published views are visual references for the
+[galaxy renderer](docs/physics/galaxies.md#visible-light-photography).
+They are external to the game and retain their publishers’ terms.
 
-| Output | Publication JPEG to save locally | Source and credit |
-|---|---|---|
-| `m51.bin`, `ngc5195.bin` | [m51.jpg](https://cdn.esahubble.org/archives/images/publicationjpg/heic0506a.jpg) | [Whirlpool](https://esahubble.org/images/heic0506a/) · NASA, ESA, S. Beckwith (STScI), and The Hubble Heritage Team (STScI/AURA) |
-| `m31.bin` | [m31.jpg](https://cdn.esahubble.org/archives/images/publicationjpg/heic1112f.jpg) | [Andromeda](https://esahubble.org/images/heic1112f/) · ESA/Hubble & Digitized Sky Survey 2. Acknowledgment to Davide De Martin (ESA/Hubble) |
-| `m33.bin` | [m33.jpg](https://cdn.eso.org/images/publicationjpg/eso1424a.jpg) | [Triangulum](https://www.eso.org/public/images/eso1424a/) · ESO |
-| `lmc.bin` | [large.jpg](https://upload.wikimedia.org/wikipedia/commons/e/e6/LMC_full_color_%28Large_Magellanic_Cloud%29.jpg) | [Large Magellanic Cloud](https://commons.wikimedia.org/wiki/File:LMC_full_color_%28Large_Magellanic_Cloud%29.jpg) · Harel Boren, 2024 |
-| `smc.bin` | [smc.jpg](https://cdn.eso.org/images/publicationjpg/eso1008b.jpg) | [Small Magellanic Cloud](https://www.eso.org/public/images/eso1008b/) · ESO/Digitized Sky Survey 2. Acknowledgements to Davide De Martin |
-
-Rebuild with `python3 tools/build_galaxy_detail.py /path/to/jpegs` using NumPy,
-SciPy and Pillow. The builder checks the SHA-256 of each input because registration
-depends on the exact crop. See [the imaging model](docs/physics/galaxies.md#visible-light-photography).
+- [Whirlpool](https://esahubble.org/images/heic0506a/) · NASA, ESA, S. Beckwith (STScI), and The Hubble Heritage Team (STScI/AURA)
+- [Andromeda](https://esahubble.org/images/heic1112f/) · ESA/Hubble & Digitized Sky Survey 2. Acknowledgment to Davide De Martin (ESA/Hubble)
+- [Triangulum](https://www.eso.org/public/images/eso1424a/) · ESO
+- [Large Magellanic Cloud](https://commons.wikimedia.org/wiki/File:LMC_full_color_%28Large_Magellanic_Cloud%29.jpg) · Harel Boren, 2024
+- [Small Magellanic Cloud](https://www.eso.org/public/images/eso1008b/) · ESO/Digitized Sky Survey 2. Acknowledgements to Davide De Martin
 
 ## Public-domain and freely usable data
 

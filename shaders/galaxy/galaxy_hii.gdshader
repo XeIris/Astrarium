@@ -10,6 +10,9 @@ render_mode unshaded, blend_add, depth_draw_never, depth_test_disabled, cull_dis
 #include "res://shaders/common/temp_pass.gdshaderinc"
 #include "res://shaders/galaxy/gal_model.gdshaderinc"
 
+#define HII_ONLY
+#include "res://shaders/galaxy/gal_volume.gdshaderinc"
+
 const float MIN_PX = 0.7;
 // The quad spans ±2σ of the nebula, which holds erf(√2)² = 0.911 of its light and erf(√2 q)² of
 // the cluster's, q = σ_nebula/σ_cluster: each is scaled up to keep all of it. ±3σ would hold
@@ -48,9 +51,16 @@ float dust_to_camera(vec3 p, vec3 dir, float dist) {
 	float dt = t1 / float(N_DUST);
 	float tau = 0.0;
 	// The medium where the line of sight crosses the plane, as the glow draws it.
-	float m = abs(uCamLocal.y) > uISMLayer.y && abs(dir.y) > 1e-4 ? gal_ism_dust(gal_ism(p - dir * (p.y / dir.y), dist * uPix).x) : 1.0;
+	float m = uPhoto < 1.0 && abs(uCamLocal.y) > uISMLayer.y && abs(dir.y) > 1e-4 ? gal_ism_dust(gal_ism(p - dir * (p.y / dir.y), dist * uPix).x) : 1.0;
 	for (int i = 0; i < N_DUST; i++) {
-		tau += gal_dust(p + dir * ((float(i) + 0.5) * dt)) * m * dt;
+		vec3 q = p + dir * ((float(i) + 0.5) * dt);
+		float k = gal_dust(q);
+		float opacity = k * m;
+		if (uPhoto > 0.0 && k > 0.0) {
+			vec4 n = turbulence(q, max(dist * uPix, 0.42 * dt));
+			opacity = mix(opacity, whirlpool_dust(k, length(q.xz), n), uPhoto);
+		}
+		tau += opacity * dt;
 	}
 	return tau;
 }
@@ -65,8 +75,8 @@ void vertex() {
 	vQ = s / sc;
 	float held_n = pow(erf_pos(EXTENT * 0.70710678), 2.0);
 	float held_c = pow(erf_pos(EXTENT * vQ * 0.70710678), 2.0);
-	vStars = CUSTOM0.rgb * att * uGain / (6.2831853 * sc * sc * held_c);
-	vLines = CUSTOM2.rgb * att * uGain / (6.2831853 * s * s * held_n);
+	vStars = CUSTOM0.rgb * mix(1.0, 0.088, uPhoto) * att * uGain / (6.2831853 * sc * sc * held_c);
+	vLines = CUSTOM2.rgb * mix(vec3(1.0), vec3(0.83, 0.25, 0.32), uPhoto) * att * uGain / (6.2831853 * s * s * held_n);
 	vUV = CUSTOM1.xy * EXTENT;
 	vec4 view = MODELVIEW_MATRIX * vec4(c, 1.0);
 	// The quad's half-width in view units: kpc times the group's scale.

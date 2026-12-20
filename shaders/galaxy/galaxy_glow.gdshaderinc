@@ -47,6 +47,7 @@ vec3 cat_map(vec2 uv) {
 uniform float uThin = 1e9;
 
 #include "res://shaders/galaxy/gal_photo.gdshaderinc"
+#include "res://shaders/galaxy/gal_volume.gdshaderinc"
 
 #ifdef DUST_RING
 const int N_DISC = 64;
@@ -76,6 +77,12 @@ vec2 sphere_hit(vec3 o, vec3 d, float r) {
 	if (h < 0.0) return vec2(1.0, 0.0);
 	h = sqrt(h);
 	return vec2(-b - h, -b + h);
+}
+
+// On Metal, log(x + sqrt(x*x + 1)) loses all precision on long negative
+// sightlines through thin discs. Evaluate the positive half and use odd symmetry.
+float gal_asinh(float x) {
+	return sign(x) * asinh(abs(x));
 }
 
 // Light through a step of optical depth kd (V-band), using precomputed invExt = 1/uExt.
@@ -127,9 +134,9 @@ vec3 march_disc(vec3 o, vec3 d, float t0, float t1, float tc, float sc, float ji
 	const float r0 = 0.0;
 	const float w0 = 0.0;
 #endif
-	float u0 = asinh((tx - tc) / sc);
-	float u1 = asinh((t1 - tc) / sc);
-	float du_ref = (u1 - asinh((t0 - tc) / sc)) / float(N_DISC - N_NEAR);
+	float u0 = gal_asinh((tx - tc) / sc);
+	float u1 = gal_asinh((t1 - tc) / sc);
+	float du_ref = (u1 - gal_asinh((t0 - tc) / sc)) / float(N_DISC - N_NEAR);
 	float du = (u1 - u0) / float(N_DISC - N_NEAR - n_sh);
 	leg = vec4(t0, dn, tm, t1);
 	arc = vec4(tc, sc, u0, du);
@@ -325,14 +332,19 @@ vec3 march_disc(vec3 o, vec3 d, float t0, float t1, float tc, float sc, float ji
 		float kk = max(keep - wg, 0.0) * dk * ism_d + dg + rate;
 		float in_mask = step(uInner, t);
 		float near = (t < uRes ? faint : 1.0) * in_mask;
-		// An unresolved lane has both opaque and clear sightlines. Bound the
-		// photographic contrast of the broad CO envelope under the resolved structure.
-#ifdef MAP_DISC
-		if (uDustMap.x > 0.0) kk = mix(kk, min(kk, 2.0) * (1.0 - 0.9 * smoothstep(5.0, 8.0, R)), uPhoto);
-#endif
+		vec3 old = jd * near * uDiscCol;
+		vec3 young = jy * ism.y * in_mask * uYoungCol;
+		vec3 emit = old + young;
+		if (uPhoto > 0.0 && uMedium > 0 && ay < (uMedium == SMC ? 4.5 : 2.0)) {
+			float opacity = dk;
+			float footprint = max(uPix * t, 0.42 * ds);
+			vec3 detailed = medium_light(p, R, m, jd * near, jy * in_mask, footprint, old, young, opacity);
+			emit = mix(emit, detailed * in_mask, uPhoto);
+			if (dust) kk = mix(kk, max(keep - wg, 0.0) * opacity + dg + rate, uPhoto);
+		}
 		float kd = kk * ds;
 		vec3 att = even_step_kd(kd, invExt, trans);
-		acc += (jd * near * uDiscCol + jy * ism.y * in_mask * uYoungCol) * ds * att;
+		acc += emit * ds * att;
 		tau += kd;
 	}
 	tv[N_DISC] = min(tau, TAU_STORE_MAX);
@@ -341,8 +353,8 @@ vec3 march_disc(vec3 o, vec3 d, float t0, float t1, float tc, float sc, float ji
 
 vec3 march_sphere(vec3 o, vec3 d, float t0, float t1, float tc, float sc, float jit, float faint,
 		bool has_disc, mediump float tv[N_TAU], vec4 leg, vec4 arc, vec2 sh) {
-	float u0 = asinh((t0 - tc) / sc);
-	float u1 = asinh((t1 - tc) / sc);
+	float u0 = gal_asinh((t0 - tc) / sc);
+	float u1 = gal_asinh((t1 - tc) / sc);
 	float du = (u1 - u0) / float(N_SPHERE);
 	float tau_end = has_disc ? tv[N_DISC] : 0.0;
 	vec3 att_end = tau_end > 0.0 ? exp(-tau_end * uExt) : vec3(1.0);
@@ -398,7 +410,7 @@ vec3 march_sphere(vec3 o, vec3 d, float t0, float t1, float tc, float sc, float 
 				} else if (t < sh.x) {
 					x = float(N_NEAR) + (t - leg.z) * sh_scale;
 				} else {
-					x = float(N_NEAR) + sh.y + (asinh((t - arc.x) * inv_sc) - arc.z) * inv_du;
+					x = float(N_NEAR) + sh.y + (gal_asinh((t - arc.x) * inv_sc) - arc.z) * inv_du;
 				}
 				x = clamp(x, 0.0, float(N_DISC) - 1e-3);
 				int idx = int(x);
@@ -439,19 +451,19 @@ void fragment() {
 	hh ^= hh >> 16u;
 	float jit = float(hh >> 8u) * (1.0 / 16777216.0);
 	vec3 disc = vec3(0.0);
-	vec2 medium = vec2(1.0);
-	vec3 plane = vec3(0.0);
 	mediump float tv[N_TAU];
 	vec4 leg = vec4(1e30);
 	vec4 arc = vec4(0.0, 1.0, 0.0, 1.0);
 	vec2 sh = vec2(0.0);
 	vec2 tbx = box_hit(o, d, uBox);
 	tbx.x = max(tbx.x, 0.0);
-	// A spheroid alone (NGC 5195, M87) has nothing in the disc's layer to march.
-	bool disc_on = (uDisc.x > 0.0 || uDiscMap.x > 0.0 || uYoung.x > 0.0 || uSpiral.x > 0.0
+	bool extra_gas = uPhoto > 0.0 && (uMedium == SMC || uMedium == COMPANION);
+	bool disc_on = (extra_gas || uDisc.x > 0.0 || uDiscMap.x > 0.0 || uYoung.x > 0.0 || uSpiral.x > 0.0
 		|| uDust.x > 0.0 || uDustMap.x > 0.0 || uRing[0].z > 0.0) && tbx.y > tbx.x;
 	if (disc_on) {
 		float sc = max(min(uDisc.z, uThin), 0.005) / max(abs(d.y), 1e-4);
+		if (extra_gas) sc = (uMedium == SMC ? 0.44 : 0.12) / max(abs(d.y), 1e-4);
+		if (uPhoto > 0.0 && uMedium == ANDROMEDA) sc = 0.095 / max(abs(d.y), 1e-4);
 		float tc = clamp(-o.y / (abs(d.y) > 1e-6 ? d.y : 1e-6), tbx.x, tbx.y);
 #ifndef NO_ISM
 		bool outside = abs(o.y) > uISMLayer.y || any(greaterThan(abs(o), uBox));
@@ -463,13 +475,13 @@ void fragment() {
 			tc = tbx.x;
 		}
 #ifndef NO_ISM
-		vec2 ism = outside ? gal_ism(o + d * tc, tc * uPix) : vec2(1.0);
+		vec2 ism = outside && uPhoto < 1.0 ? gal_ism(o + d * tc, tc * uPix) : vec2(1.0);
 #else
 		const vec2 ism = vec2(1.0);
 #endif
-		medium = ism;
-		plane = o + d * tc;
-		disc = march_disc(o, d, tbx.x, tbx.y, tc, sc, jit, uFaint.x, ism, tv, leg, arc, sh);
+		// Bound grain where a grazing ray spans many clouds.
+		float offset = mix(jit, 0.5, 0.68 * uPhoto);
+		disc = march_disc(o, d, tbx.x, tbx.y, tc, sc, offset, uFaint.x, ism, tv, leg, arc, sh);
 	}
 	vec3 sph = vec3(0.0);
 	vec2 ts = sphere_hit(o, d, uSphereR);
@@ -482,24 +494,18 @@ void fragment() {
 	vec3 col = disc + sph * uSphereCol;
 	if (uPhoto > 0.0) {
 		vec3 imaged = col;
-		if (uSurveyHalf > 0.0) {
-			vec4 field = survey(o, d);
-			float y = dot(col, vec3(0.2126, 0.7152, 0.0722));
-			vec3 bands = mix(col, vec3(y), 0.85) * field.rgb;
-			float radial = length(cross(o, d)) / uSurveyHalf;
-			float halo = mix(1.0, uResponse.w, smoothstep(0.14, 0.85, radial));
-			imaged = mix(col * halo, bands, field.a) * uResponse.y * vec3(0.94, 1.0, uResponse.z);
-		} else if (uRing[0].z > 0.0) {
-			// A broad red filter retains the near-side lane against a pale bulge.
-			float ring = smoothstep(4.5, 6.0, length(plane.xz)) * (1.0 - smoothstep(9.0, 10.0, length(plane.xz)));
-			float foreground = smoothstep(-1.0, 3.0, dot(plane.xz, normalize(o.xz + vec2(1e-6))));
-			float clumps = clamp(medium.x, 0.15, 4.0) * foreground;
-			imaged = col * vec3(2.6, 3.05, 4.0) * mix(vec3(1.0), exp(-clumps * vec3(0.19, 0.38, 0.58)), ring);
-		} else if (uSpiral.x > 0.0) {
-#ifndef NO_ISM
-			float w = smoothstep(0.06, 0.25, abs(d.y)) * smoothstep(1.0, 3.0, abs(o.y));
-			if (w > 0.0) imaged = mix(col, milky_way(plane, medium, disc) + sph * uSphereCol, w);
-#endif
+		if (uMedium == WHIRLPOOL) {
+			imaged = col * vec3(0.35, 0.29, 0.26);
+		} else if (uMedium == COMPANION) {
+			imaged = (disc + sph * uSphereCol * 0.34) * vec3(0.64, 0.70, 0.77);
+		} else if (uMedium == SOMBRERO) {
+			imaged = col * vec3(2.6, 3.05, 4.0);
+		} else if (uMedium == SMC) {
+			imaged = (disc + sph * uSphereCol * 0.021) * vec3(1.03, 1.10, 1.07);
+		} else if (uMedium == ANDROMEDA) {
+			imaged = disc + sph * uSphereCol * vec3(0.56, 0.60, 0.67);
+		} else if (uMedium == LMC) {
+			imaged = col * 0.92;
 		} else if (uSphere.x > 1.5) {
 			float jet = optical_jet(o, d);
 			// A compact, unresolved nucleus with a finite instrumental footprint.

@@ -363,13 +363,29 @@ const SPHERE_CORE := 0.5
 func _is_map_galaxy() -> bool:
 	return not disc_map.is_empty() and rings.is_empty() and dust.is_empty() and sphere_tab.is_empty() and spiral.is_empty()
 
-# Photographic contrast, relative exposure, blue response and residual halo.
-# Display parameters only, independent of the population model and exposure slider.
-const SURVEY := {
-	"m51": Vector4(2.2, 0.30, 1.03, 0.09), "ngc5195": Vector4(2.2, 0.64, 1.0, 0.22),
-	"m31": Vector4(2.5, 0.92, 1.02, 0.11), "m33": Vector4(2.4, 0.95, 1.08, 0.3),
-	"lmc": Vector4(2.6, 1.8, 1.06, 0.035), "smc": Vector4(2.3, 1.8, 1.08, 0.045),
-}
+# Keep in sync with gal_volume.gdshaderinc. M87 has its own light profile and jet.
+const MEDIA := ["", "milky_way", "m51", "m31", "m33", "lmc", "smc", "ngc5195", "m104"]
+const CELLS := 64
+static var _clouds: ImageTexture3D
+
+# Independent random amplitudes for the density, phase and displacement fields.
+# The GPU interpolates them in three dimensions, in the rotating pattern frame.
+static func cloud_field() -> ImageTexture3D:
+	if _clouds != null: return _clouds
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 192503
+	var slices: Array[Image] = []
+	var values := PackedInt32Array()
+	values.resize(CELLS * CELLS)
+	for z in CELLS:
+		for i in values.size(): values[i] = rng.randi() - 2147483648
+		slices.append(Image.create_from_data(CELLS, CELLS, false, Image.FORMAT_RGBA8, values.to_byte_array()))
+	var field := ImageTexture3D.new()
+	if field.create(Image.FORMAT_RGBA8, CELLS, CELLS, CELLS, false, slices) != OK:
+		push_error("Unable to create the galactic cloud field")
+		return null
+	_clouds = field
+	return field
 
 # M32 and NGC 205, McConnachie (2012), tables 1 and 3. The apparent
 # separation constrains their position on the sky much better than their depth.
@@ -393,21 +409,6 @@ func _bind_satellites(host: Dictionary) -> void:
 	glow_mat.set_shader_parameter("uCentres", centres)
 	glow_mat.set_shader_parameter("uAxes", axes)
 
-func _bind_survey() -> void:
-	if not SURVEY.has(_model_key): return
-	var file := FileAccess.open("res://assets/galaxy/%s.bin" % _model_key, FileAccess.READ)
-	if file == null: return
-	var n := file.get_32()
-	var half_size := file.get_float()
-	if n < 1 or n > 2048 or not is_finite(half_size) or half_size <= 0.0: return
-	var data := file.get_buffer(file.get_length() - 8).decompress(4 * n * n, FileAccess.COMPRESSION_DEFLATE)
-	if data.size() != 4 * n * n: return
-	var img := Image.create_from_data(n, n, false, Image.FORMAT_RGBA8, data)
-	img.generate_mipmaps()
-	glow_mat.set_shader_parameter("uSurvey", ImageTexture.create_from_image(img))
-	glow_mat.set_shader_parameter("uSurveyHalf", half_size)
-	glow_mat.set_shader_parameter("uResponse", SURVEY[_model_key])
-
 func _build_glow(model: Dictionary) -> void:
 	var ext: float = model.get("extent", 30.0)
 	sphere_r = GalModels.sphere_reach(model)
@@ -421,7 +422,12 @@ func _build_glow(model: Dictionary) -> void:
 	elif not rings.is_empty(): glow_mat.shader = GLOW_RING_SHADER
 	else: glow_mat.shader = GLOW_SHADER
 	_light_uniforms(model, glow_mat)
-	_bind_survey()
+	var medium := MEDIA.find(_model_key)
+	if medium > 0 and RDU.available():
+		glow_mat.set_shader_parameter("uMedium", medium)
+		glow_mat.set_shader_parameter("uClouds", cloud_field())
+	if disc_map.has("bar"):
+		glow_mat.set_shader_parameter("uBarAxis", Vector2.from_angle(float(disc_map.bar[2])))
 	if _model_key == "m31": _bind_satellites(model.sky)
 	_glow_box = Vector3(ext, h, ext)
 	glow_mat.set_shader_parameter("uBox", _glow_box)
@@ -541,9 +547,8 @@ func update(cam_local: DVec3, t_myr: float, tr: GalTracers, ahead: float, fov_ra
 	if hii != null:
 		hii.visible = show_hii and (show_glow or not hii_with_glow)
 		hii_mat.set_shader_parameter("uCamLocal", cl)
-		# The survey already includes the bright associations in its red channel.
-		var weight := imaging * smoothstep(0.25, 1.4, absf(cl.y)) * smoothstep(0.035, 0.18, absf(cl.normalized().y))
-		hii_mat.set_shader_parameter("uGain", gain * lerpf(1.0, 0.012, weight) / (4.0 * PI))
+		hii_mat.set_shader_parameter("uGain", gain / (4.0 * PI))
+		hii_mat.set_shader_parameter("uPhoto", imaging)
 		hii_mat.set_shader_parameter("uPix", pix)
 	glow_mat.set_shader_parameter("uRes", res)
 	if show_stars and res > 0.0: _place_lattice(cam_local, t_myr, gain, pix_sr)
@@ -1263,6 +1268,9 @@ func _apply_hii(cat: Dictionary) -> void:
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], {}, fmt)
 	hii_mat = ShaderMaterial.new()
 	hii_mat.shader = HII_SHADER
+	if RDU.available():
+		hii_mat.set_shader_parameter("uClouds", cloud_field())
+		hii_mat.set_shader_parameter("uMedium", MEDIA.find(_model_key))
 	_light_uniforms(_model_for_uniforms, hii_mat)
 	var e: Array = GalModels.EXTINCTION_RGB
 	hii_mat.set_shader_parameter("uExt", Vector3(e[0], e[1], e[2]))

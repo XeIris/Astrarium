@@ -265,50 +265,57 @@ the quantitative checks here. The effect fades on the way into a galaxy and
 is disabled outside the visible band. The dynamics, masses, light integrals
 used for photometry and positions of the tracers are independent of the switch.
 
-### What a photograph contributes
+### Light through gas and dust
 
-For M51, NGC 5195, M31, M33 and the Magellanic Clouds, the
-[source images and credits](../../THIRD_PARTY.md#optical-survey-fields)
-describe a single view in each team's chosen filters and display colours.
-They constrain the appearance of arm ridges, dark lanes and bright associations.
-Recovering a unique three-dimensional emissivity or dust distribution from
-such a picture is impossible. In particular, this pass does not solve for
-scattered light as a full radiative transfer calculation with
-[SKIRT](https://skirt.ugent.be/dustpedia/) would.
+The [reference images](../../THIRD_PARTY.md#galaxy-reference-images) guide
+visual comparisons. The renderer reads no pixels from those images. A single
+picture cannot determine the depths of individual associations, the intrinsic
+colours of the stars or the optical depths of the intervening clouds.
 
-`tools/build_galaxy_detail.py` registers the published fields by hand using
-the centre, image scale, north angle and the model's position angle and
-inclination. The Clouds have approximate centres and orientations. For a cell
-at (x,z) kpc, project z to z cos i, then rotate the pair into the JPEG with
-the difference between image north and position angle. The two nuclei in the
-Whirlpool have separate fields and the companion is masked out of the primary.
-M31's two bright satellites are removed before deprojection. Their separate
-elliptical Plummer profiles use the positions, V magnitudes, projected
-half-light radii, ellipticities and position angles in
-[McConnachie (2012)](https://arxiv.org/abs/1204.1562). For this illustration
-both lie at M31's distance. Their actual line-of-sight separations are uncertain.
-Outside the usable images the fields taper down, with a seeded, correlated
-extension around each Cloud.
+The glow shader integrates emission and extinction through each galaxy in
+local kpc. At each integration point, `gal_volume.gdshaderinc` combines the
+population model with a three-dimensional field of clumps, filaments and
+young stars. The population model still uses radial profiles and planar maps
+of the arm ridges, with a vertical distribution for each component. Stellar
+light from the spheroid sees the accumulated foreground extinction at its own
+depth. M51's individual H II regions sample the same dust on their way to
+the observer. This approximates direct light. Multiple scattering and thermal
+re-emission would require a more complete treatment such as
+[SKIRT](https://skirt.ugent.be/).
 
-Each binary starts with a little-endian uint32 side length and float32 half-width
-in kpc, then a zlib stream of RGBA8 samples. The channels store log brightness
-relative to the local annular mean, log blue/red, red excess above the local
-continuum and a coverage weight. The red excess helps place bright nebulae but
-has no calibrated Hα units. Galactic foreground stars can leave residuals.
-
-`gal_photo.gdshaderinc` samples this field at the ray's crossing of the
-galaxy plane. A mip level follows the pixel footprint and foreshortening.
-Weight falls near the plane and at grazing incidence. The measured structure
-is static in the galaxy frame. It follows the camera projection and cannot
-predict which side of the disc contains a particular cloud. The model still
-sets the radial light profile. M51's photographic contrast limits opaque CO
-lanes and reduces the separate H II points where the image already contains them.
-The final display uses a common inverse hyperbolic sine stretch of luminance,
-following [Lupton et al. (2004)](https://arxiv.org/abs/astro-ph/0312483),
-with less bloom to retain the colours close to a bright nucleus.
+Each model samples the same seeded 64³ lattice of random numbers at a different
+origin. Five scales from 680 to 11 pc turn with the pattern. The coarser
+structures displace finer ones. Both the pixel footprint and the length of the
+ray segment suppress unresolved scales. The smallest scale describes the
+generator, independent of the resolution achievable from a particular view.
+The cloud locations, widths of secondary features, line strengths and RGB
+weights are illustrative. The display applies a common inverse hyperbolic sine
+stretch of luminance following [Lupton et al. (2004)](https://arxiv.org/abs/astro-ph/0312483).
 
 ### Views constructed from the model
 
+* **M51 and NGC 5195.** The two galaxies have independent coordinate frames.
+  M51's young light follows its broad measured arms with an extra, narrower
+  spiral ridge inside the pitch break. NGC 5195 has a warm bar and an offset
+  dust lane. Each galaxy handles its own extinction. Dust in one galaxy
+  cannot occult stars belonging to another.
+* **M31.** The two main dusty rings follow the 10.5 and 15.5 kpc radii in
+  [HELGA VI](https://arxiv.org/abs/1306.2913). The azimuthal distortions,
+  splitting of lanes and a faint inner ring are approximate. The separate
+  Plummer profiles for M32 and M110 use positions, V magnitudes, half-light
+  radii, ellipticities and position angles from
+  [McConnachie (2012)](https://arxiv.org/abs/1204.1562). Both are placed
+  at M31's distance given their uncertain depths.
+* **M33.** The two inner arms use the pitches from the resolved stars
+  described below. The fragmented outer arms, uneven star formation and
+  relative strength of the two sides are approximate.
+* **Magellanic Clouds.** The Large Cloud's light includes an offset bar
+  with the position angle and 0.76 kpc displacement magnitude from
+  [Rathore et al. (2024)](https://arxiv.org/abs/2410.18182). Its displacement
+  direction and the concentration of gas near one end are illustrative.
+  The Small Cloud has a sloping, elongated stellar distribution, a wing
+  and a diffuse older component. The adopted depth gradient illustrates
+  the [observed depth variations](https://arxiv.org/abs/1109.3980).
 * **Milky Way.** There is no external photograph. Compare the bar and
   spiral pattern with [the Spitzer illustration](https://www.jpl.nasa.gov/images/pia10748-our-milky-way-gets-a-makeover-artist-concept/).
   The renderer follows the rotating bar and maser ridges below, using the
@@ -316,7 +323,7 @@ with less bloom to retain the colours close to a bright nucleus.
 * **M104.** Compare [the Hubble mosaic](https://esahubble.org/images/opo0328a/)
   with the [De Looze et al. dust model](https://arxiv.org/abs/1109.0212).
   A dedicated shader takes 64 samples each through disc and bulge to resolve
-  the narrow foreground lane. Photography emphasises the near side of the ring.
+  the narrow foreground lane. The foreground clouds attenuate the bulge behind them.
 * **M87.** Compare [the Hubble jet](https://esahubble.org/images/heic2411b/).
   The approaching optical jet is a tapered line with knots in the galaxy frame.
   Its inclination of about 17° follows [Walker et al. (2018)](https://www.aoc.nrao.edu/~cwalker/M87/Walker_etal_2018_M87_ApJ_855_128.pdf),

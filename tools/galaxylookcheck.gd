@@ -126,6 +126,36 @@ func pin(v: GalaxyVisual, exposure: float) -> void:
 	stage.galaxy._adapted = true
 	v.adapt_enabled = false
 
+func finite_frame(img: Image) -> bool:
+	for y in img.get_height():
+		for x in img.get_width():
+			if not is_finite(luma(img.get_pixel(x, y))): return false
+	return true
+
+# At grazing incidence a plane lookup would lose the clouds. Compare the same
+# ray paths through a uniform medium, holding exposure and resolved sources fixed.
+func edge_clouds(v: GalaxyVisual) -> void:
+	stage.galaxy.frame("edge")
+	stage.cam.theta = PI / 2.0
+	v.show_hii = false
+	v.show_tracers = false
+	var clumpy := await hdr()
+	var field = v.glow_mat.get_shader_parameter("uClouds")
+	var slices: Array[Image] = []
+	for i in 4:
+		var slice := Image.create(4, 4, false, Image.FORMAT_RGBA8)
+		slice.fill(Color(0.5, 0.5, 0.5, 0.5))
+		slices.append(slice)
+	var uniform_field := ImageTexture3D.new()
+	check("uniform comparison volume created", uniform_field.create(Image.FORMAT_RGBA8, 4, 4, 4, false, slices) == OK)
+	v.glow_mat.set_shader_parameter("uClouds", uniform_field)
+	var smooth := await hdr()
+	v.glow_mat.set_shader_parameter("uClouds", field)
+	var delta := glow_error(clumpy, smooth)
+	check("M51 clouds change edge-on light (%.4f)" % delta, is_finite(delta) and delta > 0.001)
+	v.show_hii = true
+	v.show_tracers = true
+
 # Test the default photographic rendering, then switch through the same control
 # as the observer. The numerical comparisons below measure population light in V.
 func photo_mode(key: String) -> void:
@@ -135,13 +165,24 @@ func photo_mode(key: String) -> void:
 	var visuals := [v]
 	for nb in g.neighbours: visuals.append(nb.visual)
 	for viz: GalaxyVisual in visuals:
-		if GalaxyVisual.SURVEY.has(viz._model_key):
-			var tex = viz.glow_mat.get_shader_parameter("uSurvey")
-			check(viz._model_key + ": deprojected survey has a mip chain", tex is ImageTexture and tex.get_image().has_mipmaps())
+		if viz._model_key != "m87":
+			var tex = viz.glow_mat.get_shader_parameter("uClouds")
+			var medium = viz.glow_mat.get_shader_parameter("uMedium")
+			check(viz._model_key + ": galaxy has a 3D cloud field", tex is ImageTexture3D
+				and tex.get_depth() == GalaxyVisual.CELLS and medium > 0 and GalaxyVisual.MEDIA[medium] == viz._model_key)
 		if viz._model_key == "m31":
 			var centres = viz.glow_mat.get_shader_parameter("uCentres")
 			check("M32 and M110 have separate light profiles", centres is PackedVector4Array and centres.size() == 2
 				and centres[0].w > 0.0 and centres[1].w > 0.0 and centres[0] != centres[1])
+	if key == "gal_m51":
+		await edge_clouds(v)
+		g.frame("whole")
+	if key == "gal_m104":
+		stage.cam.theta = PI * 0.25
+		stage.cam.phi = PI * 0.5 - 0.15
+		stage.cam_fov = 13.0
+		check("M104 oblique rays through the thin ring stay finite", finite_frame(await hdr()))
+		g.frame("whole")
 	var first := await hdr()
 	save(first, "photo-" + key)
 	check(key + ": visible photography is on by default", g.photographic and v.photo == 1.0 and stage.pipe.postfx.galaxy_photo == 1.0)
