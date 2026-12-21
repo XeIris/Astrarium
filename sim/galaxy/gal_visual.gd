@@ -464,7 +464,7 @@ func _build_glow(model: Dictionary) -> void:
 	_light_uniforms(model, glow_mat)
 	var medium := MEDIA.find(_model_key)
 	if medium > 0 and RDU.available():
-		if _model_key in ["m51", "m31", "m33", "lmc", "smc"]: _load_survey_dust()
+		if _model_key in ["milky_way", "m104", "m51", "m31", "m33", "lmc", "smc"]: _load_survey_dust()
 		_bind_medium(glow_mat)
 	if disc_map.has("bar"):
 		glow_mat.set_shader_parameter("uBarAxis", Vector2.from_angle(float(disc_map.bar[2])))
@@ -492,7 +492,7 @@ func _build_glow(model: Dictionary) -> void:
 	group.add_child(glow)
 
 const CLUSTER_SHADER := preload("res://shaders/galaxy/galaxy_clusters.gdshader")
-const CLUSTER_KEYS := ["m51", "ngc5195", "m31", "m33", "smc", "lmc"]
+const CLUSTER_KEYS := ["m51", "ngc5195", "m31", "m33", "smc", "lmc", "milky_way", "m104", "m87"]
 var associations: MultiMeshInstance3D
 var association_mat: ShaderMaterial
 
@@ -524,7 +524,8 @@ func _build_associations(model: Dictionary) -> void:
 	association_mat.shader = CLUSTER_SHADER
 	_light_uniforms(model, association_mat)
 	association_mat.set_shader_parameter("uExt", glow_mat.get_shader_parameter("uExt"))
-	_bind_medium(association_mat)
+	if _model_key != "m87": _bind_medium(association_mat)
+	if _model_key == "milky_way": association_mat.set_shader_parameter("uAssociations", 1.0)
 	associations = MultiMeshInstance3D.new()
 	associations.name = "Associations"
 	associations.multimesh = mesh
@@ -621,15 +622,24 @@ func update(cam_local: DVec3, t_myr: float, tr: GalTracers, ahead: float, fov_ra
 	if not show_stars: res = 0.0
 	if res_override >= 0.0: res = res_override
 	glow_mat.set_shader_parameter("uCamLocal", cl)
+	if _model_key == "m87":
+		glow_mat.set_shader_parameter("uField", cl.length() * pix * viewport_h)
 	var imaging := photo * smoothstep(0.4, 4.0, cl.length())
 	if associations != null:
 		var detail := smoothstep(6.0, 36.0, _glow_box.x / maxf(cl.length() * pix, 1e-6))
+		var eye := cl
+		if _model_key == "milky_way":
+			# Keep both the cloud sightlines and the groups in the arm frame.
+			detail *= smoothstep(10.0, 24.0, cl.length())
+			associations.rotation.y = -arm_turn
+			eye = cl.rotated(Vector3.UP, arm_turn)
+			association_mat.set_shader_parameter("uArmRot", Vector2.RIGHT)
 		glow_mat.set_shader_parameter("uAssociations", detail)
 		associations.visible = show_glow and imaging * detail > 0.0
 		if associations.visible:
 			association_mat.set_shader_parameter("uGain", gain * imaging * detail / (4.0 * PI))
 			association_mat.set_shader_parameter("uPix", pix)
-			association_mat.set_shader_parameter("uCamLocal", cl)
+			association_mat.set_shader_parameter("uCamLocal", eye)
 	glow_mat.set_shader_parameter("uPhoto", imaging)
 	glow_mat.set_shader_parameter("uGain", gain / (4.0 * PI))
 	var sampled_h := glow_h if glow_h > 0.0 and glow.layers == RenderPipeline.GALAXY_GLOW_LAYER else viewport_h

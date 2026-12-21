@@ -22,7 +22,7 @@ var photographic := true
 # A longer lens keeps the galaxies close to parallel projection, especially M51's
 # companion 35 kpc behind it. Other framings retain the wide angle for flying inside.
 const PORTRAITS := {
-	"m51": [460.0, 2.5], "m104": [100.0, 9.0], "m87": [70.0, 50.0],
+	"m51": [460.0, 2.5], "m104": [100.0, 9.0], "m87": [300.0, 3.03],
 	"m31": [460.0, 8.98196], "m33": [240.0, 4.45263], "lmc": [40.0, 18.1083], "smc": [50.0, 9.94383],
 }
 
@@ -484,8 +484,10 @@ func update(dt: float) -> void:
 		_objects_mat.set_shader_parameter("uSunRel", DVec3.new().rel_v3(cam_pos))
 		var weight := photo if cluster_view else 1.0
 		# The short exposure on the jet leaves only the brightest clusters visible.
-		if model.key == "m87": weight *= lerpf(0.24, 2.4, smoothstep(12.0, 40.0, cam_pos.length()))
-		if model.key == "m104": weight *= 2.1
+		if model.key == "m87":
+			var field := 2.0 * tan(deg_to_rad(stage.cam_fov) * 0.5) * cam_pos.length()
+			weight *= lerpf(0.27, 2.4, smoothstep(7.0, 38.0, field))
+		if model.key == "m104": weight *= 4.8
 		_objects_mat.set_shader_parameter("uFarW", weight)
 		_objects_mat.set_shader_parameter("uGain", visual.last_gain)
 		_objects_mat.set_shader_parameter("uPixSr", visual.last_pix_sr)
@@ -593,9 +595,24 @@ func _build_landmarks() -> void:
 	hud.set_prose("galCard", "")
 	_build_objects()
 
-# Hubble counts (heic0815f, NASA Messier 104). The radii and luminosity
-# distributions illustrate the halo, not a catalogue of individual clusters.
-const CLUSTERS := {"m87": [13000, 18.0], "m104": [2000, 9.0]}
+# GH01 stores kpc positions, relative RGB and visible luminosity.
+const CLUSTERS := {"m87": 13000, "m104": 2000}
+
+func _append_halo(pos: PackedVector3Array, custom: PackedFloat32Array, sets: PackedFloat32Array) -> void:
+	var path := "res://assets/galaxy/%s_halo.bin" % model.key
+	var bytes := FileAccess.get_file_as_bytes(path)
+	var n: int = CLUSTERS[model.key]
+	if bytes.size() < 8 or bytes.slice(0, 4).get_string_from_ascii() != "GH01" or bytes.decode_u32(4) != n:
+		push_error("Invalid globular cluster catalogue ", path)
+		return
+	var data := bytes.slice(8).decompress(n * 28, FileAccess.COMPRESSION_DEFLATE).to_float32_array()
+	if data.size() != n * 7:
+		push_error("Incomplete globular cluster catalogue ", path)
+		return
+	for i in range(0, data.size(), 7):
+		pos.append(Vector3(data[i], data[i + 1], data[i + 2]))
+		custom.append_array(data.slice(i + 3, i + 7))
+		sets.append_array([1.0, 0.0, 0.0, 0.0])
 
 ## Compact landmarks with a measured V drawn as one point of that light each, by the
 ## real stars' shader, in the galaxy's own frame. Their colour is the old spheroid's.
@@ -618,18 +635,7 @@ func _build_objects() -> void:
 		custom.append_array([c.r, c.g, c.b, GalNeighbourhood.l_vis(float(lm.v) - 5.0 * log(d_pc / 10.0) / log(10.0))])
 		sets.append_array([1.0, 0.0, 0.0, 0.0])
 	if CLUSTERS.has(model.key):
-		var spec: Array = CLUSTERS[model.key]
-		var rng := RandomNumberGenerator.new()
-		rng.seed = 1947
-		for i in int(spec[0]):
-			var y := rng.randf_range(-1.0, 1.0)
-			var xz := Vector2.from_angle(rng.randf() * TAU) * sqrt(1.0 - y * y)
-			var r := float(spec[1]) * exp(clampf(rng.randfn(0.0, 0.95), -3.5, 2.0))
-			pos.append(Vector3(xz.x, y, xz.y) * r)
-			var colour := c.lerp(Color(0.7, 0.97, 1.5), rng.randf())
-			var lv := GalNeighbourhood.l_vis(clampf(rng.randfn(-7.4, 1.2), -11.0, -3.0))
-			custom.append_array([colour.r, colour.g, colour.b, lv])
-			sets.append_array([1.0, 0.0, 0.0, 0.0])
+		_append_halo(pos, custom, sets)
 	if pos.is_empty(): return
 	var arr := []
 	arr.resize(Mesh.ARRAY_MAX)

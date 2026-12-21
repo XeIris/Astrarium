@@ -2,6 +2,7 @@
 // The same field attenuates the diffuse emission and individual H II regions.
 uniform sampler3D uClouds : filter_linear, repeat_enable;
 uniform sampler3D uSurveyDust : filter_linear, repeat_disable;
+uniform float uAssociations = 0.0;
 uniform float uSurveyRadius = 0.0;
 uniform float uPhoto = 0.0;
 uniform int uMedium = 0;
@@ -54,6 +55,7 @@ float clump_density(vec4 n) {
 float survey_opacity(vec3 p, float model, vec4 n, float weight) {
 	if (uSurveyRadius <= 0.0) return model;
 	float height = uMedium == LMC || uMedium == SMC ? 8.0 : 1.0;
+	if (uMedium == SOMBRERO) height = 0.12;
 	vec3 uvw = p.xzy / vec3(vec2(2.0 * uSurveyRadius), height) + 0.5;
 	float observed = 0.0;
 	if (all(lessThan(abs(uvw - 0.5), vec3(0.5)))) {
@@ -108,17 +110,26 @@ vec3 medium_light(vec3 p, float r, vec3 arm, float jd, float jy, float footprint
 		float bridge = gaussian((p.x + 7.85) / 1.43) * gaussian((p.z + 0.39 * p.x - 0.27 + n.y * 0.15) / 0.72);
 		stars += vec3(0.90, 1.05, 1.34) * 3.7e8 * bridge * gaussian(h / 0.22) * variation;
 	} else if (uMedium == MW) {
-		vec2 bar = vec2(dot(p.xz, uBar.xy), dot(p.zx, uBar.xy * vec2(1.0, -1.0))) / vec2(5.35, 1.25);
+		vec2 bar = vec2(dot(p.xz, uBar.xy), dot(p.zx, uBar.xy * vec2(1.0, -1.0))) / vec2(6.88, 1.18);
 		float ridge = smoothstep(0.0, 1.5, arm.r);
 		float band = smoothstep(3.0, 5.5, r) * (1.0 - smoothstep(10.0, 17.5, r));
-		stars *= vec3(0.50, 0.69, 1.15) + vec3(8.4, 8.02, 4.74) * exp(-dot(bar, bar));
+		stars *= vec3(0.44, 0.64, 1.11) + vec3(11.4, 10.68, 6.7) * exp(-dot(bar, bar));
 		// The old stellar spiral has two strong arms. Young associations
 		// also follow the weaker, independently measured maser ridges.
 		float major = clamp(0.5 + 0.5 * arm.b * exp((r - uSpiral.y) / uSpiral.z), 0.0, 1.0);
-		float disc = gaussian((r - 13.5) / 3.95) * smoothstep(2.0, 5.2, r);
-		stars += jd * vec3(0.78, 1.03, 1.77) * (1.65 + 5.5 * major * major + 1.35 * ridge) * disc;
-		birth = (0.39 + 1.78 * major) * jy + jd * (0.11 + ridge) * band * (4.0 + 24.0 * major) * gas;
-		opacity *= dust;
+		float disc = gaussian((r - 16.0) / 4.35) * smoothstep(3.0, 6.5, r);
+		stars *= 1.0 - 0.86 * gaussian((r - 4.88) / 1.42);
+		float crest = smoothstep(0.835, 1.0, major + 0.038 * n.y);
+		major = smoothstep(0.12, 1.0, major + 0.040 * n.y);
+		stars += jd * vec3(0.78, 1.03, 1.77) * (2.7 + 4.3 * major * major + 3.45 * crest + 1.80 * ridge) * disc * variation;
+		stars *= 1.0 - 0.81 * smoothstep(20.0, 26.0, r);
+		stars *= vec3(0.89, 0.99, 1.20);
+		stars += vec3(1.12, 0.97, 0.52) * 4.8e8 * exp(-dot(bar, bar)) * gaussian(h / 0.22);
+		float spur = crest * crest * disc * (1.0 - smoothstep(18.5, 23.0, r));
+		opacity *= 1.0 + 0.75 * crest;
+		opacity += 5.0 * spur * gaussian(h / 0.045);
+		birth = jd * 50.0 * spur * gas + (0.14 + 1.32 * major) * jy + jd * (0.10 + ridge) * band * (3.8 + 22.0 * major) * gas;
+		opacity = opacity * dust + 1.8 * survey_opacity(pattern_coordinates(p), 0.0, n, uAssociations);
 	} else if (uMedium == ANDROMEDA) {
 		// The broad HELGA rings split into dusty ridges across the inclined disc.
 		float radius = length(p.xz + vec2(1.1, 0.45)) + n.w * 0.23;
@@ -173,8 +184,16 @@ vec3 medium_light(vec3 p, float r, vec3 arm, float jd, float jy, float footprint
 		stars = vec3(1.35, 1.05, 0.78) * 3.4e8 * bar * variation * gaussian(h / 0.36);
 		birth = 6.0e7 * gaussian(lane / 0.18) * gas * gaussian(r / 2.3);
 	} else if (uMedium == SOMBRERO) {
-		opacity *= 0.71 + 1.54 * dust;
-		return (old + young) * (1.0 - 0.86 * smoothstep(7.8, 11.5, r));
+		// The IR residual modulates the narrow rings, retaining their vertical scale.
+		float ir = survey_opacity(p, 0.0, n, 1.0);
+		float haze = gaussian((r - 7.23) / 0.89) * gaussian((p.y + 0.011 * n.y) / 0.018);
+		opacity = opacity * (0.24 + 1.42 * dust + 0.12 * ir) + 0.55 * ir + 6.1 * haze * dust;
+		opacity *= (0.29 + 0.69 * smoothstep(5.2, 6.0, r) + 1.55 * gaussian((r - 6.86) / 0.70))
+			* (1.0 - 0.62 * smoothstep(8.15, 9.6, r));
+		// Blue-white stellar layer visible just inside the dark ring.
+		float inner = gaussian((r - 5.6) / 1.1) * gaussian(h / 0.10);
+		vec3 lane = vec3(0.91, 1.0, 1.13) * 1.65e8 * inner * variation;
+		return (old + young + lane) * (1.0 - 0.86 * smoothstep(7.8, 11.5, r));
 	}
 	return stars + young_light(birth, n);
 }

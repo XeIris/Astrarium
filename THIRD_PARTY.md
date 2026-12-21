@@ -27,7 +27,7 @@ asks of a redistributor.
 
 ## Galaxy reference images
 
-The six stellar catalogues in `assets/galaxy/` are adaptations of these
+The six stellar catalogues below in `assets/galaxy/` are adaptations of these
 images under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). See
 [ESA/Hubble](https://esahubble.org/copyright/) and [ESO](https://www.eso.org/public/copyright/).
 The builder registers the images, suppresses foreground sources, fits spherical
@@ -45,7 +45,7 @@ the credits and licence with the data.
 ### Galaxy survey data
 
 The following FITS data constrain the depths in two stellar catalogues and
-the five `*_dust.bin` volumes. The builder converts sky coordinates, smooths
+the five `*_dust.bin` volumes built by `tools/build_galaxy_clusters.py`. The builder converts sky coordinates, smooths
 and resamples the fields, estimates vertical distributions and packs 3D
 extinction coefficients. The Magellanic gas distributions are inferred from
 the optical fit and relative distances. The original data files stay external.
@@ -64,6 +64,28 @@ a joint project of UCLA and JPL/Caltech. The red clump map uses data from
 Save each FITS file with its original name alongside the five JPEGs. The
 [rebuild procedure](docs/physics/galaxies.md#rebuilding-the-survey-models)
 checks SHA-256 hashes for all nine files.
+
+### Milky Way, Sombrero and M87 inputs
+
+Save these files with the names in the first column for
+[`tools/build_galaxy_surveys.py`](docs/physics/galaxies.md#three-additional-survey-models).
+The linked VizieR queries include column headers, units and all rows. The
+hash check excludes comments containing request times.
+
+| Input | Data and attribution | Derived quantities |
+|---|---|---|
+| [clcfa.tsv](https://vizier.cfa.harvard.edu/viz-bin/asu-tsv?-source=J/ApJ/834/57/table1&-out.all&-out.max=unlimited) | [Miville-Deschênes, Murray & Lee 2017, ApJ 834, 57](https://arxiv.org/abs/1610.05918), VizieR J/ApJ/834/57 | Milky Way molecular cloud centres, sizes and masses |
+| [cepheids.dat](https://www.astrouw.edu.pl/ogle/ogle4/MILKY_WAY_3D_MAP/Skowron2019_GalClassCephDist.dat) | [Skowron et al. 2019](https://arxiv.org/abs/1806.10653), [OGLE](https://www.astrouw.edu.pl/ogle/ogle4/MILKY_WAY_3D_MAP/) | Distribution of young stellar tracers |
+| [W1.fits](https://irsa.ipac.caltech.edu/data/WISE/z0MGS/images/PGC42407/PGC42407_w1_gauss7p5.fits), [W3.fits](https://irsa.ipac.caltech.edu/data/WISE/z0MGS/images/PGC42407/PGC42407_w3_gauss7p5.fits) | [Leroy et al. 2019](https://doi.org/10.3847/1538-4365/ab3925), [z0MGS DR1](https://doi.org/10.26131/IRSA6), WISE via NASA/IPAC IRSA | M104 infrared residual and ring structure |
+| [gccfa.tsv](https://vizier.cfa.harvard.edu/viz-bin/asu-tsv?-source=J/MNRAS/455/820/catalog&-out.all&-out.max=unlimited) | [Oldham & Auger 2016, MNRAS 455, 820](https://doi.org/10.1093/mnras/stv2244), VizieR J/MNRAS/455/820 | M87 globular cluster candidate positions, colours and light |
+| [jet.jpg](https://cdn.esahubble.org/archives/images/screen/heic2411b.jpg) | [ESA/Hubble heic2411b](https://esahubble.org/images/heic2411b/), NASA, ESA, A. Lessing (Stanford University), E. Baltz (Stanford University), M. Shara (AMNH), J. DePasquale (STScI) | The fitted 3D optical jet in `m87_clusters.bin` is an adaptation under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+
+This work used the VizieR catalogue access tool, CDS, Strasbourg, France
+([Ochsenbein, Bauer & Marcout 2000](https://doi.org/10.1051/aas:2000169)).
+The M104 cluster distribution uses the profile fit of
+[Kang et al.](https://arxiv.org/abs/2209.14677).
+The [Milky Way artist’s concept](https://www.jpl.nasa.gov/images/pia10748-our-milky-way-gets-a-makeover-artist-concept/)
+by NASA/JPL-Caltech and R. Hurt (SSC/Caltech) is a visual comparison only.
 
 The following notice covers Oden's XMC_DistanceMap.
 

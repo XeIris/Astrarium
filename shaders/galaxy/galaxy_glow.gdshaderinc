@@ -13,6 +13,7 @@ uniform float uRes = 0.0;
 uniform vec2 uFaint = vec2(1.0);
 // Pixel value per L☉ kpc⁻² sr⁻¹ (the sky's star calibration, sim/galaxy/gal_visual.gd).
 uniform float uGain = 1.0;
+uniform float uField = 0.0;
 // One pixel's angle (rad): the interstellar medium's finest drawn octave.
 uniform float uPix = 1e-3;
 uniform vec3 uDiscCol = vec3(1.0);
@@ -22,7 +23,6 @@ uniform vec3 uYoungCol = vec3(1.0);
 uniform vec3 uExt = vec3(0.748, 1.0, 1.324);
 // galaxylookcheck only: no light nearer than this.
 uniform float uInner = 0.0;
-uniform float uAssociations = 0.0;
 #ifdef CAT_MAP
 // Real far stars' light seen from the Sun (sim/galaxy/gal_neighbourhood.gd): read with
 // texelFetch so RGB32F never relies on float32 linear filtering, wrapped in longitude and clamped in latitude.
@@ -336,7 +336,7 @@ vec3 march_disc(vec3 o, vec3 d, float t0, float t1, float tc, float sc, float ji
 		vec3 old = jd * near * uDiscCol;
 		vec3 young = jy * ism.y * in_mask * uYoungCol;
 		vec3 emit = old + young;
-		if (uPhoto > 0.0 && uMedium > 0 && ay < (uMedium == SMC ? 4.5 : 2.0)) {
+		if (uPhoto > 0.0 && uMedium > 0 && (uMedium == SOMBRERO || ay < (uMedium == SMC ? 4.5 : 2.0))) {
 			float opacity = dk;
 			float footprint = max(uPix * t, 0.42 * ds);
 			vec3 detailed = medium_light(p, R, m, jd * near, jy * in_mask, footprint, old, young, opacity);
@@ -499,12 +499,19 @@ void fragment() {
 	vec3 col = disc + sph * uSphereCol;
 	if (uPhoto > 0.0) {
 		vec3 imaged = col;
-		if (uMedium == WHIRLPOOL) {
+		if (uMedium == MW) {
+			float nucleus = 1.0 - smoothstep(0.35, 1.9, length(cross(o, d)));
+			imaged = col * (1.0 + vec3(0.12, 0.28, 0.43) * nucleus);
+		} else if (uMedium == WHIRLPOOL) {
 			imaged = col * vec3(0.35, 0.29, 0.26);
 		} else if (uMedium == COMPANION) {
 			imaged = (disc + sph * uSphereCol * 0.34) * vec3(0.64, 0.70, 0.77);
 		} else if (uMedium == SOMBRERO) {
-			imaged = col * vec3(4.92, 6.27, 8.56);
+			float radius = length(cross(o, d));
+			vec3 core = vec3(5.50, 6.82, 10.20) * (1.0 + 0.68 * exp(-2.8 * radius));
+			vec3 tint = mix(core, vec3(4.46, 5.24, 5.88), smoothstep(1.08, 5.0, radius));
+			tint *= 1.0 + 0.45 * smoothstep(5.5, 7.7, radius);
+			imaged = col * tint;
 		} else if (uMedium == SMC) {
 			imaged = (disc + sph * uSphereCol * 0.021) * vec3(1.03, 1.10, 1.07);
 		} else if (uMedium == ANDROMEDA) {
@@ -512,24 +519,26 @@ void fragment() {
 		} else if (uMedium == LMC) {
 			imaged = col * 0.92;
 		} else if (uSphere.x > 1.5) {
-			float jet = optical_jet(o, d);
 			// A compact, unresolved nucleus with a finite instrumental footprint.
 			vec3 impact = cross(o, d);
-			float width2 = 0.0014 + pow(length(o) * uPix, 2.0);
-			float core = dot(o, d) < 0.0 ? exp(-0.5 * dot(impact, impact) / width2) * 4.5e7 / width2 : 0.0;
+			float width2 = 0.00028 + pow(length(o) * uPix, 2.0);
+			float core = dot(o, d) < 0.0 ? exp(-0.5 * dot(impact, impact) / width2) * 1.4e7 / width2 : 0.0;
 			// The Hubble jet exposure (heic2411b) has a much steeper radial
 			// stretch than the wide field that shows the globular clusters.
 			float r = length(impact);
-			float close_up = 1.0 - smoothstep(12.0, 40.0, length(o));
-			float halo = mix(0.52, 3.5, smoothstep(0.5, 3.3, r)) * (1.0 - 0.36 * smoothstep(8.0, 32.0, r));
-			halo = mix(halo, 0.47 * exp(-0.09 * r) / (r + 0.64), close_up);
-			vec3 tint = mix(vec3(0.94, 1.0, 1.07 + 0.52 * smoothstep(9.0, 24.0, r)), vec3(1.15, 0.98, 0.70), close_up * smoothstep(0.0, 1.7, r));
-			vec3 knot = mix(vec3(0.4, 0.78, 2.35), vec3(2.0, 2.15, 2.4), smoothstep(1.45, 6.0, jet));
-			imaged = col * tint * halo + jet * knot * 4.3e9 + core * vec3(0.86, 0.97, 1.2);
+			float close_up = 1.0 - smoothstep(6.2, 15.9, uField);
+			float wide = smoothstep(17.0, 57.0, uField);
+			float halo = (0.35 + 0.145 * smoothstep(0.0, 1.4, r)) / (1.0 + pow(0.244 * r, 1.63));
+			halo = mix(halo, 0.35 / (1.0 + pow(1.97 * r, 1.44)), close_up);
+			halo = mix(halo, mix(0.59, 3.5, smoothstep(0.9, 3.6, r)) * (1.0 - 0.44 * smoothstep(8.0, 32.0, r)), wide);
+			float outer = smoothstep(3.3, 7.5, r / (1.0 + 3.0 * wide));
+			vec3 tint = mix(vec3(0.93, 1.0, 1.09 + 0.68 * outer), vec3(1.18, 0.99, 0.66), close_up * smoothstep(0.0, 1.1, r));
+			imaged = col * tint * halo + core * vec3(0.86, 0.97, 1.2);
 		}
 		// The resolved associations carry part of the visible luminosity.
-		if (uAssociations > 0.0 && uMedium != ANDROMEDA) {
-			float diffuse = 0.115;
+		if (uAssociations > 0.0) {
+			float diffuse = 1.0;
+			if (uMedium == TRIANGULUM) diffuse = 0.115;
 			if (uMedium == COMPANION) diffuse = 0.145;
 			if (uMedium == LMC) diffuse = 0.060;
 			if (uMedium == SMC) diffuse = 0.135;

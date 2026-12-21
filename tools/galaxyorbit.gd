@@ -7,7 +7,7 @@ const LENSES := {
 	"m51": ["m51", 460.0, 2.8, 3.83],
 	"ngc5195": ["m51", 21.0, 30.0, 3.83],
 	"m104": ["m104", 100.0, 13.0, 0.45],
-	"m87": ["m87", 13.5, 50.0, 1.13],
+	"m87": ["m87", 23.0, 50.0, 1.13],
 	"milkyway": ["milkyway", 60.0, 40.0, 5.0],
 	"m31": ["milkyway", 126.0, 26.0, 3.76],
 	"m33": ["milkyway", 48.0, 24.0, 4.65],
@@ -18,6 +18,8 @@ const LENSES := {
 	"mw_m31": ["mw_m31", 133.0, 50.0, 1.0],
 }
 const EPOCH_MYR := {"antennae": 408.5, "pro_retro": 265.0, "mw_m31": 4130.0}
+# Only the optical inverse fits accept residual correction passes.
+const CALIBRATABLE := ["m51", "ngc5195", "m31", "m33", "smc", "lmc"]
 var stage: Node
 var calibration := false
 
@@ -32,7 +34,7 @@ func run() -> void:
 		quit(1)
 		return
 	for key in args.slice(2):
-		if not LENSES.has(key) or (calibration and key not in GalaxyVisual.CLUSTER_KEYS):
+		if not LENSES.has(key) or (calibration and key not in CALIBRATABLE):
 			printerr("Unknown galaxy ", key)
 			quit(1)
 			return
@@ -56,7 +58,7 @@ func run() -> void:
 	var ok := true
 	for key in LENSES:
 		if args.size() > 2 and not args.slice(2).has(key): continue
-		if calibration and key not in GalaxyVisual.CLUSTER_KEYS: continue
+		if calibration and key not in CALIBRATABLE: continue
 		var lens: Array = LENSES[key]
 		if host != lens[0]:
 			host = lens[0]

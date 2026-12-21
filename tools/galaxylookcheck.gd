@@ -141,6 +141,7 @@ func association_depth(v: GalaxyVisual) -> bool:
 	var above := 0
 	var below := 0
 	var widths := {}
+	var bounds := AABB(Vector3(data[3], data[7], data[11]), Vector3.ZERO)
 	for i in range(0, data.size(), 16):
 		var p := Vector3(data[i + 3], data[i + 7], data[i + 11])
 		var light := Vector3(data[i + 12], data[i + 13], data[i + 14])
@@ -148,9 +149,12 @@ func association_depth(v: GalaxyVisual) -> bool:
 		if not p.is_finite() or not light.is_finite() or not is_finite(sigma): return false
 		if light[light.min_axis_index()] < 0.0: return false
 		if light == Vector3.ZERO or sigma <= 0.0: return false
+		bounds = bounds.expand(p)
 		if p.y > 0.025: above += 1
 		if p.y < -0.025: below += 1
 		widths[sigma] = true
+	if v._model_key == "m87":
+		return widths.size() >= 3 and bounds.size.z > 5.0 and bounds.size.x > 1.8 and bounds.size.y > 2.0
 	return widths.size() >= 3 and mini(above, below) > mesh.instance_count / 10
 
 # At grazing incidence a plane lookup would lose the clouds. Compare the same
@@ -202,9 +206,11 @@ func photo_mode(key: String) -> void:
 	var visuals := [v]
 	for nb in g.neighbours: visuals.append(nb.visual)
 	for viz: GalaxyVisual in visuals:
-		if viz._model_key in ["m51", "ngc5195", "m31", "m33", "smc", "lmc"]:
+		if viz._model_key == "m87":
+			check("M87 jet has finite width and extends along all three axes", association_depth(viz))
+		elif viz._model_key in ["m51", "ngc5195", "m31", "m33", "smc", "lmc", "milky_way", "m104"]:
 			check(viz._model_key + ": finite associations span both sides of the disc", association_depth(viz))
-		if viz._model_key in ["m31", "m33", "m51", "lmc", "smc"]:
+		if viz._model_key in ["m31", "m33", "m51", "lmc", "smc", "milky_way", "m104"]:
 			var field := viz.survey_dust
 			var layers := 96 if viz._model_key in ["lmc", "smc"] else 24
 			check(viz._model_key + ": shared dust volume", field != null and field.get_depth() == layers
@@ -221,6 +227,32 @@ func photo_mode(key: String) -> void:
 			var centres = viz.glow_mat.get_shader_parameter("uCentres")
 			check("M32 and M110 have separate light profiles", centres is PackedVector4Array and centres.size() == 2
 				and centres[0].w > 0.0 and centres[1].w > 0.0 and centres[0] != centres[1])
+	if key in ["gal_m104", "gal_m87"]:
+		var expected := 13000 if key == "gal_m87" else 2000
+		check(key + ": globular clusters loaded", g._objects != null and g._objects.mesh.surface_get_array_len(0) >= expected)
+	if key in ["milky_way", "gal_m104"] and v.association_mat != null:
+		# A volume must affect the light after leaving the reference direction.
+		stage.cam.theta = 1.12
+		stage.cam.phi = 0.94
+		await settle(12)
+		var observed := await hdr()
+		for mat in [v.glow_mat, v.association_mat]:
+			mat.set_shader_parameter("uSurveyRadius", 0.0)
+		var analytic := await hdr()
+		for mat in [v.glow_mat, v.association_mat]:
+			mat.set_shader_parameter("uSurveyRadius", v.survey_radius)
+		var dust_delta := glow_error(observed, analytic)
+		check("%s: survey dust affects oblique light (%.5f)" % [key, dust_delta],
+			is_finite(dust_delta) and dust_delta > 0.001)
+		g.frame("whole")
+	if key == "gal_m87" and v.associations != null:
+		stage.cam_fov = 1.186
+		var jet := await hdr()
+		v.associations.multimesh.visible_instance_count = 0
+		var halo := await hdr()
+		v.associations.multimesh.visible_instance_count = -1
+		check("M87 optical jet adds light to the halo", finite_frame(jet) and glow_error(jet, halo) > 0.001)
+		g.frame("whole")
 	if key == "gal_m51":
 		await edge_clouds(v)
 		g.frame("whole")
