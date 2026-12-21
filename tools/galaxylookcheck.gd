@@ -132,6 +132,27 @@ func finite_frame(img: Image) -> bool:
 			if not is_finite(luma(img.get_pixel(x, y))): return false
 	return true
 
+# A flattened catalogue can still look plausible from its calibration view.
+func association_depth(v: GalaxyVisual) -> bool:
+	if v.associations == null: return false
+	var mesh := v.associations.multimesh
+	var data := mesh.buffer
+	if mesh.instance_count < 1000 or data.size() != mesh.instance_count * 16: return false
+	var above := 0
+	var below := 0
+	var widths := {}
+	for i in range(0, data.size(), 16):
+		var p := Vector3(data[i + 3], data[i + 7], data[i + 11])
+		var light := Vector3(data[i + 12], data[i + 13], data[i + 14])
+		var sigma := data[i + 15]
+		if not p.is_finite() or not light.is_finite() or not is_finite(sigma): return false
+		if light[light.min_axis_index()] < 0.0: return false
+		if light == Vector3.ZERO or sigma <= 0.0: return false
+		if p.y > 0.025: above += 1
+		if p.y < -0.025: below += 1
+		widths[sigma] = true
+	return widths.size() >= 3 and mini(above, below) > mesh.instance_count / 10
+
 # At grazing incidence a plane lookup would lose the clouds. Compare the same
 # ray paths through a uniform medium, holding exposure and resolved sources fixed.
 func edge_clouds(v: GalaxyVisual) -> void:
@@ -140,6 +161,13 @@ func edge_clouds(v: GalaxyVisual) -> void:
 	v.show_hii = false
 	v.show_tracers = false
 	var clumpy := await hdr()
+	if v.associations != null:
+		v.associations.multimesh.visible_instance_count = 0
+		var diffuse := await hdr()
+		v.associations.multimesh.visible_instance_count = -1
+		var contribution := glow_error(clumpy, diffuse)
+		check("M51 associations emit edge-on (%.4f)" % contribution,
+			is_finite(contribution) and contribution > 0.01 and finite_frame(clumpy))
 	var field = v.glow_mat.get_shader_parameter("uClouds")
 	var slices: Array[Image] = []
 	for i in 4:
@@ -149,8 +177,10 @@ func edge_clouds(v: GalaxyVisual) -> void:
 	var uniform_field := ImageTexture3D.new()
 	check("uniform comparison volume created", uniform_field.create(Image.FORMAT_RGBA8, 4, 4, 4, false, slices) == OK)
 	v.glow_mat.set_shader_parameter("uClouds", uniform_field)
+	if v.association_mat != null: v.association_mat.set_shader_parameter("uClouds", uniform_field)
 	var smooth := await hdr()
 	v.glow_mat.set_shader_parameter("uClouds", field)
+	if v.association_mat != null: v.association_mat.set_shader_parameter("uClouds", field)
 	var delta := glow_error(clumpy, smooth)
 	check("M51 clouds change edge-on light (%.4f)" % delta, is_finite(delta) and delta > 0.001)
 	v.show_hii = true
@@ -165,6 +195,8 @@ func photo_mode(key: String) -> void:
 	var visuals := [v]
 	for nb in g.neighbours: visuals.append(nb.visual)
 	for viz: GalaxyVisual in visuals:
+		if viz._model_key in ["m51", "ngc5195", "m31", "m33", "smc", "lmc"]:
+			check(viz._model_key + ": finite associations span both sides of the disc", association_depth(viz))
 		if viz._model_key != "m87":
 			var tex = viz.glow_mat.get_shader_parameter("uClouds")
 			var medium = viz.glow_mat.get_shader_parameter("uMedium")
@@ -193,6 +225,8 @@ func photo_mode(key: String) -> void:
 		stage.set_band(Spectrum.VISIBLE_BAND)
 	stage._on_galaxy_action("layer", "photo")
 	var plain := await hdr()
+	for viz: GalaxyVisual in visuals:
+		if viz.associations != null: check(viz._model_key + ": no fitted associations during photometry", not viz.associations.visible)
 	var delta := glow_error(first, plain)
 	check("%s: Photo changes the frame (%.3f) and turns off for photometry" % [key, delta],
 		is_finite(delta) and delta > 0.02 and v.photo == 0.0 and stage.pipe.postfx.galaxy_photo == 0.0)

@@ -267,10 +267,12 @@ used for photometry and positions of the tracers are independent of the switch.
 
 ### Light through gas and dust
 
-The [reference images](../../THIRD_PARTY.md#galaxy-reference-images) guide
-visual comparisons. The renderer reads no pixels from those images. A single
-picture cannot determine the depths of individual associations, the intrinsic
-colours of the stars or the optical depths of the intervening clouds.
+Five [published images](../../THIRD_PARTY.md#galaxy-reference-images) constrain
+the 3D distribution of light in six galaxies. The renderer needs only the
+fitted catalogues and the galaxy model. A single view leaves the depths,
+intrinsic colours and intervening extinction ambiguous. Comparing the result
+with these same photographs measures fit to the input. Other viewing angles
+are predictions of the assumed geometry.
 
 The glow shader integrates emission and extinction through each galaxy in
 local kpc. At each integration point, `gal_volume.gdshaderinc` combines the
@@ -292,12 +294,49 @@ The cloud locations, widths of secondary features, line strengths and RGB
 weights are illustrative. The display applies a common inverse hyperbolic sine
 stretch of luminance following [Lupton et al. (2004)](https://arxiv.org/abs/astro-ph/0312483).
 
+### Fitting stellar associations
+
+`tools/build_galaxy_clusters.py` registers each photograph in the tangent
+plane, separates M51 from NGC 5195 and suppresses bright foreground objects.
+It approximately inverts the display stretch and reserves some smooth light
+for the population model. It fits positive RGB luminosities of spherical
+Gaussians, from broad associations to compact knots. A Gaussian projects to
+a Gaussian with the same transverse width. This gives a sparse matrix for
+the fit at each of four widths (7.8, 3.6, 1.65 and 0.72 samples on the fitting
+grid). The fit uses a jittered triangular grid for the broad groups and peaks
+of the residual for the finest ones. The components describe an observed
+light distribution. Their number and luminosities have no interpretation as
+a census of physical star clusters.
+
+For inclination *i*, the two coordinates fixed by the photograph are *x*
+and *z cos(i) − y sin(i)*. Sampling a height *y* therefore adds *y tan(i)*
+to the midplane estimate of *z*. Neighbours share a corrugation of the gas
+layer. Smaller associations have less vertical scatter. The adopted height
+scales in kpc are 0.15 for M51, 0.32 for NGC 5195, 0.115 for M33, 0.23 for
+M31, 0.24 for the LMC and 0.48 for the SMC. M31's high inclination makes
+its deprojection particularly uncertain. The fit leaves much of its nucleus
+to the spheroid, splits broad groups among three depths and favours positions
+near the two HELGA rings along each sightline. The SMC has a depth gradient.
+
+Each `*_clusters.bin` begins with `GC01`, a little-endian uint32 count and a
+zlib stream with 16 little-endian float32 values per component. These are a
+Godot MultiMesh 3×4 transform in local kpc, integrated RGB light and Gaussian
+width in kpc. The six catalogues contain 468,845 components in total.
+In `galaxy_clusters.gdshader` a quad bounds the camera rays to test. The
+distance of each ray from the 3D centre determines the integrated brightness.
+Eight samples of the dust field between the centre and camera estimate
+foreground attenuation, with an empirical correction for unresolved clouds.
+Subpixel groups broaden at fixed flux. Resolved nearby groups fade before
+the camera reaches their centres. The catalogues stay fixed in their galaxy
+frames and have no gravitational mass.
+
 ### Views constructed from the model
 
 * **M51 and NGC 5195.** The two galaxies have independent coordinate frames.
   M51's young light follows its broad measured arms with an extra, narrower
   spiral ridge inside the pitch break. NGC 5195 has a warm bar and an offset
-  dust lane. Each galaxy handles its own extinction. Dust in one galaxy
+  dust lane. The fit tapers the overlapping outer arm along the tidal
+  extension. Each galaxy handles its own extinction. Dust in one galaxy
   cannot occult stars belonging to another.
 * **M31.** The two main dusty rings follow the 10.5 and 15.5 kpc radii in
   [HELGA VI](https://arxiv.org/abs/1306.2913). The azimuthal distortions,
@@ -318,8 +357,8 @@ stretch of luminance following [Lupton et al. (2004)](https://arxiv.org/abs/astr
   the [observed depth variations](https://arxiv.org/abs/1109.3980).
 * **Milky Way.** There is no external photograph. Compare the bar and
   spiral pattern with [the Spitzer illustration](https://www.jpl.nasa.gov/images/pia10748-our-milky-way-gets-a-makeover-artist-concept/).
-  The renderer follows the rotating bar and maser ridges below, using the
-  turbulent field to break up the blue arms and light up red associations.
+  The stellar light favours two main arms. The rotating bar, maser ridges
+  and turbulent field supply the structure of the gas and young stars.
 * **M104.** Compare [the Hubble mosaic](https://esahubble.org/images/opo0328a/)
   with the [De Looze et al. dust model](https://arxiv.org/abs/1109.0212).
   A dedicated shader takes 64 samples each through disc and bulge to resolve
@@ -337,6 +376,7 @@ stretch of luminance following [Lupton et al. (2004)](https://arxiv.org/abs/astr
   luminosities and colours are samples, with no individual identification.
 * **Encounters.** The same moving particles supply a diffuse component and a
   narrow one. Disc stars get a bluer response and bulge stars a warmer one.
+  A fixed sample of the disc particles marks bright, compact groups.
   The [Antennae field](https://www.eso.org/public/images/eso1137f/) gives
   context for the tidal tails. The calculation below models orbital evolution
   and cannot predict the sites or colours of individual starbursts.
@@ -815,7 +855,8 @@ Seen face-on, M104's dust then takes 0.03 mag.
   by eye):
   - M104's ring spans the same share of the field as Hubble's dust lane, at the same tilt.
   - M87's size and colour match ESO's VLT image.
-  - Missing: M87's jet and globular clusters, and the mottled texture of M104's lane.
+  - [Photo mode](#visible-light-photography) adds M87's jet and globular clusters
+    and the mottled texture of M104's lane.
 - **M51, the Whirlpool,** with its companion NGC 5195 (preset `gal_m51`): see
   [M51](#m51) below.
 - **NGC 5195:**

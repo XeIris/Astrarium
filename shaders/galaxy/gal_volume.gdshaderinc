@@ -47,9 +47,12 @@ float clump_density(vec4 n) {
 	return clamp(exp(0.94 * n.x - 0.48) * (0.48 + 2.6 * fold), 0.04, 13.0);
 }
 
-float whirlpool_dust(float base, float r, vec4 n) {
+float whirlpool_dust(float base, vec3 p, vec4 n) {
+	float r = length(p.xz);
 	float lanes = min(base, 10.0) * (1.0 - 0.94 * smoothstep(5.0, 8.5, r));
-	return lanes * clump_density(n);
+	// Even the inter-arm gas obscures embedded sources along a grazing ray.
+	float thin = gaussian((p.y + 0.018 * n.y) / 0.055) * (1.0 - smoothstep(6.0, 9.0, r));
+	return (lanes + 0.46 * thin) * clump_density(n);
 }
 
 #ifndef HII_ONLY
@@ -59,6 +62,7 @@ vec3 young_light(float j, vec4 n) {
 	float sites = 0.72 * n.z + 0.55 * n.x + 0.28 * n.w;
 	float hot = clamp(exp(1.42 * sites - 0.86), 0.06, 18.0);
 	float line = smoothstep(2.0, 2.95, sites) * hot;
+	if (uMedium == MW) line = 1.8 * smoothstep(1.56, 2.85, sites) * hot;
 	float knots = smoothstep(1.15, 2.1, n.w + 0.48 * n.z);
 	hot *= 0.84 + 2.4 * knots;
 	line *= 0.66 + 3.2 * knots;
@@ -75,7 +79,7 @@ vec3 medium_light(vec3 p, float r, vec3 arm, float jd, float jy, float footprint
 	vec3 stars = old * variation;
 	float birth = 0.0;
 	if (uMedium == WHIRLPOOL) {
-		opacity = whirlpool_dust(opacity, r, n);
+		opacity = whirlpool_dust(opacity, p, n);
 		float core = 1.0 - smoothstep(0.0, 4.0, r);
 		// A narrower ridge inside the break of the two broad stellar arms.
 		float phase = atan(p.z, p.x + 1e-7) - 2.13 - 2.35 * log(max(r, 0.1) / 4.9);
@@ -84,12 +88,20 @@ vec3 medium_light(vec3 p, float r, vec3 arm, float jd, float jy, float footprint
 		float taper = exp(-0.87 * max(r - 5.45, 0.0));
 		stars *= mix(vec3(0.66, 0.75, 0.85), vec3(1.45, 1.20, 1.05), core) * taper * (1.05 + 0.54 * arm_light);
 		birth = (jy * 0.85 + jd * gas * max(arm_light, 0.0)) * taper;
+		// The outer arm continues through the footprint of NGC 5195.
+		float bridge = gaussian((p.x + 7.85) / 1.43) * gaussian((p.z + 0.39 * p.x - 0.27 + n.y * 0.15) / 0.72);
+		stars += vec3(0.90, 1.05, 1.34) * 3.7e8 * bridge * gaussian(h / 0.22) * variation;
 	} else if (uMedium == MW) {
-		vec2 bar = vec2(dot(p.xz, uBar.xy), dot(p.zx, uBar.xy * vec2(1.0, -1.0))) / vec2(4.6, 1.4);
+		vec2 bar = vec2(dot(p.xz, uBar.xy), dot(p.zx, uBar.xy * vec2(1.0, -1.0))) / vec2(5.35, 1.25);
 		float ridge = smoothstep(0.0, 1.5, arm.r);
 		float band = smoothstep(3.0, 5.5, r) * (1.0 - smoothstep(10.0, 17.5, r));
-		stars *= vec3(0.66, 0.77, 1.04) + vec3(6.0, 4.68, 3.0) * exp(-dot(bar, bar));
-		birth = 1.1 * jy + jd * (0.13 + ridge) * band * 7.0 * gas;
+		stars *= vec3(0.50, 0.69, 1.15) + vec3(8.4, 8.02, 4.74) * exp(-dot(bar, bar));
+		// The old stellar spiral has two strong arms. Young associations
+		// also follow the weaker, independently measured maser ridges.
+		float major = clamp(0.5 + 0.5 * arm.b * exp((r - uSpiral.y) / uSpiral.z), 0.0, 1.0);
+		float disc = gaussian((r - 13.5) / 3.95) * smoothstep(2.0, 5.2, r);
+		stars += jd * vec3(0.78, 1.03, 1.77) * (1.65 + 5.5 * major * major + 1.35 * ridge) * disc;
+		birth = (0.39 + 1.78 * major) * jy + jd * (0.11 + ridge) * band * (4.0 + 24.0 * major) * gas;
 		opacity *= dust;
 	} else if (uMedium == ANDROMEDA) {
 		// The broad HELGA rings split into dusty ridges across the inclined disc.
@@ -143,8 +155,8 @@ vec3 medium_light(vec3 p, float r, vec3 arm, float jd, float jy, float footprint
 		stars = vec3(1.35, 1.05, 0.78) * 3.4e8 * bar * variation * gaussian(h / 0.36);
 		birth = 6.0e7 * gaussian(lane / 0.18) * gas * gaussian(r / 2.3);
 	} else if (uMedium == SOMBRERO) {
-		opacity *= 0.55 + 0.9 * dust;
-		return old + young;
+		opacity *= 0.71 + 1.54 * dust;
+		return (old + young) * (1.0 - 0.86 * smoothstep(7.8, 11.5, r));
 	}
 	return stars + young_light(birth, n);
 }

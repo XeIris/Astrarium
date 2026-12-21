@@ -27,15 +27,24 @@ asks of a redistributor.
 
 ## Galaxy reference images
 
-These published views are visual references for the
-[galaxy renderer](docs/physics/galaxies.md#visible-light-photography).
-They are external to the game and retain their publishers’ terms.
+The six stellar catalogues in `assets/galaxy/` are adaptations of these
+images under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). See
+[ESA/Hubble](https://esahubble.org/copyright/) and [ESO](https://www.eso.org/public/copyright/).
+The builder registers the images, suppresses foreground sources, fits spherical
+light distributions at several scales and estimates their depths. Please keep
+the credits and licence with the data.
 
-- [Whirlpool](https://esahubble.org/images/heic0506a/) · NASA, ESA, S. Beckwith (STScI), and The Hubble Heritage Team (STScI/AURA)
-- [Andromeda](https://esahubble.org/images/heic1112f/) · ESA/Hubble & Digitized Sky Survey 2. Acknowledgment to Davide De Martin (ESA/Hubble)
-- [Triangulum](https://www.eso.org/public/images/eso1424a/) · ESO
-- [Large Magellanic Cloud](https://commons.wikimedia.org/wiki/File:LMC_full_color_%28Large_Magellanic_Cloud%29.jpg) · Harel Boren, 2024
-- [Small Magellanic Cloud](https://www.eso.org/public/images/eso1008b/) · ESO/Digitized Sky Survey 2. Acknowledgements to Davide De Martin
+| Output | Publication JPEG to save locally | Source and credit |
+|---|---|---|
+| `m51_clusters.bin`, `ngc5195_clusters.bin` | [m51.jpg](https://cdn.esahubble.org/archives/images/publicationjpg/heic0506a.jpg) | [Whirlpool](https://esahubble.org/images/heic0506a/) · NASA, ESA, S. Beckwith (STScI), and The Hubble Heritage Team (STScI/AURA) |
+| `m31_clusters.bin` | [m31.jpg](https://cdn.esahubble.org/archives/images/publicationjpg/heic1112f.jpg) | [Andromeda](https://esahubble.org/images/heic1112f/) · ESA/Hubble & Digitized Sky Survey 2. Acknowledgment to Davide De Martin (ESA/Hubble) |
+| `m33_clusters.bin` | [m33.jpg](https://cdn.eso.org/images/publicationjpg/eso1424a.jpg) | [Triangulum](https://www.eso.org/public/images/eso1424a/) · ESO |
+| `lmc_clusters.bin` | [large.jpg](https://upload.wikimedia.org/wikipedia/commons/e/e6/LMC_full_color_%28Large_Magellanic_Cloud%29.jpg) | [Large Magellanic Cloud](https://commons.wikimedia.org/wiki/File:LMC_full_color_%28Large_Magellanic_Cloud%29.jpg) · Harel Boren, 2024 |
+| `smc_clusters.bin` | [smc.jpg](https://cdn.eso.org/images/publicationjpg/eso1008b.jpg) | [Small Magellanic Cloud](https://www.eso.org/public/images/eso1008b/) · ESO/Digitized Sky Survey 2. Acknowledgements to Davide De Martin |
+
+Rebuild with `python3 tools/build_galaxy_clusters.py /path/to/jpegs` using NumPy,
+SciPy and Pillow. The builder checks each JPEG's SHA-256 because registration
+depends on the exact crop. See [the imaging model](docs/physics/galaxies.md#fitting-stellar-associations).
 
 ## Public-domain and freely usable data
 

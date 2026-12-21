@@ -26,6 +26,9 @@ uniform bool uPhoto = false;
 varying vec3 vCol;
 varying vec2 vUV;
 varying float vCore;
+varying vec3 vRadius;
+varying flat vec3 vCentre;
+varying flat vec3 vYoung;
 
 void vertex() {
 	int i = VERTEX_ID / 4;
@@ -40,26 +43,37 @@ void vertex() {
 	// A diffuse population carries the faint tidal tails between sparsely
 	// sampled stars. Concentrate the remaining light in a narrower kernel.
 	vCore = 1.0;
+	vYoung = vec3(1.0);
 	if (uPhoto) {
 		bool young = g < 4;
-		float blur = young ? 2.2 : 1.3;
-		vCol *= (young ? vec3(0.71, 1.04, 1.82) : vec3(1.15, 0.97, 0.86)) / (blur * blur);
+		float blur = young ? 4.15 : 1.66;
+		// A stable subset of the luminous disc particles represents compact
+		// associations. Keep their colours attached to the same trajectories.
+		uint h = uint(i) * 747796405u + 2891336453u;
+		h = ((h >> ((h >> 28u) + 4u)) ^ h) * 277803737u;
+		float age = float(h >> 8u) * (1.0 / 16777216.0);
+		vYoung = young ? mix(vec3(0.70, 1.13, 1.86), vec3(4.7, 0.45, 0.69), smoothstep(0.93, 1.0, age)) : vec3(1.0);
+		vCol *= (young ? vec3(1.23, 1.63, 2.08) : vec3(1.99, 1.68, 1.29)) / (blur * blur);
 		vCore = min(blur * 1.45, blur * s / (MIN_PX * uPix * dist));
 		s *= blur;
 	}
 	vUV = corner * EXTENT;
 	vec4 view = VIEW_MATRIX * vec4(rel, 1.0);
+	vCentre = view.xyz / s;
 	view.xy += corner * EXTENT * s;
+	vRadius = view.xyz;
 	VERTEX = view.xyz;
 }
 
 void fragment() {
 	if (is_temp_pass(CAMERA_VISIBLE_LAYERS)) discard;
 	float r = -0.5 * dot(vUV, vUV);
-	float weight = exp(r);
 	if (uPhoto) {
+		vec3 impact = cross(normalize(vRadius), vCentre);
+		r = -0.5 * dot(impact, impact);
 		float k = vCore * vCore;
-		weight = mix(weight, HELD * k * exp(r * k), 0.32);
+		ALBEDO = vCol * mix(vec3(exp(r)), vYoung * HELD * k * exp(r * k), 0.20);
+	} else {
+		ALBEDO = vCol * exp(r);
 	}
-	ALBEDO = vCol * weight;
 }

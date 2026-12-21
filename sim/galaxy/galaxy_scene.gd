@@ -484,7 +484,8 @@ func update(dt: float) -> void:
 		_objects_mat.set_shader_parameter("uSunRel", DVec3.new().rel_v3(cam_pos))
 		var weight := photo if cluster_view else 1.0
 		# The short exposure on the jet leaves only the brightest clusters visible.
-		if model.key == "m87": weight *= lerpf(0.065, 1.0, smoothstep(12.0, 40.0, cam_pos.length()))
+		if model.key == "m87": weight *= lerpf(0.24, 2.4, smoothstep(12.0, 40.0, cam_pos.length()))
+		if model.key == "m104": weight *= 2.1
 		_objects_mat.set_shader_parameter("uFarW", weight)
 		_objects_mat.set_shader_parameter("uGain", visual.last_gain)
 		_objects_mat.set_shader_parameter("uPixSr", visual.last_pix_sr)

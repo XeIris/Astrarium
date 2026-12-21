@@ -265,6 +265,7 @@ func _init(model: Dictionary, defer_arms := false) -> void:
 	ism_layers = Vector2(2.0 * minf(thin, 1.0), 2.0 * (young_h if young_pop != null else minf(thin, 1.0)))
 	if ism_applies and not lanes.is_empty(): ism_feathers = _feather_frame()
 	_build_glow(model)
+	_build_associations(model)
 	_build_stars(model)
 	if not defer_arms and has_map(): apply_arms(bake_arms())
 	if not defer_arms:
@@ -451,6 +452,49 @@ func _build_glow(model: Dictionary) -> void:
 	glow.extra_cull_margin = 16384.0
 	group.add_child(glow)
 
+const CLUSTER_SHADER := preload("res://shaders/galaxy/galaxy_clusters.gdshader")
+const CLUSTER_KEYS := ["m51", "ngc5195", "m31", "m33", "smc", "lmc"]
+var associations: MultiMeshInstance3D
+var association_mat: ShaderMaterial
+
+func _build_associations(model: Dictionary) -> void:
+	if not RDU.available() or _model_key not in CLUSTER_KEYS: return
+	var path := "res://assets/galaxy/%s_clusters.bin" % _model_key
+	var bytes := FileAccess.get_file_as_bytes(path)
+	if bytes.size() < 8 or bytes.slice(0, 4).get_string_from_ascii() != "GC01":
+		push_error("Invalid stellar catalogue ", path)
+		return
+	var n := bytes.decode_u32(4)
+	if n < 1 or n > 500000:
+		push_error("Invalid association count ", path)
+		return
+	# Each component is an affine transform plus four floats of light and size.
+	var data := bytes.slice(8).decompress(n * 64, FileAccess.COMPRESSION_DEFLATE)
+	if data.size() != n * 64:
+		push_error("Incomplete stellar catalogue ", path)
+		return
+	var quad := QuadMesh.new()
+	quad.size = Vector2(2, 2)
+	var mesh := MultiMesh.new()
+	mesh.mesh = quad
+	mesh.transform_format = MultiMesh.TRANSFORM_3D
+	mesh.use_custom_data = true
+	mesh.instance_count = n
+	mesh.buffer = data.to_float32_array()
+	association_mat = ShaderMaterial.new()
+	association_mat.shader = CLUSTER_SHADER
+	_light_uniforms(model, association_mat)
+	association_mat.set_shader_parameter("uExt", glow_mat.get_shader_parameter("uExt"))
+	association_mat.set_shader_parameter("uClouds", cloud_field())
+	association_mat.set_shader_parameter("uMedium", MEDIA.find(_model_key))
+	associations = MultiMeshInstance3D.new()
+	associations.name = "Associations"
+	associations.multimesh = mesh
+	associations.material_override = association_mat
+	associations.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	associations.custom_aabb = AABB(-_glow_box, 2.0 * _glow_box)
+	group.add_child(associations)
+
 func _build_stars(model: Dictionary) -> void:
 	var count := SPAN * SPAN * SPAN * SLOTS
 	var arr := []
@@ -540,6 +584,14 @@ func update(cam_local: DVec3, t_myr: float, tr: GalTracers, ahead: float, fov_ra
 	if res_override >= 0.0: res = res_override
 	glow_mat.set_shader_parameter("uCamLocal", cl)
 	var imaging := photo * smoothstep(0.4, 4.0, cl.length())
+	if associations != null:
+		var detail := smoothstep(6.0, 36.0, _glow_box.x / maxf(cl.length() * pix, 1e-6))
+		glow_mat.set_shader_parameter("uAssociations", detail)
+		associations.visible = show_glow and imaging * detail > 0.0
+		if associations.visible:
+			association_mat.set_shader_parameter("uGain", gain * imaging * detail / (4.0 * PI))
+			association_mat.set_shader_parameter("uPix", pix)
+			association_mat.set_shader_parameter("uCamLocal", cl)
 	glow_mat.set_shader_parameter("uPhoto", imaging)
 	glow_mat.set_shader_parameter("uGain", gain / (4.0 * PI))
 	var sampled_h := glow_h if glow_h > 0.0 and glow.layers == RenderPipeline.GALAXY_GLOW_LAYER else viewport_h
@@ -1350,7 +1402,7 @@ func apply_arms(baked: Dictionary) -> void:
 		for mat in [glow_mat, star_mat]:
 			mat.set_shader_parameter("uDiscMap", Vector2(disc_k * _arm_scale.z, float(disc_map.z)))
 	if not dust_map.is_empty():
-		for mat in [glow_mat, star_mat, hii_mat]:
+		for mat in [glow_mat, star_mat, hii_mat, association_mat]:
 			if mat == null: continue
 			mat.set_shader_parameter("uDustMap", Vector2(float(dust_map.kappa) * _arm_scale.y, float(dust_map.z)))
 	if not spiral.is_empty() and _arm_scale.z != 1.0:
@@ -1359,10 +1411,10 @@ func apply_arms(baked: Dictionary) -> void:
 	if not dust.is_empty() and _arm_scale.y != 1.0:
 		var k: float = dust.kappa
 		# The HII regions' dust_to_camera reads the same scaled green channel.
-		for mat in [glow_mat, star_mat, hii_mat]:
+		for mat in [glow_mat, star_mat, hii_mat, association_mat]:
 			if mat == null: continue
 			mat.set_shader_parameter("uDustArm", Vector4(k * dust.rhoArm * _arm_scale.y, dust.rm, dust.ra, dust.ca))
-	for mat in [glow_mat, star_mat, hii_mat]:
+	for mat in [glow_mat, star_mat, hii_mat, association_mat]:
 		if mat == null: continue
 		mat.set_shader_parameter("uArmMap", arm_tex)
 		mat.set_shader_parameter("uArmHalf", ARM_HALF)

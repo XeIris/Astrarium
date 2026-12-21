@@ -56,9 +56,9 @@ float dust_to_camera(vec3 p, vec3 dir, float dist) {
 		vec3 q = p + dir * ((float(i) + 0.5) * dt);
 		float k = gal_dust(q);
 		float opacity = k * m;
-		if (uPhoto > 0.0 && k > 0.0) {
+		if (uPhoto > 0.0) {
 			vec4 n = turbulence(q, max(dist * uPix, 0.42 * dt));
-			opacity = mix(opacity, whirlpool_dust(k, length(q.xz), n), uPhoto);
+			opacity = mix(opacity, whirlpool_dust(k, q, n), uPhoto);
 		}
 		tau += opacity * dt;
 	}
@@ -73,10 +73,11 @@ void vertex() {
 	float s = max(CUSTOM1.z, sc);
 	vec3 att = exp(-dust_to_camera(c, -rel / dist, dist) * uExt);
 	vQ = s / sc;
+	att *= 1.0 - uPhoto * smoothstep(6.8, 9.5, length(c.xz));
 	float held_n = pow(erf_pos(EXTENT * 0.70710678), 2.0);
 	float held_c = pow(erf_pos(EXTENT * vQ * 0.70710678), 2.0);
-	vStars = CUSTOM0.rgb * mix(1.0, 0.088, uPhoto) * att * uGain / (6.2831853 * sc * sc * held_c);
-	vLines = CUSTOM2.rgb * mix(vec3(1.0), vec3(0.83, 0.25, 0.32), uPhoto) * att * uGain / (6.2831853 * s * s * held_n);
+	vStars = CUSTOM0.rgb * mix(1.0, 0.056, uPhoto) * att * uGain / (6.2831853 * sc * sc * held_c);
+	vLines = CUSTOM2.rgb * mix(vec3(1.0), vec3(0.62, 0.20, 0.27), uPhoto) * att * uGain / (6.2831853 * s * s * held_n);
 	vUV = CUSTOM1.xy * EXTENT;
 	vec4 view = MODELVIEW_MATRIX * vec4(c, 1.0);
 	// The quad's half-width in view units: kpc times the group's scale.

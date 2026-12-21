@@ -116,7 +116,9 @@ func capture(key: String, lens: Array, path: String, count: int) -> bool:
 		stage.cam.roll = OrreryCamera.roll_onto(Basis.looking_at(-v, Vector3.UP), up)
 		for j in (6 if i == 0 else 1):
 			stage.animate(0.0)
-			await RenderingServer.frame_post_draw
+			# A covered macOS window may never present the next frame.
+			RenderingServer.force_draw(true, 1.0 / 60.0)
+			await process_frame
 		var img := root.get_texture().get_image()
 		if img.save_jpg(path.path_join("%s-%03d.jpg" % [key, i]), 0.94) != OK: return false
 	return true
