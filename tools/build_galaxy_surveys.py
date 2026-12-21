@@ -5,6 +5,7 @@ import hashlib
 import struct
 import zlib
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import numpy as np
 from astropy.io import fits
@@ -253,6 +254,11 @@ if __name__ == "__main__":
     parser.add_argument("--only", choices=models)
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
-    for name, build in models.items():
-        if args.only is None or args.only == name:
-            build(args.sources, args.out)
+    # Keep the installed models intact if a later input or fit fails.
+    with TemporaryDirectory(dir=args.out, prefix=".survey-") as tmp:
+        staged = Path(tmp)
+        for name, build in models.items():
+            if args.only is None or args.only == name:
+                build(args.sources, staged)
+        for asset in staged.glob("*.bin"):
+            asset.replace(args.out / asset.name)

@@ -441,12 +441,18 @@ func _advance_encounter(dt: float) -> float:
 	stage.cam.target.set_v(_enc_centre.x, _enc_centre.y, _enc_centre.z)
 	return accepted
 
+func _view_distance() -> float:
+	# Free flight leaves the orbit radius parked at the last framing.
+	if stage.state.cam_mode == "free": return stage.cam_pos.distance_to(stage.cam.target)
+	return stage.cam.radius
+
 ## Per frame, after the camera: place and update the drawing.
 func update(dt: float) -> void:
 	if not active: return
+	var view_r := _view_distance()
 	var photo := 1.0 if photographic and stage.pipe.postfx.band == Spectrum.VISIBLE_BAND else 0.0
 	if visual != null:
-		photo *= smoothstep(0.4, 4.0, stage.cam.radius)
+		photo *= smoothstep(0.4, 4.0, view_r)
 		visual.photo = photo
 	stage.pipe.postfx.galaxy_photo = photo
 	if enc_visual != null:
@@ -476,8 +482,8 @@ func update(dt: float) -> void:
 		rays.append(to_centre.normalized())
 	visual.adapt(rays, cam_pos.to_v3(), SkyModel.star_gain(), dt if _adapted else 0.0)
 	_adapted = true
-	visual.update(cam_pos, t_myr, tracers, ahead, deg_to_rad(stage.cam_fov), float(pipe.render_size.y), SkyModel.star_gain(), stage.cam.radius, glow_h)
-	_update_neighbours(cam_pos, glow_h)
+	visual.update(cam_pos, t_myr, tracers, ahead, deg_to_rad(stage.cam_fov), float(pipe.render_size.y), SkyModel.star_gain(), view_r, glow_h)
+	_update_neighbours(cam_pos, glow_h, view_r)
 	if _objects_mat != null:
 		var cluster_view := CLUSTERS.has(model.key)
 		_objects.visible = visual.show_stars and visual.show_catalogue and (not cluster_view or photo > 0.0)
@@ -679,7 +685,7 @@ func _build_neighbours() -> void:
 
 ## Each neighbour where it is relative to the camera, tilted, at the Milky Way's exposure.
 ## Its star lattice runs only with the camera inside its box.
-func _update_neighbours(cam_pos: DVec3, glow_h: float) -> void:
+func _update_neighbours(cam_pos: DVec3, glow_h: float, view_r: float) -> void:
 	for nb in neighbours:
 		var v: GalaxyVisual = nb.visual
 		var rel: Vector3 = (nb.centre as DVec3).rel_v3(cam_pos)
@@ -693,7 +699,7 @@ func _update_neighbours(cam_pos: DVec3, glow_h: float) -> void:
 		v.show_glow = visual.show_glow and not nb.get("hide", false)
 		v.show_stars = visual.show_stars
 		v.res_override = -1.0 if cl.length() < float(nb.extent) else 0.0
-		v.update(DVec3.new(cl.x, cl.y, cl.z), t_myr, null, 0.0, deg_to_rad(stage.cam_fov), float(stage.pipe.render_size.y), SkyModel.star_gain(), stage.cam.radius, glow_h)
+		v.update(DVec3.new(cl.x, cl.y, cl.z), t_myr, null, 0.0, deg_to_rad(stage.cam_fov), float(stage.pipe.render_size.y), SkyModel.star_gain(), view_r, glow_h)
 
 func _clear_landmarks() -> void:
 	if is_instance_valid(_lm_layer): _lm_layer.queue_free()
@@ -798,7 +804,7 @@ func sync_hud() -> void:
 	hud.set_shown("galLayers", not enc)
 	hud.set_shown("galEncounter", enc)
 	if enc: hud.set_prose("galEncounter", _enc_state())
-	hud.set_text("galDist", fmt_kpc(stage.cam.radius))
+	hud.set_text("galDist", fmt_kpc(_view_distance()))
 	for r in RATES:
 		hud.set_active("[data-gal-rate=%s]" % str(r), absf(asked - float(r)) < 1e-9 or (float(r) == 0.0 and stage.state.paused))
 	hud.set_active("galPhoto", photographic)

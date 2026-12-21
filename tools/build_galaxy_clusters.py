@@ -10,6 +10,7 @@ import json
 import struct
 import zlib
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import numpy as np
 from PIL import Image
@@ -427,13 +428,17 @@ if __name__ == "__main__":
     parser.add_argument("--out", type=Path, default=Path(__file__).resolve().parents[1] / "assets/galaxy")
     args = parser.parse_args()
     args.out.mkdir(exist_ok=True, parents=True)
-    for galaxy in ([args.only] if args.only else FIELDS):
-        directory = args.surveys or args.sources
-        model = catalogue(galaxy, args.sources, directory, args.refine)
-        data = struct.pack("<4sI", b"GC01", len(model)) + zlib.compress(model.tobytes())
-        if galaxy != "ngc5195":
-            dust = dust_volume(galaxy, directory) if galaxy in SURVEYS else cloud_gas(galaxy, model)
-            (args.out / (galaxy + "_dust.bin")).write_bytes(dust)
-        path = args.out / (galaxy + "_clusters.bin")
-        path.write_bytes(data)
-        print(galaxy, struct.unpack_from("<I", data, 4)[0], "components", len(data), "bytes", flush=True)
+    directory = args.surveys or args.sources
+    # Finish all requested fits before replacing any catalogue or its dust.
+    with TemporaryDirectory(dir=args.out, prefix=".optical-") as tmp:
+        staged = Path(tmp)
+        for galaxy in ([args.only] if args.only else FIELDS):
+            model = catalogue(galaxy, args.sources, directory, args.refine)
+            data = struct.pack("<4sI", b"GC01", len(model)) + zlib.compress(model.tobytes())
+            if galaxy != "ngc5195":
+                dust = dust_volume(galaxy, directory) if galaxy in SURVEYS else cloud_gas(galaxy, model)
+                (staged / (galaxy + "_dust.bin")).write_bytes(dust)
+            (staged / (galaxy + "_clusters.bin")).write_bytes(data)
+            print(galaxy, len(model), "components", len(data), "bytes", flush=True)
+        for asset in staged.glob("*.bin"):
+            asset.replace(args.out / asset.name)

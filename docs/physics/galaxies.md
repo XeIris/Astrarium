@@ -325,8 +325,11 @@ Godot MultiMesh 3×4 transform in local kpc, integrated RGB light and Gaussian
 width in kpc. The six optical stellar fits contain 468,843 components in total.
 In `galaxy_clusters.gdshader` a quad bounds the camera rays to test. The
 distance of each ray from the 3D centre determines the integrated brightness.
-Eight samples of the dust field between the centre and camera estimate
-foreground attenuation, with an empirical correction for unresolved clouds.
+The shader clips the ray from the centre to the camera to the bounds of
+the dust layer. It takes at least eight samples, spaced at most 1 kpc apart
+on long paths through the disc. The Milky Way's spiral crests add opacity
+to this foreground just as they do for diffuse light. The attenuation
+includes an empirical correction for unresolved clouds.
 Subpixel groups broaden at fixed flux. Resolved nearby groups fade before
 the camera reaches their centres. The catalogues stay fixed in their galaxy
 frames and have no gravitational mass.
@@ -404,6 +407,9 @@ Run `python3 tools/build_galaxy_surveys.py "$sources"` with the
 and the same Python libraries as above. Use `--only milky_way`, `--only m104`
 or `--only m87` for one galaxy and `--out` to build outside the project.
 All seven outputs are deterministic for the pinned inputs and environment.
+Both builders finish all requested fits in a temporary directory before
+replacing the output files individually. This preserves the installed
+models if an input is missing or a fit fails.
 The three GC01 catalogues use the same spherical integrator as the optical
 fits. GH01 files contain a little-endian uint32 count followed by a zlib
 stream of seven little-endian float32 values per globular cluster (x, y, z

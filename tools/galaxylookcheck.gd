@@ -197,6 +197,106 @@ func edge_clouds(v: GalaxyVisual) -> void:
 	v.show_hii = true
 	v.show_tracers = true
 
+func dust_test_volume(slice: Image) -> ImageTexture3D:
+	var volume := ImageTexture3D.new()
+	var err := volume.create(slice.get_format(), slice.get_width(), slice.get_height(), 2, false, [slice, slice])
+	if err != OK: check("create foreground test volume", false)
+	return volume
+
+# Isolate one association so diffuse emission or a change in exposure cannot
+# mask a missed dust band. Move the group to vary the phase of the march.
+func association_foreground() -> void:
+	var view := SubViewport.new()
+	view.size = Vector2i(96, 96)
+	view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	view.own_world_3d = true
+	add_child(view)
+	var camera := Camera3D.new()
+	camera.fov = 5.0
+	camera.cull_mask = 1
+	camera.environment = Environment.new()
+	camera.environment.background_mode = Environment.BG_COLOR
+	camera.environment.background_color = Color.BLACK
+	view.add_child(camera)
+	var group := MultiMeshInstance3D.new()
+	var mesh := MultiMesh.new()
+	mesh.mesh = QuadMesh.new()
+	mesh.transform_format = MultiMesh.TRANSFORM_3D
+	mesh.use_custom_data = true
+	mesh.instance_count = 1
+	mesh.set_instance_custom_data(0, Color(1, 1, 1, 0.2))
+	group.multimesh = mesh
+	group.custom_aabb = AABB(Vector3.ONE * -100, Vector3.ONE * 200)
+	var mat := ShaderMaterial.new()
+	mat.shader = GalaxyVisual.CLUSTER_SHADER
+	group.material_override = mat
+	view.add_child(group)
+	mat.set_shader_parameter("uPix", 2.0 * tan(deg_to_rad(camera.fov) / 2.0) / view.size.y)
+	mat.set_shader_parameter("uGain", 0.12)
+	mat.set_shader_parameter("uExt", Vector3.ONE)
+	var neutral := Image.create(2, 2, false, Image.FORMAT_RGBAF)
+	neutral.fill(Color(0.5, 0.5, 0.5, 0.5))
+	mat.set_shader_parameter("uClouds", dust_test_volume(neutral))
+	var compare := func(label: String, distance: float, field: String, clear: Texture, dusty: Texture) -> void:
+		mesh.set_instance_transform(0, Transform3D(Basis.IDENTITY, Vector3.FORWARD * distance))
+		var light: Array[float] = []
+		for texture in [clear, dusty]:
+			mat.set_shader_parameter(field, texture)
+			for i in 3: await RenderingServer.frame_post_draw
+			light.append(view.get_texture().get_image().get_pixel(48, 48).r)
+		check("%s dims the association (%.3f to %.3f)" % [label, light[0], light[1]],
+			is_finite(light[0]) and is_finite(light[1]) and light[0] > 0.1 and light[1] < 0.9 * light[0])
+
+	# At 1 kpc per row, rows 47 and 48 occupy z = 16..18 kpc.
+	mat.set_shader_parameter("uMedium", GalaxyVisual.MEDIA.find("m31"))
+	mat.set_shader_parameter("uSurveyRadius", 31.0)
+	mat.set_shader_parameter("uEdge", 35.0)
+	mat.set_shader_parameter("uCamLocal", Vector3(-5.9, 0.32, 55.0))
+	var slice := Image.create(2, 62, false, Image.FORMAT_R8)
+	slice.fill(Color.BLACK)
+	var empty := dust_test_volume(slice)
+	slice.fill_rect(Rect2i(0, 47, 2, 2), Color(0.22, 0, 0))
+	var band := dust_test_volume(slice)
+	for depth in [24.2, 24.9, 26.5, 28.1]:
+		await compare.call("M31 near-side band from z = -%.1f" % depth, 55.0 + depth, "uSurveyDust", empty, band)
+
+	# Change only the stellar spiral channel, leaving the base dust map blank.
+	mat.set_shader_parameter("uSurveyRadius", 0.0)
+	mat.set_shader_parameter("uMedium", GalaxyVisual.MEDIA.find("milky_way"))
+	mat.set_shader_parameter("uCamLocal", Vector3(13, 0.1, 8))
+	mat.set_shader_parameter("uYoung", Vector4(0, 0.05, 0, 1))
+	var arm := Image.create(2, 2, false, Image.FORMAT_RGBA8)
+	arm.fill(Color.BLACK)
+	var blank := ImageTexture.create_from_image(arm)
+	arm.fill(Color.BLUE)
+	await compare.call("Milky Way arm crest", 8.0, "uArmMap", blank, ImageTexture.create_from_image(arm))
+	view.queue_free()
+
+func free_fly_photo(v: GalaxyVisual) -> void:
+	var g: GalaxyScene = stage.galaxy
+	g.frame("whole")
+	stage.set_cam_mode("free")
+	stage.cam_pos.set_v(0.0, 0.0, 0.2)
+	await settle(1)
+	check("Free Fly from a wide orbit fades Photo near the target",
+		v.photo == 0.0 and stage.pipe.postfx.galaxy_photo == 0.0)
+	stage.set_cam_mode("orbit")
+	g.frame("sun")
+	await settle(1)
+	check("the close solar orbit keeps Photo off", v.photo == 0.0 and stage.pipe.postfx.galaxy_photo == 0.0)
+	stage.set_cam_mode("free")
+	for distance: float in [2.2, 6.0]:
+		stage.cam_pos.copy_from(stage.cam.target)
+		stage.cam_pos.z += distance
+		await settle(1)
+		g.sync_hud()
+		var expected := smoothstep(0.4, 4.0, distance)
+		check("Free Fly uses the distance to the Sun at %.1f kpc" % distance,
+			is_equal_approx(v.photo, expected) and is_equal_approx(stage.pipe.postfx.galaxy_photo, expected)
+			and stage.hud.get_el("galDist").text == GalaxyScene.fmt_kpc(distance))
+	stage.set_cam_mode("orbit")
+	g.frame("whole")
+
 # Test the default photographic rendering, then switch through the same control
 # as the observer. The numerical comparisons below measure population light in V.
 func photo_mode(key: String) -> void:
@@ -251,7 +351,9 @@ func photo_mode(key: String) -> void:
 		v.associations.multimesh.visible_instance_count = 0
 		var halo := await hdr()
 		v.associations.multimesh.visible_instance_count = -1
-		check("M87 optical jet adds light to the halo", finite_frame(jet) and glow_error(jet, halo) > 0.001)
+		var jet_light := glow_error(jet, halo)
+		check("M87 optical jet adds light to the halo (%.4f)" % jet_light,
+			finite_frame(jet) and finite_frame(halo) and is_finite(jet_light) and jet_light > 0.001)
 		g.frame("whole")
 	if key == "gal_m51":
 		await edge_clouds(v)
@@ -299,6 +401,7 @@ func _ready() -> void:
 		printerr("GALAXYLOOKCHECK timed out")
 		get_tree().quit(1))
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	await association_foreground()
 	stage = load("res://main.tscn").instantiate()
 	stage._cmd["settings"] = "default"
 	add_child(stage)
@@ -314,6 +417,7 @@ func _ready() -> void:
 	check("the scene is up with its tracers", stage.galaxy.active and v != null and stage.galaxy.tracers != null)
 	if v != null:
 		await views(v)
+		await free_fly_photo(v)
 		await photo_mode("milky_way")
 		await profile(v)
 		await through_dust(v, "edge")

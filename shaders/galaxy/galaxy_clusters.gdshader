@@ -22,23 +22,38 @@ varying flat float vRatio;
 // thin layer even for an older group well above the midplane.
 float foreground(vec3 p, vec3 d, float dist, float size) {
 	if (uMedium == 0) return 0.0;
-	float layer = uMedium == SMC || uMedium == LMC ? 3.5 : 0.52;
+	float layer = uMedium == SMC || uMedium == LMC ? 4.0 : 0.52;
 	if (uMedium == SOMBRERO) layer = 0.06;
+	// Clip the group-to-eye segment to the medium. The stellar arm map
+	// can end well inside the survey, especially on long chords through M31.
+	float extent = max(uEdge, uSurveyRadius);
+	vec3 bounds = vec3(extent, layer, extent);
 	float t0 = 0.0;
-	float t1 = min(dist, 2.0 * uArmHalf);
-	if (abs(d.y) > 1e-5) {
-		float boundary = sign(d.y) * layer;
-		t0 = max(t0, (-boundary - p.y) / d.y);
-		t1 = min(t1, (boundary - p.y) / d.y);
+	float t1 = dist;
+	for (int axis = 0; axis < 3; axis++) {
+		if (abs(d[axis]) < 1e-7) {
+			if (abs(p[axis]) > bounds[axis]) return 0.0;
+			continue;
+		}
+		float boundary = sign(d[axis]) * bounds[axis];
+		t0 = max(t0, (-boundary - p[axis]) / d[axis]);
+		t1 = min(t1, (boundary - p[axis]) / d[axis]);
 	}
 	if (t1 <= t0) return 0.0;
-	float dt = (t1 - t0) / 8.0;
+	// Keep eight samples through the thin layer and at least two across
+	// a 2 kpc dust band on grazing rays. Anchor long steps to the group.
+	float span = t1 - t0;
+	int steps = max(8, int(ceil(span)));
+	float dt = min(span / 8.0, 1.0);
 	float tau = 0.0;
-	for (int i = 0; i < 8; i++) {
-		vec3 q = p + d * (t0 + (float(i) + 0.5) * dt);
+	for (int i = 0; i < steps; i++) {
+		float start = float(i) * dt;
+		float ds = min(dt, span - start);
+		vec3 q = p + d * (t0 + start + 0.5 * ds);
 		float k = (uMedium == WHIRLPOOL || uMedium == MW || uMedium == SOMBRERO) ? gal_dust(q) : 0.0;
-		medium_light(q, length(q.xz), vec3(0.0), 0.0, 0.0, max(size, dt * 0.42), vec3(0.0), vec3(0.0), k);
-		tau += k * dt;
+		vec3 arm = uMedium == MW ? gal_arm_map3(q) : vec3(0.0);
+		medium_light(q, length(q.xz), arm, 0.0, 0.0, max(size, ds * 0.42), vec3(0.0), vec3(0.0), k);
+		tau += k * ds;
 	}
 	return tau;
 }
