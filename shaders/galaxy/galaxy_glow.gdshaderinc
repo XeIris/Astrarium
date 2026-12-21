@@ -531,7 +531,7 @@ void fragment() {
 		if (uAssociations > 0.0 && uMedium != ANDROMEDA) {
 			float diffuse = 0.115;
 			if (uMedium == COMPANION) diffuse = 0.145;
-			if (uMedium == LMC) diffuse = 0.145;
+			if (uMedium == LMC) diffuse = 0.060;
 			if (uMedium == SMC) diffuse = 0.135;
 			if (uMedium == WHIRLPOOL) diffuse = 0.071;
 			imaged *= mix(1.0, diffuse, uAssociations);

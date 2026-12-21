@@ -267,9 +267,9 @@ used for photometry and positions of the tracers are independent of the switch.
 
 ### Light through gas and dust
 
-Five [published images](../../THIRD_PARTY.md#galaxy-reference-images) constrain
-the 3D distribution of light in six galaxies. The renderer needs only the
-fitted catalogues and the galaxy model. A single view leaves the depths,
+Five optical images and four survey fields from [public archives](../../THIRD_PARTY.md#galaxy-reference-images) constrain
+the distribution of light and dust. The renderer uses only the fitted
+catalogues, density volumes and galaxy model. A single view leaves the depths,
 intrinsic colours and intervening extinction ambiguous. Comparing the result
 with these same photographs measures fit to the input. Other viewing angles
 are predictions of the assumed geometry.
@@ -308,7 +308,8 @@ of the residual for the finest ones. The components describe an observed
 light distribution. Their number and luminosities have no interpretation as
 a census of physical star clusters.
 
-For inclination *i*, the two coordinates fixed by the photograph are *x*
+In the distant-disc approximation at inclination *i*, the two measured
+coordinates are *x*
 and *z cos(i) − y sin(i)*. Sampling a height *y* therefore adds *y tan(i)*
 to the midplane estimate of *z*. Neighbours share a corrugation of the gas
 layer. Smaller associations have less vertical scatter. The adopted height
@@ -316,12 +317,12 @@ scales in kpc are 0.15 for M51, 0.32 for NGC 5195, 0.115 for M33, 0.23 for
 M31, 0.24 for the LMC and 0.48 for the SMC. M31's high inclination makes
 its deprojection particularly uncertain. The fit leaves much of its nucleus
 to the spheroid, splits broad groups among three depths and favours positions
-near the two HELGA rings along each sightline. The SMC has a depth gradient.
+near the two HELGA rings along each sightline. Both Clouds use a finite-distance projection as described below.
 
 Each `*_clusters.bin` begins with `GC01`, a little-endian uint32 count and a
 zlib stream with 16 little-endian float32 values per component. These are a
 Godot MultiMesh 3×4 transform in local kpc, integrated RGB light and Gaussian
-width in kpc. The six catalogues contain 468,845 components in total.
+width in kpc. The six catalogues contain 468,843 components in total.
 In `galaxy_clusters.gdshader` a quad bounds the camera rays to test. The
 distance of each ray from the 3D centre determines the integrated brightness.
 Eight samples of the dust field between the centre and camera estimate
@@ -329,6 +330,73 @@ foreground attenuation, with an empirical correction for unresolved clouds.
 Subpixel groups broaden at fixed flux. Resolved nearby groups fade before
 the camera reaches their centres. The catalogues stay fixed in their galaxy
 frames and have no gravitational mass.
+
+### Survey constraints and depth
+
+The [survey files and credits](../../THIRD_PARTY.md#galaxy-survey-data)
+identify every input. Astropy maps the model tangent plane to sky directions
+and the FITS world coordinate system maps them to pixels. In the disc plane
++x follows the line of nodes. Projected +z points opposite increasing position
+angle, matching `GalLandmarks.sky_basis`.
+
+* **M31.** The Spitzer/Herschel S350 dust surface density is converted to a
+  face-on estimate with cos(*i*). The empirical display coefficient is
+  5.1 × 10⁻⁶ kpc² per solar mass. The contribution tapers between 17 and
+  19 kpc because individual measurements become unreliable near 18 kpc.
+* **M51 and M33.** WISE W3 emission traces warm dust and aromatic molecules.
+  The opacity proxy subtracts a background, compresses bright sites with
+  log(1 + intensity / scale) and limits peaks. Neither the W3 normalizations
+  nor the blend with the analytic disc measures absolute extinction.
+* **Magellanic Clouds.** The Gaia DR3 red clump map has 0.25° cells. A
+  normalized Gaussian with σ = 0.86 cells smooths valid samples. Subtracting
+  the central distance preserves each galaxy's existing centre and distance.
+  Apply these offsets plus scatter along rays from the Sun and rotate the
+  positions into the galaxy frame. The red clump traces the mean distance
+  of one population. Assigning that shape to the optical groups is an
+  approximation. The gas proxy smooths the 3D counts of compact groups
+  independently of the fitted RGB values. This avoids forcing a flat dust
+  layer through a warped stellar distribution.
+
+`GD01` files store the side length in samples, vertical sample count and
+half-width in kpc (two little-endian uint32s and a float32). A zlib stream
+holds the square root of opacity per kpc divided by 16 inside the root,
+quantized to R8 with x fastest, then z, then y. The spiral galaxies have
+24 layers spanning 1 kpc. Their vertical integrals reproduce the fitted
+columns before quantization. Correlated midplane offsets and variable
+widths give the layers thickness. The Clouds use 96 layers spanning 8 kpc.
+The glow, stellar groups and M51's nebulae sample the same 3D texture.
+The survey and procedural components mix only in Photo mode.
+
+### Rebuilding the survey models
+
+The checked-in assets are sufficient to run the game. For a refit use the
+[nine inputs](../../THIRD_PARTY.md#galaxy-reference-images), NumPy, SciPy,
+Astropy and Pillow. Set `sources` below to their directory. A separate FITS
+directory can be specified with `--surveys`. Each calibration takes a
+fixed-exposure Godot portrait of each isolated model looking down its
+observed line of sight. It records the lens next to each PNG. The builder
+compares the rendered and observed RGB over the footprint of each group.
+Three bounded updates adjust luminosities while positions and sizes stay
+fixed. A confidence taper reduces sky and crop-edge artefacts. The small
+warm correction in the SMC responds to residual blue light in faint regions.
+
+```bash
+sources=/absolute/path/to/inputs
+out="$PWD/tools/evidence/galaxies"
+python3 tools/build_galaxy_clusters.py "$sources"
+passes=()
+for n in 1 2 3; do
+    python3 tools/check.py --timeout 240 --run --path . --resolution 960x600 \
+        --script res://tools/galaxyorbit.gd -- "$out/calibration$n" calibrate || break
+    passes+=(--refine "$out/calibration$n")
+    python3 tools/build_galaxy_clusters.py "$sources" "${passes[@]}" || break
+done
+```
+
+The checked-in fit used NumPy 1.26.4, SciPy 1.13.1, Astropy 6.0.1,
+Pillow 11.3.0 and Godot 4.7.2 on Metal. Detector resolution, GPU and
+numerical library versions can affect luminosities and component counts.
+The renderer reads neither calibration portraits nor survey images at runtime.
 
 ### Views constructed from the model
 

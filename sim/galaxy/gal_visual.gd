@@ -410,6 +410,45 @@ func _bind_satellites(host: Dictionary) -> void:
 	glow_mat.set_shader_parameter("uCentres", centres)
 	glow_mat.set_shader_parameter("uAxes", axes)
 
+var survey_dust: ImageTexture3D
+var survey_radius := 0.0
+
+func _load_survey_dust() -> void:
+	var path := "res://assets/galaxy/%s_dust.bin" % _model_key
+	var bytes := FileAccess.get_file_as_bytes(path)
+	if bytes.size() < 16 or bytes.slice(0, 4).get_string_from_ascii() != "GD01":
+		push_error("Invalid dust volume ", path)
+		return
+	var n := bytes.decode_u32(4)
+	var layers := bytes.decode_u32(8)
+	var radius := bytes.decode_float(12)
+	var cloud := _model_key in ["lmc", "smc"]
+	if n < 1 or n > (128 if cloud else 512) or layers != (96 if cloud else 24) or not is_finite(radius) or radius <= 0.0:
+		push_error("Invalid dust dimensions ", path)
+		return
+	var data := bytes.slice(16).decompress(n * n * layers, FileAccess.COMPRESSION_DEFLATE)
+	if data.size() != n * n * layers:
+		push_error("Incomplete dust volume ", path)
+		return
+	var slices: Array[Image] = []
+	for i in layers:
+		var slice := data.slice(i * n * n, (i + 1) * n * n)
+		slices.append(Image.create_from_data(n, n, false, Image.FORMAT_R8, slice))
+	var field := ImageTexture3D.new()
+	if field.create(Image.FORMAT_R8, n, n, layers, false, slices) != OK:
+		push_error("Cannot create dust field ", path)
+		return
+	survey_dust = field
+	survey_radius = radius
+
+# Resolved and diffuse light must see the same foreground dust.
+func _bind_medium(mat: ShaderMaterial) -> void:
+	mat.set_shader_parameter("uClouds", cloud_field())
+	mat.set_shader_parameter("uMedium", MEDIA.find(_model_key))
+	if survey_dust != null:
+		mat.set_shader_parameter("uSurveyDust", survey_dust)
+		mat.set_shader_parameter("uSurveyRadius", survey_radius)
+
 func _build_glow(model: Dictionary) -> void:
 	var ext: float = model.get("extent", 30.0)
 	sphere_r = GalModels.sphere_reach(model)
@@ -425,8 +464,8 @@ func _build_glow(model: Dictionary) -> void:
 	_light_uniforms(model, glow_mat)
 	var medium := MEDIA.find(_model_key)
 	if medium > 0 and RDU.available():
-		glow_mat.set_shader_parameter("uMedium", medium)
-		glow_mat.set_shader_parameter("uClouds", cloud_field())
+		if _model_key in ["m51", "m31", "m33", "lmc", "smc"]: _load_survey_dust()
+		_bind_medium(glow_mat)
 	if disc_map.has("bar"):
 		glow_mat.set_shader_parameter("uBarAxis", Vector2.from_angle(float(disc_map.bar[2])))
 	if _model_key == "m31": _bind_satellites(model.sky)
@@ -485,8 +524,7 @@ func _build_associations(model: Dictionary) -> void:
 	association_mat.shader = CLUSTER_SHADER
 	_light_uniforms(model, association_mat)
 	association_mat.set_shader_parameter("uExt", glow_mat.get_shader_parameter("uExt"))
-	association_mat.set_shader_parameter("uClouds", cloud_field())
-	association_mat.set_shader_parameter("uMedium", MEDIA.find(_model_key))
+	_bind_medium(association_mat)
 	associations = MultiMeshInstance3D.new()
 	associations.name = "Associations"
 	associations.multimesh = mesh
@@ -1321,8 +1359,7 @@ func _apply_hii(cat: Dictionary) -> void:
 	hii_mat = ShaderMaterial.new()
 	hii_mat.shader = HII_SHADER
 	if RDU.available():
-		hii_mat.set_shader_parameter("uClouds", cloud_field())
-		hii_mat.set_shader_parameter("uMedium", MEDIA.find(_model_key))
+		_bind_medium(hii_mat)
 	_light_uniforms(_model_for_uniforms, hii_mat)
 	var e: Array = GalModels.EXTINCTION_RGB
 	hii_mat.set_shader_parameter("uExt", Vector3(e[0], e[1], e[2]))

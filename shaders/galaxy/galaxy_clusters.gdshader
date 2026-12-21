@@ -21,7 +21,7 @@ varying flat float vRatio;
 // Optical depth to the centre of the association. Concentrate samples in the
 // thin layer even for an older group well above the midplane.
 float foreground(vec3 p, vec3 d, float dist, float size) {
-	float layer = uMedium == SMC ? 2.4 : 0.52;
+	float layer = uMedium == SMC || uMedium == LMC ? 3.5 : 0.52;
 	float t0 = 0.0;
 	float t1 = min(dist, 2.0 * uArmHalf);
 	if (abs(d.y) > 1e-5) {

@@ -23,7 +23,7 @@ var photographic := true
 # companion 35 kpc behind it. Other framings retain the wide angle for flying inside.
 const PORTRAITS := {
 	"m51": [460.0, 2.5], "m104": [100.0, 9.0], "m87": [70.0, 50.0],
-	"m31": [126.0, 32.0], "m33": [48.0, 22.0], "lmc": [18.0, 39.0], "smc": [13.0, 37.0],
+	"m31": [460.0, 8.98196], "m33": [240.0, 4.45263], "lmc": [40.0, 18.1083], "smc": [50.0, 9.94383],
 }
 
 var key := ""
@@ -701,8 +701,7 @@ func _clear_landmarks() -> void:
 	if grid != null:
 		for c in grid.get_children(): c.queue_free()
 
-## Each landmark's label beside where it is on screen, hidden behind the camera, off
-## screen, or when the camera is closer to it than twice its viewing distance.
+## Hide labels behind the camera, off screen or close to the landmark.
 func _place_labels(cam_pos: DVec3) -> void:
 	if not is_instance_valid(_lm_layer): return
 	var size := _lm_layer.size
@@ -717,7 +716,11 @@ func _place_labels(cam_pos: DVec3) -> void:
 		var q := basis.inverse() * rel
 		var x := q.x / -q.z / (tan_h * aspect) if q.z < 0.0 else 9.0
 		var y := q.y / -q.z / tan_h if q.z < 0.0 else 9.0
-		var shown := q.z < 0.0 and absf(x) < 0.98 and absf(y) < 0.98 and rel.length() > 2.0 * float(lm.view[0])
+		# A long portrait lens fills the frame from farther away. Compare
+		# the apparent size to the landmark's standard 50-degree view.
+		var distance := rel.length()
+		if lm.at == "sky": distance *= tan_h / tan(deg_to_rad(25.0))
+		var shown := q.z < 0.0 and absf(x) < 0.98 and absf(y) < 0.98 and distance > 2.0 * float(lm.view[0])
 		label.visible = shown
 		if shown:
 			label.position = Vector2((x + 1.0) * 0.5 * size.x, (1.0 - y) * 0.5 * size.y) - Vector2(6.0, label.size.y * 0.5)

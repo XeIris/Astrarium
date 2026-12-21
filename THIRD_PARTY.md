@@ -42,9 +42,54 @@ the credits and licence with the data.
 | `lmc_clusters.bin` | [large.jpg](https://upload.wikimedia.org/wikipedia/commons/e/e6/LMC_full_color_%28Large_Magellanic_Cloud%29.jpg) | [Large Magellanic Cloud](https://commons.wikimedia.org/wiki/File:LMC_full_color_%28Large_Magellanic_Cloud%29.jpg) · Harel Boren, 2024 |
 | `smc_clusters.bin` | [smc.jpg](https://cdn.eso.org/images/publicationjpg/eso1008b.jpg) | [Small Magellanic Cloud](https://www.eso.org/public/images/eso1008b/) · ESO/Digitized Sky Survey 2. Acknowledgements to Davide De Martin |
 
-Rebuild with `python3 tools/build_galaxy_clusters.py /path/to/jpegs` using NumPy,
-SciPy and Pillow. The builder checks each JPEG's SHA-256 because registration
-depends on the exact crop. See [the imaging model](docs/physics/galaxies.md#fitting-stellar-associations).
+### Galaxy survey data
+
+The following FITS data constrain the depths in two stellar catalogues and
+the five `*_dust.bin` volumes. The builder converts sky coordinates, smooths
+and resamples the fields, estimates vertical distributions and packs 3D
+extinction coefficients. The Magellanic gas distributions are inferred from
+the optical fit and relative distances. The original data files stay external.
+
+| Output prefix | Survey input | Source and credit |
+|---|---|---|
+| `m31` | [S350 dust mass per area](https://www.astro.princeton.edu/~draine/m31dust/M31_S350_110_SSS_110_Model_All_SurfBr_Mdust.fits.gz) | [Draine et al. 2014, ApJ 780, 172](https://arxiv.org/abs/1306.2304), [Spitzer and Herschel model maps](https://www.astro.princeton.edu/~draine/m31dust/m31dust.html) |
+| `m51`, `m33` | [PGC47404 W3 at 7.5″](https://irsa.ipac.caltech.edu/data/WISE/z0MGS/images/PGC47404/PGC47404_w3_gauss7p5.fits), [PGC5818 W3 at 15″](https://irsa.ipac.caltech.edu/data/WISE/z0MGS/images/PGC5818/PGC5818_w3_gauss15.fits) | [Leroy et al. 2019, ApJS 244, 24](https://doi.org/10.3847/1538-4365/ab3925), [z0MGS DR1](https://doi.org/10.26131/IRSA6) |
+| `lmc`, `smc` | [Gaia DR3 red clump distances](https://raw.githubusercontent.com/slateroden/XMC_DistanceMap/main/MC_RC_Distance_Map_Oden25_galactic.fits) | [Oden et al., Warped and Hooked](https://doi.org/10.3847/1538-4357/ae5c9e), [Zenodo release](https://doi.org/10.5281/zenodo.18330355), [XMC_DistanceMap](https://github.com/slateroden/XMC_DistanceMap) |
+
+The NASA/IPAC Infrared Science Archive at Caltech provided the WISE data.
+NASA funds both the archive and the Wide-field Infrared Survey Explorer,
+a joint project of UCLA and JPL/Caltech. The red clump map uses data from
+[ESA's Gaia mission](https://www.cosmos.esa.int/gaia), processed by DPAC.
+
+Save each FITS file with its original name alongside the five JPEGs. The
+[rebuild procedure](docs/physics/galaxies.md#rebuilding-the-survey-models)
+checks SHA-256 hashes for all nine files.
+
+The following notice covers Oden's XMC_DistanceMap.
+
+```text
+MIT License
+
+Copyright (c) 2025 Slater J. Oden
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
 
 ## Public-domain and freely usable data
 

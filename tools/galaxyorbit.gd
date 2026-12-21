@@ -19,18 +19,20 @@ const LENSES := {
 }
 const EPOCH_MYR := {"antennae": 408.5, "pro_retro": 265.0, "mw_m31": 4130.0}
 var stage: Node
+var calibration := false
 
 func _initialize() -> void:
 	run.call_deferred()
 
 func run() -> void:
 	var args := OS.get_cmdline_user_args()
-	if args.size() < 2 or not args[0].is_absolute_path() or not args[1].is_valid_int() or int(args[1]) < 2:
-		printerr("Expected an absolute output directory, frame count >= 2 and optional galaxy keys")
+	calibration = args.size() >= 2 and args[1] == "calibrate"
+	if args.size() < 2 or not args[0].is_absolute_path() or (not calibration and (not args[1].is_valid_int() or int(args[1]) < 2)):
+		printerr("Expected absolute output directory, frame count >= 2 or calibrate, and optional galaxy keys")
 		quit(1)
 		return
 	for key in args.slice(2):
-		if not LENSES.has(key):
+		if not LENSES.has(key) or (calibration and key not in GalaxyVisual.CLUSTER_KEYS):
 			printerr("Unknown galaxy ", key)
 			quit(1)
 			return
@@ -54,17 +56,18 @@ func run() -> void:
 	var ok := true
 	for key in LENSES:
 		if args.size() > 2 and not args.slice(2).has(key): continue
+		if calibration and key not in GalaxyVisual.CLUSTER_KEYS: continue
 		var lens: Array = LENSES[key]
 		if host != lens[0]:
 			host = lens[0]
 			stage.load_preset("gal_" + host)
 			stage.galaxy.wait_tracers()
 			stage.state.paused = true
-		if not await capture(key, lens, path, int(args[1])):
+		if not await capture(key, lens, path, 1 if calibration else int(args[1])):
 			printerr("Capture failed for ", key)
 			ok = false
 			break
-		print("Captured ", key, " from ", args[1], " directions")
+		print("Captured ", key, " for calibration" if calibration else " from %s directions" % args[1])
 	stage.leave_galaxy()
 	stage.queue_free()
 	await process_frame
@@ -103,10 +106,19 @@ func capture(key: String, lens: Array, path: String, count: int) -> bool:
 		g.visual.adaptation = lens[3]
 	stage.jump_cam_radius(lens[1])
 	stage.cam_fov = lens[2]
+	# In calibration the camera's right axis is the line of nodes. Record
+	# the actual lens for the offline luminosity fit, including any FOV clamp.
+	var inclination := 0.0
+	if calibration:
+		var sky: Dictionary = GalModels.LOCAL_GROUP.get(key, GalModels.TYPES.get(key, {}))
+		inclination = deg_to_rad(float(sky.i))
+		var framing: Array = GalaxyScene.PORTRAITS.get(key, [lens[1], lens[2]])
+		stage.jump_cam_radius(framing[0])
+		stage.cam_fov = framing[1]
 	for i in count:
-		var fraction := float(i) / float(count - 1)
+		var fraction := 0.5 if calibration else float(i) / float(count - 1)
 		# Avoid the singular look-at basis at either pole.
-		var angle := lerpf(0.015, PI - 0.015, fraction)
+		var angle := inclination if calibration else lerpf(0.015, PI - 0.015, fraction)
 		var az := PI * 0.5 + (fraction - 0.5) * 0.60
 		var radial := Vector3(cos(az), 0.0, sin(az))
 		var v := basis * (sin(angle) * radial + cos(angle) * Vector3.UP)
@@ -120,5 +132,10 @@ func capture(key: String, lens: Array, path: String, count: int) -> bool:
 			RenderingServer.force_draw(true, 1.0 / 60.0)
 			await process_frame
 		var img := root.get_texture().get_image()
+		if calibration:
+			var info := FileAccess.open(path.path_join(key + ".json"), FileAccess.WRITE)
+			if info == null: return false
+			info.store_string(JSON.stringify([stage.cam.radius, stage.cam_fov]))
+			return img.save_png(path.path_join(key + ".png")) == OK
 		if img.save_jpg(path.path_join("%s-%03d.jpg" % [key, i]), 0.94) != OK: return false
 	return true

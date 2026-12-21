@@ -1,6 +1,8 @@
 // Stellar light and V extinction at a point along a ray, in galaxy-local kpc.
 // The same field attenuates the diffuse emission and individual H II regions.
 uniform sampler3D uClouds : filter_linear, repeat_enable;
+uniform sampler3D uSurveyDust : filter_linear, repeat_disable;
+uniform float uSurveyRadius = 0.0;
 uniform float uPhoto = 0.0;
 uniform int uMedium = 0;
 uniform vec2 uBarAxis = vec2(1.0, 0.0);
@@ -47,12 +49,26 @@ float clump_density(vec4 n) {
 	return clamp(exp(0.94 * n.x - 0.48) * (0.48 + 2.6 * fold), 0.04, 13.0);
 }
 
+// The infrared fit gives the large-scale distribution. Turbulence supplies
+// the unresolved folds. The stored square root preserves faint outer clouds.
+float survey_opacity(vec3 p, float model, vec4 n, float weight) {
+	if (uSurveyRadius <= 0.0) return model;
+	float height = uMedium == LMC || uMedium == SMC ? 8.0 : 1.0;
+	vec3 uvw = p.xzy / vec3(vec2(2.0 * uSurveyRadius), height) + 0.5;
+	float observed = 0.0;
+	if (all(lessThan(abs(uvw - 0.5), vec3(0.5)))) {
+		float s = textureLod(uSurveyDust, uvw, 0.0).r;
+		observed = 16.0 * s * s * (0.46 + 0.54 * clump_density(n));
+	}
+	return mix(model, observed, weight);
+}
+
 float whirlpool_dust(float base, vec3 p, vec4 n) {
 	float r = length(p.xz);
 	float lanes = min(base, 10.0) * (1.0 - 0.94 * smoothstep(5.0, 8.5, r));
 	// Even the inter-arm gas obscures embedded sources along a grazing ray.
 	float thin = gaussian((p.y + 0.018 * n.y) / 0.055) * (1.0 - smoothstep(6.0, 9.0, r));
-	return (lanes + 0.46 * thin) * clump_density(n);
+	return survey_opacity(p, (lanes + 0.46 * thin) * clump_density(n), n, 0.56);
 }
 
 #ifndef HII_ONLY
@@ -113,12 +129,14 @@ vec3 medium_light(vec3 p, float r, vec3 arm, float jd, float jy, float footprint
 			+ 0.67 * gaussian((r - 14.8 - wave) / 0.31);
 		float fade = exp(-0.235 * max(r - 11.0, 0.0));
 		opacity = (0.36 + 2.9 * rings + 6.2 * lanes) * gas * (0.52 + 0.70 * dust) * fade;
+		opacity = survey_opacity(p, opacity, n, 0.72);
 		stars *= vec3(0.29, 0.47, 0.70) * (1.0 + 0.74 * rings) * fade;
 		birth = jd * gas * (0.04 + 1.95 * rings) * fade;
 	} else if (uMedium == TRIANGULUM) {
 		float ridge = 0.5 + 0.5 * cos(2.0 * atan(p.z, p.x + 1e-7) + 4.5 * log(r + 0.2) + 0.65 * n.y);
 		float outer = smoothstep(2.4, 3.9, r) * ridge * ridge;
 		opacity = (0.44 + 1.35 * outer) * gas * dust * gaussian(r / 4.2);
+		opacity = survey_opacity(p, opacity, n, 0.72);
 		float fade = exp(-0.37 * max(r - 4.0, 0.0));
 		float asymmetry = dot(p.xz, vec2(-0.85, 0.53)) / (r + 0.3);
 		fade *= 1.0 + 0.28 * asymmetry * smoothstep(3.1, 5.4, r);
@@ -134,7 +152,7 @@ vec3 medium_light(vec3 p, float r, vec3 arm, float jd, float jy, float footprint
 		float spur = gaussian((length(q) - 2.15 - 0.24 * n.y) / 0.47);
 		float dor = gaussian(length(p.xz - vec2(-1.4, 1.1)) / 0.38);
 		float outer = 1.0 - smoothstep(2.5, 5.3, r);
-		opacity = (0.4 + 0.68 * spur) * dust * gas * outer;
+		opacity = survey_opacity(p, (0.4 + 0.68 * spur) * dust * gas * outer, n, 0.96);
 		stars *= vec3(0.80, 0.96, 1.18) * clamp(0.70 + n.x * 0.28, 0.1, 2.6);
 		bar *= clamp(1.0 + 0.4 * n.z, 0.22, 2.0);
 		stars = stars * (0.20 + 0.72 * smoothstep(1.2, 3.6, r) * outer) + vec3(1.22, 0.99, 0.80) * 1.61e8 * bar * gaussian(h / 0.36);
@@ -145,7 +163,7 @@ vec3 medium_light(vec3 p, float r, vec3 arm, float jd, float jy, float footprint
 		float ridge = gaussian(bar.x / 0.84) * gaussian((bar.y + 0.11 * n.x) / 0.42);
 		float wing = gaussian(length(p.xz + vec2(1.38, 0.17)) / 0.50);
 		float gas3 = (ridge + 0.26 * wing) * gaussian((h - 0.29 * bar.x) / 0.47);
-		opacity = 0.38 * dust * gas3;
+		opacity = survey_opacity(p, 0.38 * dust * gas3, n, 0.91);
 		stars = vec3(1.06, 1.01, 0.96) * 2.0e7 * variation * ridge * gaussian((h - 0.35 * bar.x) / 0.68);
 		birth = 1.95e7 * gas3;
 	} else if (uMedium == COMPANION) {

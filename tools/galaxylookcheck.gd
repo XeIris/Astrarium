@@ -168,6 +168,13 @@ func edge_clouds(v: GalaxyVisual) -> void:
 		var contribution := glow_error(clumpy, diffuse)
 		check("M51 associations emit edge-on (%.4f)" % contribution,
 			is_finite(contribution) and contribution > 0.01 and finite_frame(clumpy))
+	for mat in [v.glow_mat, v.association_mat]:
+		mat.set_shader_parameter("uSurveyRadius", 0.0)
+	var model_only := await hdr()
+	for mat in [v.glow_mat, v.association_mat]:
+		mat.set_shader_parameter("uSurveyRadius", v.survey_radius)
+	var attenuated := glow_error(clumpy, model_only)
+	check("M51 infrared dust changes edge-on light (%.4f)" % attenuated, is_finite(attenuated) and attenuated > 0.001)
 	var field = v.glow_mat.get_shader_parameter("uClouds")
 	var slices: Array[Image] = []
 	for i in 4:
@@ -197,6 +204,14 @@ func photo_mode(key: String) -> void:
 	for viz: GalaxyVisual in visuals:
 		if viz._model_key in ["m51", "ngc5195", "m31", "m33", "smc", "lmc"]:
 			check(viz._model_key + ": finite associations span both sides of the disc", association_depth(viz))
+		if viz._model_key in ["m31", "m33", "m51", "lmc", "smc"]:
+			var field := viz.survey_dust
+			var layers := 96 if viz._model_key in ["lmc", "smc"] else 24
+			check(viz._model_key + ": shared dust volume", field != null and field.get_depth() == layers
+				and viz.survey_radius > 0.0 and viz.association_mat != null
+				and viz.association_mat.get_shader_parameter("uSurveyDust") == field
+				and viz.glow_mat.get_shader_parameter("uSurveyDust") == field
+				and (viz.hii_mat == null or viz.hii_mat.get_shader_parameter("uSurveyDust") == field))
 		if viz._model_key != "m87":
 			var tex = viz.glow_mat.get_shader_parameter("uClouds")
 			var medium = viz.glow_mat.get_shader_parameter("uMedium")

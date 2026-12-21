@@ -1,17 +1,21 @@
 #!/usr/bin/env python3
 """Fit finite 3D luminosity components to published optical observations.
 
-Run with the five full-resolution JPEGs credited in THIRD_PARTY.md.
-Requires NumPy, SciPy and Pillow. See docs/physics/galaxies.md.
+Run with the five full-resolution JPEGs and FITS files credited in THIRD_PARTY.md.
+Requires NumPy, SciPy, Pillow and Astropy. See docs/physics/galaxies.md.
 """
 import argparse
 import hashlib
+import json
 import struct
 import zlib
 from pathlib import Path
 
 import numpy as np
 from PIL import Image
+from astropy.io import fits
+from astropy.wcs import WCS
+from astropy.coordinates import SkyCoord
 from scipy import ndimage as nd
 from scipy.sparse import csr_matrix
 
@@ -33,6 +37,122 @@ SHA256 = {
     "large": "d6bacfc86b9a525f3ab1971e06f80a545a88517ce3f4ecffd837c39073827f05",
     "smc": "4be56a40d18702568282d4912b7603d7be70f7c8c18b94ad45a695737c84d24d",
 }
+
+
+# ICRS nuclei and distances in kpc, as in GalModels.
+SKY = {
+    "m51": (202.4696258, 47.19520736, 8580.),
+    "m31": (10.68479292, 41.269065, 783.),
+    "m33": (23.46204167, 30.66022222, 809.),
+    "lmc": (80.89416667, -69.75611111, 49.59),
+    "smc": (13.18666667, -72.82861111, 62.44),
+}
+SURVEYS = {
+    "m31": ("M31_S350_110_SSS_110_Model_All_SurfBr_Mdust.fits.gz",
+            "10cbe9dec548f6812b8bdb1697effe2cc081f1095fe037b8219ae7e1f1d9917f"),
+    "m51": ("PGC47404_w3_gauss7p5.fits",
+            "d4ac95e133cdc4731a0089aae7f17bf8b8b17cbc164b230691c116b12b3e041a"),
+    "m33": ("PGC5818_w3_gauss15.fits",
+            "5f140f6a6871401eec92444aae66459b10ccb8aa0e67f7a2ccafaead17cb8d31"),
+    "clouds": ("MC_RC_Distance_Map_Oden25_galactic.fits",
+               "34f6207b29b2df8d644318cad4ee2aab9f3c067246f1d8f5e69ae5036b2d1601"),
+}
+
+
+def survey(key, directory):
+    name, checksum = SURVEYS[key]
+    path = directory / name
+    if hashlib.sha256(path.read_bytes()).hexdigest() != checksum:
+        raise ValueError(f"{path}: unexpected survey file")
+    data, header = fits.getdata(path, header=True)
+    return data, WCS(header).celestial
+
+
+def sky_pixels(key, wcs, x, down):
+    """Local tangent plane in kpc to zero-based FITS pixel coordinates."""
+    ra, dec, dist = SKY[key]
+    pa = np.radians(FIELDS[key][5])
+    # +x is the line of nodes. The projection of +z points opposite
+    # increasing position angle in GalLandmarks.sky_basis.
+    east = x * np.sin(pa) - down * np.cos(pa)
+    north = x * np.cos(pa) + down * np.sin(pa)
+    origin = SkyCoord(ra, dec, unit="deg")
+    sky = origin.directional_offset_by(np.arctan2(east, north), np.arctan2(np.hypot(x, down), dist))
+    return wcs.world_to_pixel(sky)
+
+
+def cloud_depth(key, directory):
+    data, wcs = survey("clouds", directory)
+    good = np.isfinite(data)
+    # Normalized convolution avoids interpolating through missing sky cells.
+    support = nd.gaussian_filter(good.astype(float), .86)
+    smooth = nd.gaussian_filter(np.where(good, data, 0.), .86) / np.maximum(support, 1.e-6)
+    def depth(x, down):
+        u, v = sky_pixels(key, wcs, x, down)
+        distance = nd.map_coordinates(smooth, [v, u], order=1)
+        weight = nd.map_coordinates(support, [v, u], order=1)
+        if np.min(weight) < .5:
+            raise ValueError(f"{key}: insufficient red clump coverage")
+        return distance
+    return depth
+
+
+def dust_volume(key, directory):
+    """Sample 3D opacity in x,z,y order, with a nonlinear R8 encoding."""
+    data, wcs = survey(key, directory)
+    inc, radius = FIELDS[key][6:8]
+    n = 512 if key == "m31" else 384
+    layers = 24
+    axis = ((np.arange(n) + .5) / n * 2 - 1) * radius
+    x, z = np.meshgrid(axis, axis)
+    i = np.radians(inc)
+    u, v = sky_pixels(key, wcs, x, z * np.cos(i))
+    column = nd.map_coordinates(data, [v, u], order=1)
+    column = np.maximum(np.nan_to_num(column, nan=0.), 0.)
+    r = np.hypot(x, z)
+    if key == "m31":
+        # Draine et al. surface density in solar masses per projected kpc².
+        # Beyond 18 kpc individual pixels are unreliable.
+        column = nd.gaussian_filter(column, (.78, .4))
+        weight = ramp((19 - r) / 2.)
+        tau = np.minimum(2., column * np.cos(i) * 5.1e-6) * weight
+    else:
+        # W3 traces warm dust and PAHs. Cap the response to compact sources
+        # and remove the background before estimating relative opacity.
+        floor, scale = (.16, 3.2) if key == "m51" else (.045, .62)
+        tau = np.log1p(np.maximum(column - floor, 0.) / scale)
+        tau = np.minimum(tau, 1.8) * (.79 if key == "m51" else .48)
+        tau *= ramp(((8.9 if key == "m51" else 8.0) - r) / 2.0)
+    # Correlated heights and widths avoid extruding each sky pixel into a
+    # uniform column. Normalize each vertical integral before quantization.
+    rng = np.random.default_rng(FIELDS[key][-1])
+    mid = nd.zoom(rng.standard_normal((24, 24)), n / 24, order=1) * .036
+    width = .071 + .028 * np.exp(-tau) + .015 * r / radius
+    y = ((np.arange(layers) + .5) / layers - .5)[:, None, None]
+    density = np.exp(-.5 * ((y - mid) / width)**2)
+    density *= layers * tau / density.sum(axis=0)
+    samples = np.rint(np.sqrt(np.clip(density / 16., 0., 1.)) * 255).astype('u1')
+    if not np.isfinite(density).all() or np.count_nonzero(samples) < samples.size * .02:
+        raise ValueError(f"{key}: insufficient survey coverage")
+    return struct.pack("<4sIIf", b"GD01", n, layers, radius) + zlib.compress(samples.tobytes())
+
+
+def cloud_gas(key, model):
+    """A gas proxy that follows the 3D stellar distribution in the Clouds."""
+    radius = FIELDS[key][7]
+    n, layers = 128, 96
+    # Smooth counts of compact groups instead of making extinction depend
+    # on the luminosity changes during calibration. Vertical span is 8 kpc.
+    compact = model[:, 15] < 4 * (2 * radius / FIELDS[key][8])
+    positions = model[compact][:, [7, 11, 3]]
+    grid, _ = np.histogramdd(positions, bins=(layers, n, n),
+                             range=((-4, 4), (-radius, radius), (-radius, radius)))
+    gas = nd.gaussian_filter(grid, (2.4, 2.1, 2.1), mode="constant")
+    if gas.max() <= 0:
+        raise ValueError(f"{key}: empty gas field")
+    gas *= (.52 if key == "lmc" else .39) / gas.max()
+    samples = np.rint(np.sqrt(gas / 16.) * 255).astype('u1')
+    return struct.pack("<4sIIf", b"GD01", n, layers, radius) + zlib.compress(samples.tobytes())
 
 
 def ramp(x):
@@ -108,6 +228,7 @@ def observation(key, directory):
     if key == "m33":
         ceiling = floor * 1.51 + .032
     rgb *= np.minimum(1., ceiling / np.maximum(level, .001))[:, :, None]
+    optical = rgb.copy()
     rgb = np.where(rgb <= .04045, rgb / 12.92, ((rgb + .055) / 1.055)**2.4)
     intensity = rgb @ np.array([.2126, .7152, .0722], dtype='f')
     flux = np.sinh(6.5 * intensity) / (2.2 * np.maximum(intensity, 1e-6))
@@ -134,7 +255,7 @@ def observation(key, directory):
         # The published wide field contains a diffuse sky pedestal as well
         # as the stellar disc. The model provides the old outer population.
         target = np.maximum(target - 8.0e5, .45 * target)
-    return (target * mask[:, :, None]).astype('f'), pitch
+    return (target * mask[:, :, None]).astype('f'), pitch, optical, mask
 
 
 def components(target, rng):
@@ -192,12 +313,60 @@ def components(target, rng):
         yield centres[keep], sigma, weight[keep]
 
 
-def catalogue(key, directory):
+def refine(key, directory, model, target, pitch, mask):
+    """One bounded luminosity update from a Godot exposure. Keep positions fixed."""
+    distance, fov = json.loads((directory / (key + ".json")).read_text())
+    rendered = np.asarray(Image.open(directory / (key + ".png")).convert("RGB"), dtype='f') / 255.
+    h, w = rendered.shape[:2]
+    if not (0 < distance and 0 < fov < 180 and np.max(rendered) > .1):
+        raise ValueError(f"{key}: invalid calibration frame")
+    i = np.radians(FIELDS[key][6])
+    scale = .5 * h / np.tan(np.radians(.5 * fov))
+    # Compare each association over its footprint. At a finite camera distance
+    # its projected centre depends on the simulated depth.
+    for size in np.unique(model[:, 15]):
+        keep = model[:, 15] == size
+        x, y, z = model[keep, 3], model[keep, 7], model[keep, 11]
+        down = z * np.cos(i) - y * np.sin(i)
+        toward = z * np.sin(i) + y * np.cos(i)
+        pixels = scale / (distance - toward)
+        u, v = (w - 1) * .5 + x * pixels, (h - 1) * .5 + down * pixels
+        if key in ("lmc", "smc"):
+            factor = 1. - toward / SKY[key][2]
+            x, down = x / factor, down / factor
+        a = (target.shape[1] - 1) * .5 + x / pitch
+        b = (target.shape[0] - 1) * .5 + down / pitch
+        def sample(field, xx, yy, width):
+            return np.stack([nd.map_coordinates(nd.gaussian_filter(c, width), [yy, xx],
+                                                order=1, mode='nearest') for c in field.transpose(2, 0, 1)], 1)
+        observed = sample(target, a, b, max(1.25, size / pitch * .82))
+        actual = sample(rendered, u, v, max(1.25, size * scale / distance * .82))
+        # Invert the local display response approximately. A floor and limited
+        # step keep saturated nuclei and noisy sky from dominating the fit.
+        gain = (observed + .038) / (actual + .038)
+        valid = (u > 5) & (v > 5) & (u < w - 6) & (v < h - 6)
+        # Suppress the feedback at the crop boundary and in unresolved sky.
+        confidence = ramp(nd.map_coordinates(mask, [b, a], order=1) * 1.25)
+        if key in ("lmc", "smc"):
+            confidence *= .23 + .77 * ramp((observed.mean(axis=1) - .075) / .16)
+        correction = np.clip(gain, .67, 1.46)**(2.3 * confidence[:, None])
+        if key == "smc":
+            # The SMC calibration has a residual blue bias in faint sky.
+            # Apply most of the correction where local contrast is unreliable.
+            correction *= np.array([1.014, 1., .986]) ** (1. - .7 * confidence[:, None])
+        model[keep, 12:15] *= np.where(valid[:, None], correction, 1.)
+
+
+def catalogue(key, directory, surveys, calibrations):
     inc, radius, _, thickness, _, seed = FIELDS[key][6:]
     rng = np.random.default_rng(seed)
-    target, pitch = observation(key, directory)
+    target, pitch, optical, mask = observation(key, directory)
     i = np.radians(inc)
     clouds = []
+    depths = cloud_depth(key, surveys) if key in ("lmc", "smc") else None
+    if depths:
+        centre = depths(np.zeros(1), np.zeros(1))[0]
+        distance = SKY[key][2]
     # Neighbouring young clusters share the warp of their parent gas layer.
     warp = rng.standard_normal((24, 24))
     for centres, sigma, peak in components(target, rng):
@@ -211,11 +380,19 @@ def catalogue(key, directory):
             peak = np.repeat(peak / 3, 3, axis=0)
         scale = min(1., .23 + .096 * sigma)
         y = thickness * (.44 * w + scale * rng.normal(size=x.shape))
-        if key == "smc":
-            y += .35 * (.66 * x - .75 * z)
-        # The measured position fixes two coordinates. A depth draw moves the
-        # cluster along the observed ray, preserving both transverse coordinates.
-        z += y * np.tan(i)
+        if depths:
+            # Preserve the measured angular positions at the model distance.
+            # Red clump distances constrain the local mean, not the thickness.
+            down = z * np.cos(i)
+            los = distance + depths(x, down) - centre - y
+            factor = los / np.sqrt(distance**2 + x*x + down*down)
+            x *= factor
+            down *= factor
+            near = distance * (1. - factor)
+            y = near * np.cos(i) - down * np.sin(i)
+            z = near * np.sin(i) + down * np.cos(i)
+        else:
+            z += y * np.tan(i)
         if key == "m31":
             # Pull young associations toward the HELGA rings within the depth
             # uncertainty. Moving along the ray preserves the observed position.
@@ -234,20 +411,29 @@ def catalogue(key, directory):
         data[:, 15] = size
         clouds.append(data)
     result = np.concatenate(clouds)
+    for cal in calibrations:
+        refine(key, cal, result, optical, pitch, mask)
     if not np.all(np.isfinite(result)) or not np.all(result[:, 12:] >= 0):
         raise ValueError(f"{key}: invalid component")
-    return struct.pack("<4sI", b"GC01", len(result)) + zlib.compress(result.tobytes())
+    return result
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sources", type=Path)
+    parser.add_argument("--surveys", type=Path, help="FITS directory (defaults to sources)")
+    parser.add_argument("--refine", type=Path, action="append", default=[], help="Godot calibration frames, in fit order")
     parser.add_argument("--only", choices=list(FIELDS))
     parser.add_argument("--out", type=Path, default=Path(__file__).resolve().parents[1] / "assets/galaxy")
     args = parser.parse_args()
     args.out.mkdir(exist_ok=True, parents=True)
     for galaxy in ([args.only] if args.only else FIELDS):
-        data = catalogue(galaxy, args.sources)
+        directory = args.surveys or args.sources
+        model = catalogue(galaxy, args.sources, directory, args.refine)
+        data = struct.pack("<4sI", b"GC01", len(model)) + zlib.compress(model.tobytes())
+        if galaxy != "ngc5195":
+            dust = dust_volume(galaxy, directory) if galaxy in SURVEYS else cloud_gas(galaxy, model)
+            (args.out / (galaxy + "_dust.bin")).write_bytes(dust)
         path = args.out / (galaxy + "_clusters.bin")
         path.write_bytes(data)
         print(galaxy, struct.unpack_from("<I", data, 4)[0], "components", len(data), "bytes", flush=True)
