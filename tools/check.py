@@ -207,7 +207,7 @@ CHANGED_RULES = (
     (("ui/*",), ("hud*", "editorcheck", "compositioncheck", "structureinputcheck", "transitioncheck", "coursecheck", "_soak_check-*", "mapcheck")),
     # The galactic scene: its physics headless, how it looks windowed, and the soak.
     (("sim/galaxy/*", "shaders/galaxy/*", "ui/widgets/rotation_chart.gd", "assets/sky/neighbourhood.bin",
-      "tools/build_neighbourhood.py", "assets/galaxy/*", "tools/build_local_dust.py", "tools/build_local_dust_grid.py"),
+      "tools/build_neighbourhood.py", "tools/build_galaxy_clusters.py", "tools/build_galaxy_surveys.py", "assets/galaxy/*", "tools/build_local_dust.py", "tools/build_local_dust_grid.py"),
      ("galaxycheck", "encountercheck", "galaxylookcheck", "coursecheck", "_soak_check-galaxy", "_soak_check-encounter", "_soak_check-join", "hud*")),
     # The live encounters' six-minute replay: only what moves their particles.
     (("sim/galaxy/gal_encounter.gd", "sim/galaxy/gal_live.gd", "sim/galaxy/gal_orbits.gd", "sim/galaxy/gal_eddington.gd",
@@ -219,7 +219,7 @@ CHANGED_RULES = (
     # galaxycheck also reads the Solar System sky's catalogues and its galactic frame.
     (("assets/sky/bsc5.bin", "assets/sky/gaia_g8.bin", "sim/brightstars.gd", "sim/sky.gd",
       "tools/build_gaia.py", "tools/build_starcat.py"), ("galaxycheck",)),
-    (("tools/galaxylookcheck.gd", "tools/galaxylookcheck.tscn"), ("galaxylookcheck",)),
+    (("tools/galaxylookcheck.gd", "tools/galaxylookcheck.tscn", "tools/galaxyorbit.gd"), ("galaxylookcheck",)),
     (("render/pipeline.gd", "render/postfx.gd", "shaders/post/compose.glsl", "shaders/post/composite.glsl",
       "shaders/post/remap.glsl", "shaders/post/local_coverage.glsl"),
      ("galaxylookcheck", "flightlightcheck")),

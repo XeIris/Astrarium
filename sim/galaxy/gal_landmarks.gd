@@ -132,8 +132,9 @@ static func sky_basis(ra: float, dec: float, i: float, pa: float) -> Array:
 ## A companion of a galaxy of its own scene, in that galaxy's frame: [centre, axes], from
 ## both their skies and distances.
 static func companion_frame(model: Dictionary, key: String) -> Array:
-	var host: Dictionary = model.sky
-	var spec: Dictionary = GalModels.TYPES[key]
+	return relative_frame(model.sky, GalModels.TYPES[key])
+
+static func relative_frame(host: Dictionary, spec: Dictionary) -> Array:
 	var hs := sky_basis(float(host.ra), float(host.dec), float(host.i), float(host.pa))
 	var cs := sky_basis(float(spec.ra), float(spec.dec), float(spec.i), float(spec.pa))
 	var hb: Basis = hs[1]

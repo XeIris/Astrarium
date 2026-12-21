@@ -13,6 +13,7 @@ uniform float uRes = 0.0;
 uniform vec2 uFaint = vec2(1.0);
 // Pixel value per L☉ kpc⁻² sr⁻¹ (the sky's star calibration, sim/galaxy/gal_visual.gd).
 uniform float uGain = 1.0;
+uniform float uField = 0.0;
 // One pixel's angle (rad): the interstellar medium's finest drawn octave.
 uniform float uPix = 1e-3;
 uniform vec3 uDiscCol = vec3(1.0);
@@ -46,10 +47,18 @@ vec3 cat_map(vec2 uv) {
 // The thinnest dust layer's scale height (kpc); large where there is none thinner.
 uniform float uThin = 1e9;
 
+#include "res://shaders/galaxy/gal_photo.gdshaderinc"
+#include "res://shaders/galaxy/gal_volume.gdshaderinc"
+
+#ifdef DUST_RING
+const int N_DISC = 64;
+const int N_SPHERE = 64;
+#else
 const int N_DISC = 32;
+const int N_SPHERE = 16;
+#endif
 // The asinh scale (kpc) about the camera for rays from inside the disc's layer.
 const float SC_INSIDE = 0.5;
-const int N_SPHERE = 16;
 const int N_NEAR = 4;
 const int N_TAU = N_DISC + 1;
 
@@ -69,6 +78,12 @@ vec2 sphere_hit(vec3 o, vec3 d, float r) {
 	if (h < 0.0) return vec2(1.0, 0.0);
 	h = sqrt(h);
 	return vec2(-b - h, -b + h);
+}
+
+// On Metal, log(x + sqrt(x*x + 1)) loses all precision on long negative
+// sightlines through thin discs. Evaluate the positive half and use odd symmetry.
+float gal_asinh(float x) {
+	return sign(x) * asinh(abs(x));
 }
 
 // Light through a step of optical depth kd (V-band), using precomputed invExt = 1/uExt.
@@ -120,9 +135,9 @@ vec3 march_disc(vec3 o, vec3 d, float t0, float t1, float tc, float sc, float ji
 	const float r0 = 0.0;
 	const float w0 = 0.0;
 #endif
-	float u0 = asinh((tx - tc) / sc);
-	float u1 = asinh((t1 - tc) / sc);
-	float du_ref = (u1 - asinh((t0 - tc) / sc)) / float(N_DISC - N_NEAR);
+	float u0 = gal_asinh((tx - tc) / sc);
+	float u1 = gal_asinh((t1 - tc) / sc);
+	float du_ref = (u1 - gal_asinh((t0 - tc) / sc)) / float(N_DISC - N_NEAR);
 	float du = (u1 - u0) / float(N_DISC - N_NEAR - n_sh);
 	leg = vec4(t0, dn, tm, t1);
 	arc = vec4(tc, sc, u0, du);
@@ -318,9 +333,19 @@ vec3 march_disc(vec3 o, vec3 d, float t0, float t1, float tc, float sc, float ji
 		float kk = max(keep - wg, 0.0) * dk * ism_d + dg + rate;
 		float in_mask = step(uInner, t);
 		float near = (t < uRes ? faint : 1.0) * in_mask;
+		vec3 old = jd * near * uDiscCol;
+		vec3 young = jy * ism.y * in_mask * uYoungCol;
+		vec3 emit = old + young;
+		if (uPhoto > 0.0 && uMedium > 0 && (uMedium == SOMBRERO || ay < (uMedium == SMC ? 4.5 : 2.0))) {
+			float opacity = dk;
+			float footprint = max(uPix * t, 0.42 * ds);
+			vec3 detailed = medium_light(p, R, m, jd * near, jy * in_mask, footprint, old, young, opacity);
+			emit = mix(emit, detailed * in_mask, uPhoto);
+			if (dust) kk = mix(kk, max(keep - wg, 0.0) * opacity + dg + rate, uPhoto);
+		}
 		float kd = kk * ds;
 		vec3 att = even_step_kd(kd, invExt, trans);
-		acc += (jd * near * uDiscCol + jy * ism.y * in_mask * uYoungCol) * ds * att;
+		acc += emit * ds * att;
 		tau += kd;
 	}
 	tv[N_DISC] = min(tau, TAU_STORE_MAX);
@@ -329,12 +354,14 @@ vec3 march_disc(vec3 o, vec3 d, float t0, float t1, float tc, float sc, float ji
 
 vec3 march_sphere(vec3 o, vec3 d, float t0, float t1, float tc, float sc, float jit, float faint,
 		bool has_disc, mediump float tv[N_TAU], vec4 leg, vec4 arc, vec2 sh) {
-	float u0 = asinh((t0 - tc) / sc);
-	float u1 = asinh((t1 - tc) / sc);
+	float u0 = gal_asinh((t0 - tc) / sc);
+	float u1 = gal_asinh((t1 - tc) / sc);
 	float du = (u1 - u0) / float(N_SPHERE);
 	float tau_end = has_disc ? tv[N_DISC] : 0.0;
 	vec3 att_end = tau_end > 0.0 ? exp(-tau_end * uExt) : vec3(1.0);
-	// Transform the ray into the stretched bar frame once so each step evaluates r² as a scalar quadratic.
+	// Centre the quadratic at closest approach. With a telephoto view,
+	// subtracting two camera-distance squares loses the entire nucleus.
+	o += tc * d;
 	float inv_bz = 1.0 / uBar.z;
 	float inv_bw = 1.0 / uBar.w;
 	vec3 ob = vec3(o.x * uBar.x + o.z * uBar.y, o.y * inv_bw, (-o.x * uBar.y + o.z * uBar.x) * inv_bz);
@@ -353,7 +380,7 @@ vec3 march_sphere(vec3 o, vec3 d, float t0, float t1, float tc, float sc, float 
 		float inv_db2 = 1.0 / max(db2, 1e-12);
 		float te0 = (-0.5 * two_ob_db - sh_e) * inv_db2;
 		float te1 = (-0.5 * two_ob_db + sh_e) * inv_db2;
-		if (te1 <= t0 || te0 >= t1) return vec3(0.0);
+		if (te1 <= t0 - tc || te0 >= t1 - tc) return vec3(0.0);
 	}
 	float inv_dn = 1.0 / max(leg.y, 1e-9);
 	float sh_scale = sh.y / max(sh.x - leg.z, 1e-9);
@@ -365,11 +392,12 @@ vec3 march_sphere(vec3 o, vec3 d, float t0, float t1, float tc, float sc, float 
 	float ie_step = 1.0 / e_step;
 	vec3 acc = vec3(0.0);
 	for (int i = 0; i < N_SPHERE; i++) {
-		float t = tc + sc * 0.5 * (e - ie);
+		float offset = sc * 0.5 * (e - ie);
+		float t = tc + offset;
 		float ch = 0.5 * (e + ie);
 		e *= e_step;
 		ie *= ie_step;
-		float r2 = max(ob2 + t * (two_ob_db + db2 * t), 1e-6);
+		float r2 = max(ob2 + offset * (two_ob_db + db2 * offset), 1e-6);
 		if (r2 > max_r2) continue;
 		vec3 att = vec3(1.0);
 		if (tau_end > 0.0 && t > leg.x) {
@@ -383,7 +411,7 @@ vec3 march_sphere(vec3 o, vec3 d, float t0, float t1, float tc, float sc, float 
 				} else if (t < sh.x) {
 					x = float(N_NEAR) + (t - leg.z) * sh_scale;
 				} else {
-					x = float(N_NEAR) + sh.y + (asinh((t - arc.x) * inv_sc) - arc.z) * inv_du;
+					x = float(N_NEAR) + sh.y + (gal_asinh((t - arc.x) * inv_sc) - arc.z) * inv_du;
 				}
 				x = clamp(x, 0.0, float(N_DISC) - 1e-3);
 				int idx = int(x);
@@ -403,6 +431,10 @@ vec3 march_sphere(vec3 o, vec3 d, float t0, float t1, float tc, float sc, float 
 		}
 #else
 		float js = gal_sphere_j_r2(r2, k_bar);
+#endif
+#ifdef DUST_RING
+		// The optical exposure loses the outer halo before the ring.
+		js *= mix(1.0, 1.0 - 0.86 * smoothstep(15.0, 100.0, r2), uPhoto);
 #endif
 		acc += js * (sc * ch * (t < uRes ? faint : 1.0) * step(uInner, t)) * att;
 	}
@@ -430,11 +462,13 @@ void fragment() {
 	vec2 sh = vec2(0.0);
 	vec2 tbx = box_hit(o, d, uBox);
 	tbx.x = max(tbx.x, 0.0);
-	// A spheroid alone (NGC 5195, M87) has nothing in the disc's layer to march.
-	bool disc_on = (uDisc.x > 0.0 || uDiscMap.x > 0.0 || uYoung.x > 0.0 || uSpiral.x > 0.0
+	bool extra_gas = uPhoto > 0.0 && (uMedium == SMC || uMedium == COMPANION);
+	bool disc_on = (extra_gas || uDisc.x > 0.0 || uDiscMap.x > 0.0 || uYoung.x > 0.0 || uSpiral.x > 0.0
 		|| uDust.x > 0.0 || uDustMap.x > 0.0 || uRing[0].z > 0.0) && tbx.y > tbx.x;
 	if (disc_on) {
 		float sc = max(min(uDisc.z, uThin), 0.005) / max(abs(d.y), 1e-4);
+		if (extra_gas) sc = (uMedium == SMC ? 0.44 : 0.12) / max(abs(d.y), 1e-4);
+		if (uPhoto > 0.0 && uMedium == ANDROMEDA) sc = 0.095 / max(abs(d.y), 1e-4);
 		float tc = clamp(-o.y / (abs(d.y) > 1e-6 ? d.y : 1e-6), tbx.x, tbx.y);
 #ifndef NO_ISM
 		bool outside = abs(o.y) > uISMLayer.y || any(greaterThan(abs(o), uBox));
@@ -446,11 +480,13 @@ void fragment() {
 			tc = tbx.x;
 		}
 #ifndef NO_ISM
-		vec2 ism = outside ? gal_ism(o + d * tc, tc * uPix) : vec2(1.0);
+		vec2 ism = outside && uPhoto < 1.0 ? gal_ism(o + d * tc, tc * uPix) : vec2(1.0);
 #else
 		const vec2 ism = vec2(1.0);
 #endif
-		disc = march_disc(o, d, tbx.x, tbx.y, tc, sc, jit, uFaint.x, ism, tv, leg, arc, sh);
+		// Bound grain where a grazing ray spans many clouds.
+		float offset = mix(jit, 0.5, 0.68 * uPhoto);
+		disc = march_disc(o, d, tbx.x, tbx.y, tc, sc, offset, uFaint.x, ism, tv, leg, arc, sh);
 	}
 	vec3 sph = vec3(0.0);
 	vec2 ts = sphere_hit(o, d, uSphereR);
@@ -460,7 +496,63 @@ void fragment() {
 		float tc = clamp(-dot(o, d), ts.x, ts.y);
 		sph = march_sphere(o, d, ts.x, ts.y, tc, sc, jit, uFaint.y, disc_on, tv, leg, arc, sh);
 	}
-	vec3 col = (disc + sph * uSphereCol) * uGain;
+	vec3 col = disc + sph * uSphereCol;
+	if (uPhoto > 0.0) {
+		vec3 imaged = col;
+		if (uMedium == MW) {
+			float nucleus = 1.0 - smoothstep(0.35, 1.9, length(cross(o, d)));
+			imaged = col * (1.0 + vec3(0.12, 0.28, 0.43) * nucleus);
+		} else if (uMedium == WHIRLPOOL) {
+			imaged = col * vec3(0.35, 0.29, 0.26);
+		} else if (uMedium == COMPANION) {
+			imaged = (disc + sph * uSphereCol * 0.34) * vec3(0.64, 0.70, 0.77);
+		} else if (uMedium == SOMBRERO) {
+			float radius = length(cross(o, d));
+			vec3 core = vec3(5.50, 6.82, 10.20) * (1.0 + 0.68 * exp(-2.8 * radius));
+			vec3 tint = mix(core, vec3(4.46, 5.24, 5.88), smoothstep(1.08, 5.0, radius));
+			tint *= 1.0 + 0.45 * smoothstep(5.5, 7.7, radius);
+			imaged = col * tint;
+		} else if (uMedium == SMC) {
+			imaged = (disc + sph * uSphereCol * 0.021) * vec3(1.03, 1.10, 1.07);
+		} else if (uMedium == ANDROMEDA) {
+			imaged = disc * (1.0 - 0.76 * uAssociations) + sph * uSphereCol * vec3(0.56, 0.60, 0.67) * (1.0 - 0.12 * uAssociations);
+		} else if (uMedium == LMC) {
+			imaged = col * 0.92;
+		} else if (uSphere.x > 1.5) {
+			// A compact, unresolved nucleus with a finite instrumental footprint.
+			vec3 impact = cross(o, d);
+			float width2 = 0.00028 + pow(length(o) * uPix, 2.0);
+			float core = dot(o, d) < 0.0 ? exp(-0.5 * dot(impact, impact) / width2) * 1.4e7 / width2 : 0.0;
+			// The Hubble jet exposure (heic2411b) has a much steeper radial
+			// stretch than the wide field that shows the globular clusters.
+			float r = length(impact);
+			float close_up = 1.0 - smoothstep(6.2, 15.9, uField);
+			float wide = smoothstep(17.0, 57.0, uField);
+			float halo = (0.35 + 0.145 * smoothstep(0.0, 1.4, r)) / (1.0 + pow(0.244 * r, 1.63));
+			halo = mix(halo, 0.35 / (1.0 + pow(1.97 * r, 1.44)), close_up);
+			halo = mix(halo, mix(0.59, 3.5, smoothstep(0.9, 3.6, r)) * (1.0 - 0.44 * smoothstep(8.0, 32.0, r)), wide);
+			float outer = smoothstep(3.3, 7.5, r / (1.0 + 3.0 * wide));
+			vec3 tint = mix(vec3(0.93, 1.0, 1.09 + 0.68 * outer), vec3(1.18, 0.99, 0.66), close_up * smoothstep(0.0, 1.1, r));
+			imaged = col * tint * halo + core * vec3(0.86, 0.97, 1.2);
+		}
+		// The resolved associations carry part of the visible luminosity.
+		if (uAssociations > 0.0) {
+			float diffuse = 1.0;
+			if (uMedium == TRIANGULUM) diffuse = 0.115;
+			if (uMedium == COMPANION) diffuse = 0.145;
+			if (uMedium == LMC) diffuse = 0.060;
+			if (uMedium == SMC) diffuse = 0.135;
+			if (uMedium == WHIRLPOOL) diffuse = 0.071;
+			imaged *= mix(1.0, diffuse, uAssociations);
+		}
+		if (uSatellites) {
+			for (int i = 0; i < 2; i++) {
+				imaged += vec3(1.1, 1.0, 0.96) * companion_light(o, d, uCentres[i], uAxes[i]);
+			}
+		}
+		col = mix(col, imaged, uPhoto);
+	}
+	col *= uGain;
 #ifdef CAT_MAP
 	if (uCatGain > 0.0) {
 		vec3 s = transpose(uSunBasis) * d;

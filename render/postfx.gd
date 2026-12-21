@@ -16,6 +16,7 @@ var knee := 0.7
 var radius := 1.0
 var vignette := 0.35
 var grain := 0.02
+var galaxy_photo := 0.0
 
 var band := Spectrum.VISIBLE_BAND
 var _scene_max_t := 5800.0
@@ -206,7 +207,7 @@ func render_rt(inputs: Dictionary) -> void:
 	RDU.dispatch(k_composite, [RDU.u_sampled(0, _sampler, src), RDU.u_sampled(1, _sampler, acc),
 		RDU.u_image(2, _final)],
 		_rw, _rh, RDU.pack([bloom, exposure * (flight_exposure if int(inputs.mode) == 1 else 1.0),
-			vignette, grain, inputs.get("time", 0.0)]), RID(), 8, 4)
+			vignette, grain, inputs.get("time", 0.0), galaxy_photo if not use_spectral else 0.0]), RID(), 8, 4)
 
 ## Read the last composited frame back (RENDER THREAD, after the hook ran).
 func read_final_rt() -> Image:

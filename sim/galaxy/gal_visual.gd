@@ -1,13 +1,14 @@
 class_name GalaxyVisual
 extends RefCounted
 
-# How a modelled galaxy is drawn, at every distance, from its model alone: the glow
+# How a modelled galaxy is drawn, at every distance, from its light model: the glow
 # (galaxy_glow.gdshader) integrates the light of its disc and spheroid along each
 # ray; near the camera the star lattice (galaxy_stars.gdshader) draws the brighter
 # stars one by one from the same density; the tracers are an overlay. The owner
 # places `group` at the galaxy's centre relative to the camera (floating origin).
 
 const GLOW_SHADER := preload("res://shaders/galaxy/galaxy_glow.gdshader")
+const GLOW_RING_SHADER := preload("res://shaders/galaxy/galaxy_glow_ring.gdshader")
 const GLOW_MAP_SHADER := preload("res://shaders/galaxy/galaxy_glow_map.gdshader")
 const GLOW_GRID_SHADER := preload("res://shaders/galaxy/galaxy_glow_grid.gdshader")
 const GLOW_INSIDE_SHADER := preload("res://shaders/galaxy/galaxy_glow_inside.gdshader")
@@ -148,6 +149,7 @@ var adaptation := 1.0
 var adapt_enabled := true
 var res_override := -1.0
 var show_tracers := true
+var photo := 0.0
 var show_stars := true
 var show_glow := true
 ## The real stars around the Sun (GalNeighbourhood), for the Milky Way when the asset is
@@ -263,6 +265,7 @@ func _init(model: Dictionary, defer_arms := false) -> void:
 	ism_layers = Vector2(2.0 * minf(thin, 1.0), 2.0 * (young_h if young_pop != null else minf(thin, 1.0)))
 	if ism_applies and not lanes.is_empty(): ism_feathers = _feather_frame()
 	_build_glow(model)
+	_build_associations(model)
 	_build_stars(model)
 	if not defer_arms and has_map(): apply_arms(bake_arms())
 	if not defer_arms:
@@ -361,6 +364,91 @@ const SPHERE_CORE := 0.5
 func _is_map_galaxy() -> bool:
 	return not disc_map.is_empty() and rings.is_empty() and dust.is_empty() and sphere_tab.is_empty() and spiral.is_empty()
 
+# Keep in sync with gal_volume.gdshaderinc. M87 has its own light profile and jet.
+const MEDIA := ["", "milky_way", "m51", "m31", "m33", "lmc", "smc", "ngc5195", "m104"]
+const CELLS := 64
+static var _clouds: ImageTexture3D
+
+# Independent random amplitudes for the density, phase and displacement fields.
+# The GPU interpolates them in three dimensions, in the rotating pattern frame.
+static func cloud_field() -> ImageTexture3D:
+	if _clouds != null: return _clouds
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 192503
+	var slices: Array[Image] = []
+	var values := PackedInt32Array()
+	values.resize(CELLS * CELLS)
+	for z in CELLS:
+		for i in values.size(): values[i] = rng.randi() - 2147483648
+		slices.append(Image.create_from_data(CELLS, CELLS, false, Image.FORMAT_RGBA8, values.to_byte_array()))
+	var field := ImageTexture3D.new()
+	if field.create(Image.FORMAT_RGBA8, CELLS, CELLS, CELLS, false, slices) != OK:
+		push_error("Unable to create the galactic cloud field")
+		return null
+	_clouds = field
+	return field
+
+# M32 and NGC 205, McConnachie (2012), tables 1 and 3. The apparent
+# separation constrains their position on the sky much better than their depth.
+const M31_SATELLITES := [
+	{"ra": 10.67417, "dec": 40.86528, "pa": 159.0, "re": 0.110, "q": 0.75, "mv": -16.4},
+	{"ra": 10.09208, "dec": 41.68528, "pa": 28.0, "re": 0.590, "q": 0.57, "mv": -16.5},
+]
+
+func _bind_satellites(host: Dictionary) -> void:
+	var centres := PackedVector4Array()
+	var axes := PackedVector4Array()
+	for sat in M31_SATELLITES:
+		var frame := GalLandmarks.relative_frame(host, sat.merged({"i": 0.0, "d": host.d}))
+		var p: Vector3 = frame[0]
+		var a: float = sat.re
+		var b: float = a * sat.q
+		var axis := (frame[1] as Basis).x * sqrt(a * a - b * b)
+		centres.append(Vector4(p.x, p.y, p.z, GalNeighbourhood.l_vis(sat.mv) / PI))
+		axes.append(Vector4(axis.x, axis.y, axis.z, b * b))
+	glow_mat.set_shader_parameter("uSatellites", true)
+	glow_mat.set_shader_parameter("uCentres", centres)
+	glow_mat.set_shader_parameter("uAxes", axes)
+
+var survey_dust: ImageTexture3D
+var survey_radius := 0.0
+
+func _load_survey_dust() -> void:
+	var path := "res://assets/galaxy/%s_dust.bin" % _model_key
+	var bytes := FileAccess.get_file_as_bytes(path)
+	if bytes.size() < 16 or bytes.slice(0, 4).get_string_from_ascii() != "GD01":
+		push_error("Invalid dust volume ", path)
+		return
+	var n := bytes.decode_u32(4)
+	var layers := bytes.decode_u32(8)
+	var radius := bytes.decode_float(12)
+	var cloud := _model_key in ["lmc", "smc"]
+	if n < 1 or n > (128 if cloud else 512) or layers != (96 if cloud else 24) or not is_finite(radius) or radius <= 0.0:
+		push_error("Invalid dust dimensions ", path)
+		return
+	var data := bytes.slice(16).decompress(n * n * layers, FileAccess.COMPRESSION_DEFLATE)
+	if data.size() != n * n * layers:
+		push_error("Incomplete dust volume ", path)
+		return
+	var slices: Array[Image] = []
+	for i in layers:
+		var slice := data.slice(i * n * n, (i + 1) * n * n)
+		slices.append(Image.create_from_data(n, n, false, Image.FORMAT_R8, slice))
+	var field := ImageTexture3D.new()
+	if field.create(Image.FORMAT_R8, n, n, layers, false, slices) != OK:
+		push_error("Cannot create dust field ", path)
+		return
+	survey_dust = field
+	survey_radius = radius
+
+# Resolved and diffuse light must see the same foreground dust.
+func _bind_medium(mat: ShaderMaterial) -> void:
+	mat.set_shader_parameter("uClouds", cloud_field())
+	mat.set_shader_parameter("uMedium", MEDIA.find(_model_key))
+	if survey_dust != null:
+		mat.set_shader_parameter("uSurveyDust", survey_dust)
+		mat.set_shader_parameter("uSurveyRadius", survey_radius)
+
 func _build_glow(model: Dictionary) -> void:
 	var ext: float = model.get("extent", 30.0)
 	sphere_r = GalModels.sphere_reach(model)
@@ -369,8 +457,18 @@ func _build_glow(model: Dictionary) -> void:
 	box.size = Vector3(ext, h, ext) * 2.0
 	glow_mat = ShaderMaterial.new()
 	var local := String(model.key) == "milky_way" and GalNeighbourhood.available() and GalLocalDust.available()
-	glow_mat.shader = GLOW_LOCAL_SHADER if local else (GLOW_MAP_SHADER if _is_map_galaxy() else GLOW_SHADER)
+	if local: glow_mat.shader = GLOW_LOCAL_SHADER
+	elif _is_map_galaxy(): glow_mat.shader = GLOW_MAP_SHADER
+	elif not rings.is_empty(): glow_mat.shader = GLOW_RING_SHADER
+	else: glow_mat.shader = GLOW_SHADER
 	_light_uniforms(model, glow_mat)
+	var medium := MEDIA.find(_model_key)
+	if medium > 0 and RDU.available():
+		if _model_key in ["milky_way", "m104", "m51", "m31", "m33", "lmc", "smc"]: _load_survey_dust()
+		_bind_medium(glow_mat)
+	if disc_map.has("bar"):
+		glow_mat.set_shader_parameter("uBarAxis", Vector2.from_angle(float(disc_map.bar[2])))
+	if _model_key == "m31": _bind_satellites(model.sky)
 	_glow_box = Vector3(ext, h, ext)
 	glow_mat.set_shader_parameter("uBox", _glow_box)
 	glow_mat.set_shader_parameter("uSphereR", sphere_r)
@@ -392,6 +490,49 @@ func _build_glow(model: Dictionary) -> void:
 	# Drawn from inside too: never culled by its own box.
 	glow.extra_cull_margin = 16384.0
 	group.add_child(glow)
+
+const CLUSTER_SHADER := preload("res://shaders/galaxy/galaxy_clusters.gdshader")
+const CLUSTER_KEYS := ["m51", "ngc5195", "m31", "m33", "smc", "lmc", "milky_way", "m104", "m87"]
+var associations: MultiMeshInstance3D
+var association_mat: ShaderMaterial
+
+func _build_associations(model: Dictionary) -> void:
+	if not RDU.available() or _model_key not in CLUSTER_KEYS: return
+	var path := "res://assets/galaxy/%s_clusters.bin" % _model_key
+	var bytes := FileAccess.get_file_as_bytes(path)
+	if bytes.size() < 8 or bytes.slice(0, 4).get_string_from_ascii() != "GC01":
+		push_error("Invalid stellar catalogue ", path)
+		return
+	var n := bytes.decode_u32(4)
+	if n < 1 or n > 500000:
+		push_error("Invalid association count ", path)
+		return
+	# Each component is an affine transform plus four floats of light and size.
+	var data := bytes.slice(8).decompress(n * 64, FileAccess.COMPRESSION_DEFLATE)
+	if data.size() != n * 64:
+		push_error("Incomplete stellar catalogue ", path)
+		return
+	var quad := QuadMesh.new()
+	quad.size = Vector2(2, 2)
+	var mesh := MultiMesh.new()
+	mesh.mesh = quad
+	mesh.transform_format = MultiMesh.TRANSFORM_3D
+	mesh.use_custom_data = true
+	mesh.instance_count = n
+	mesh.buffer = data.to_float32_array()
+	association_mat = ShaderMaterial.new()
+	association_mat.shader = CLUSTER_SHADER
+	_light_uniforms(model, association_mat)
+	association_mat.set_shader_parameter("uExt", glow_mat.get_shader_parameter("uExt"))
+	if _model_key != "m87": _bind_medium(association_mat)
+	if _model_key == "milky_way": association_mat.set_shader_parameter("uAssociations", 1.0)
+	associations = MultiMeshInstance3D.new()
+	associations.name = "Associations"
+	associations.multimesh = mesh
+	associations.material_override = association_mat
+	associations.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	associations.custom_aabb = AABB(-_glow_box, 2.0 * _glow_box)
+	group.add_child(associations)
 
 func _build_stars(model: Dictionary) -> void:
 	var count := SPAN * SPAN * SPAN * SLOTS
@@ -481,6 +622,25 @@ func update(cam_local: DVec3, t_myr: float, tr: GalTracers, ahead: float, fov_ra
 	if not show_stars: res = 0.0
 	if res_override >= 0.0: res = res_override
 	glow_mat.set_shader_parameter("uCamLocal", cl)
+	if _model_key == "m87":
+		glow_mat.set_shader_parameter("uField", cl.length() * pix * viewport_h)
+	var imaging := photo * smoothstep(0.4, 4.0, cl.length())
+	if associations != null:
+		var detail := smoothstep(6.0, 36.0, _glow_box.x / maxf(cl.length() * pix, 1e-6))
+		var eye := cl
+		if _model_key == "milky_way":
+			# Keep both the cloud sightlines and the groups in the arm frame.
+			detail *= smoothstep(10.0, 24.0, cl.length())
+			associations.rotation.y = -arm_turn
+			eye = cl.rotated(Vector3.UP, arm_turn)
+			association_mat.set_shader_parameter("uArmRot", Vector2.RIGHT)
+		glow_mat.set_shader_parameter("uAssociations", detail)
+		associations.visible = show_glow and imaging * detail > 0.0
+		if associations.visible:
+			association_mat.set_shader_parameter("uGain", gain * imaging * detail / (4.0 * PI))
+			association_mat.set_shader_parameter("uPix", pix)
+			association_mat.set_shader_parameter("uCamLocal", eye)
+	glow_mat.set_shader_parameter("uPhoto", imaging)
 	glow_mat.set_shader_parameter("uGain", gain / (4.0 * PI))
 	var sampled_h := glow_h if glow_h > 0.0 and glow.layers == RenderPipeline.GALAXY_GLOW_LAYER else viewport_h
 	glow_mat.set_shader_parameter("uPix", 2.0 * tan(fov_rad * 0.5) / maxf(sampled_h, 1.0))
@@ -488,6 +648,7 @@ func update(cam_local: DVec3, t_myr: float, tr: GalTracers, ahead: float, fov_ra
 		hii.visible = show_hii and (show_glow or not hii_with_glow)
 		hii_mat.set_shader_parameter("uCamLocal", cl)
 		hii_mat.set_shader_parameter("uGain", gain / (4.0 * PI))
+		hii_mat.set_shader_parameter("uPhoto", imaging)
 		hii_mat.set_shader_parameter("uPix", pix)
 	glow_mat.set_shader_parameter("uRes", res)
 	if show_stars and res > 0.0: _place_lattice(cam_local, t_myr, gain, pix_sr)
@@ -497,7 +658,8 @@ func update(cam_local: DVec3, t_myr: float, tr: GalTracers, ahead: float, fov_ra
 	if tracers != null:
 		var fade := clampf((view_r - 0.5) / 1.5, 0.0, 1.0)
 		tracers.visible = show_tracers and fade > 0.0
-		tracer_mat.set_shader_parameter("uOpacity", fade)
+		tracer_mat.set_shader_parameter("uOpacity", fade * lerpf(1.0, 0.08, photo))
+		tracer_mat.set_shader_parameter("uSize", lerpf(3.0, 1.6, photo))
 		# Panning the camera leaves the galaxy-local marker positions unchanged.
 		if tracers.visible and tr != null and (
 				tr.steps != _tracer_uploaded_step or ahead != _tracer_uploaded_ahead):
@@ -1122,6 +1284,8 @@ func _sync_glow_shader(cam_local: Vector3) -> void:
 		want = GLOW_GRID_SHADER if outside else GLOW_INSIDE_SHADER
 	elif is_map:
 		want = GLOW_MAP_SHADER
+	elif not rings.is_empty():
+		want = GLOW_RING_SHADER
 	else:
 		want = GLOW_SHADER
 	if glow_mat.shader != want:
@@ -1204,6 +1368,8 @@ func _apply_hii(cat: Dictionary) -> void:
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], {}, fmt)
 	hii_mat = ShaderMaterial.new()
 	hii_mat.shader = HII_SHADER
+	if RDU.available():
+		_bind_medium(hii_mat)
 	_light_uniforms(_model_for_uniforms, hii_mat)
 	var e: Array = GalModels.EXTINCTION_RGB
 	hii_mat.set_shader_parameter("uExt", Vector3(e[0], e[1], e[2]))
@@ -1283,7 +1449,7 @@ func apply_arms(baked: Dictionary) -> void:
 		for mat in [glow_mat, star_mat]:
 			mat.set_shader_parameter("uDiscMap", Vector2(disc_k * _arm_scale.z, float(disc_map.z)))
 	if not dust_map.is_empty():
-		for mat in [glow_mat, star_mat, hii_mat]:
+		for mat in [glow_mat, star_mat, hii_mat, association_mat]:
 			if mat == null: continue
 			mat.set_shader_parameter("uDustMap", Vector2(float(dust_map.kappa) * _arm_scale.y, float(dust_map.z)))
 	if not spiral.is_empty() and _arm_scale.z != 1.0:
@@ -1292,10 +1458,10 @@ func apply_arms(baked: Dictionary) -> void:
 	if not dust.is_empty() and _arm_scale.y != 1.0:
 		var k: float = dust.kappa
 		# The HII regions' dust_to_camera reads the same scaled green channel.
-		for mat in [glow_mat, star_mat, hii_mat]:
+		for mat in [glow_mat, star_mat, hii_mat, association_mat]:
 			if mat == null: continue
 			mat.set_shader_parameter("uDustArm", Vector4(k * dust.rhoArm * _arm_scale.y, dust.rm, dust.ra, dust.ca))
-	for mat in [glow_mat, star_mat, hii_mat]:
+	for mat in [glow_mat, star_mat, hii_mat, association_mat]:
 		if mat == null: continue
 		mat.set_shader_parameter("uArmMap", arm_tex)
 		mat.set_shader_parameter("uArmHalf", ARM_HALF)
