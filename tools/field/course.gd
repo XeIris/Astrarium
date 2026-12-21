@@ -148,14 +148,15 @@ func _ladder() -> void:
 		box(bar-.023*Y,Vector3(.66,.046,.082),DARK)
 		box(bar-.012*Y-.036*Z,Vector3(.66,.024,.014),GOLD)
 	for side in [-1.,1.]:
-		var base := Vector3(Ground.LADDER_X+.33*side,0.,Ground.WALL)
+		var base := Ground.rail(side,true,0.)
+		base.y = 0.
 		var tip := base+Y*(Ground.HIGH+1.04)
-		rod(base-.13*Y,tip,.025,GOLD)
+		rod(base-.13*Y,tip,Ground.RAIL_RADIUS,GOLD)
 		for h: float in [.06,Ground.HIGH-.07]:
 			var point := base+h*Y
 			rod(point,point+Z*(.34 if h>.1 else -.34),.028,STEEL)
-		rod(tip,tip+.34*Z,.025,GOLD)
-		rod(tip+.34*Z,base+.34*Z+Ground.HIGH*Y,.025,GOLD)
+		rod(tip,tip+.34*Z,Ground.RAIL_RADIUS,GOLD)
+		rod(tip+.34*Z,base+.34*Z+Ground.HIGH*Y,Ground.RAIL_RADIUS,GOLD)
 	for i in range(1,Ground.STEPS):
 		var p := Ground.rung(i,0.)+.056*Z
 		box(p-.023*Y+.014*Z,Vector3(.825,.046,.155),DARK)
@@ -164,10 +165,10 @@ func _ladder() -> void:
 		var p := Vector3(.409*side,-.12,Ground.BASE+.06)
 		var slope := Vector3(0.,Ground.LIFT,Ground.RUN)
 		rod(p,p+slope*8.3,.045,STEEL)
-		var rail := Vector3(.294*side,1.167,Ground.BASE+.285)
-		rod(rail-slope*1.2,rail+slope*8.,.019,GOLD)
+		var rail := Ground.rail(side,false,0.)
+		rod(rail-slope*1.2,rail+slope*8.,Ground.RAIL_RADIUS,GOLD)
 		for i in [0,4,8]:
-			rod(p+slope*i,rail+slope*(i-1.),.022,STEEL)
+			rod(p+slope*i,rail+slope*(i-.5),.022,STEEL)
 		var ledge := Vector3(side*2.81,Ground.HIGH,Ground.TOP-.2)
 		box(ledge-.14*Y,Vector3(4.37,.28,.05),STEEL)
 		box(ledge-.035*Y,Vector3(4.37,.028,.064),GOLD)

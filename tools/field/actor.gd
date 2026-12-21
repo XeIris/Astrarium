@@ -3,7 +3,7 @@ extends "res://tools/wardrobe/lab.gd"
 const Rig := preload("res://tools/field/rig.gd")
 const Motion := preload("res://tools/field/motion.gd")
 var rig: Rig
-var gloves: Array[ShaderMaterial] = []
+var grasp := preload("res://tools/field/grasp.gd").new()
 
 func _panel() -> void:
 	pass
@@ -18,26 +18,25 @@ func _ready() -> void:
 	floor_card.hide()
 	camera.current = false
 	rig = Rig.new(skeleton)
-	for id in ["BaseSkin","BaseNail","FlightGlove","FlightHide"]:
-		gloves.append(materials[id])
+	grasp.bind(skeleton.get_node("Figure"))
+	for id in ["Base/BaseSkin","Base/BaseNail","Flight/FlightGlove","Flight/FlightHide","Flight/FlightStone"]:
+		grasp.bind(clothes.get_node(id))
 	fitting = false
 	dress(true)
 
 func dress(suit: bool) -> void:
 	flight = suit
-	figure.hide()
-	clothes.get_node("Base").visible = not suit
-	clothes.get_node("Flight").visible = suit
+	figure.visible = fitting or split
+	clothes.get_node("Base").visible = not suit and (not fitting or split)
+	clothes.get_node("Flight").visible = suit and (not fitting or split)
+	for mat: ShaderMaterial in fit_materials:
+		mat.set_shader_parameter("divider",divider if split else 0.)
 
 func sample(m: Motion) -> void:
 	rig.apply(m)
 	model.transform = Transform3D(Basis(Vector3.UP,m.yaw),m.pos+Vector3.UP*EYES)
-	var curl := Vector2.ONE*(.085+.65*m.drive*(1.-m.launch)+.16*m.crouch)
-	curl += m.grip*(Vector2.ONE-.89*m.hand_open)*.74
-	for mat in gloves:
-		mat.set_shader_parameter("finger_curl",curl)
-		mat.set_shader_parameter("left_hand",rig.pose["Hand.L"].basis)
-		mat.set_shader_parameter("right_hand",rig.pose["Hand.R"].basis)
+	var curl := .08+.63*m.drive*(1.-m.launch)+.14*m.crouch
+	grasp.apply((Vector2.ONE-m.grip)*curl+m.hold,m.spread)
 	var head: Transform3D = rig.pose.Head
 	head.origin += head.basis*VIEW_ORIGIN-VIEW_ORIGIN
 	for node in head_nodes: node.transform = head

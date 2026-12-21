@@ -29,6 +29,9 @@ var tour := Button.new()
 var speed := Button.new()
 var hold := Button.new()
 var suit := Button.new()
+var body := Button.new()
+var compare := Button.new()
+var focus := 0
 
 func _ready() -> void:
 	add_child(actor)
@@ -63,13 +66,17 @@ func _controls() -> void:
 	_button(bar,hold,func(): frozen = not frozen)
 	_button(bar,speed,func(): slow = not slow)
 	_button(bar,suit,actor_change)
+	body.text = "Body"
+	compare.text = "Compare"
+	_button(bar,body,_body)
+	_button(bar,compare,_compare)
 	var studio := Button.new()
 	studio.text = "Wardrobe"
 	_button(bar,studio,leave)
 
 func _button(bar: HBoxContainer, button: Button, action: Callable) -> void:
 	button.focus_mode = Control.FOCUS_NONE
-	button.custom_minimum_size = Vector2(88.,30.)
+	button.custom_minimum_size = Vector2(72.,30.)
 	button.pressed.connect(action)
 	bar.add_child(button)
 
@@ -77,12 +84,31 @@ func leave() -> void:
 	get_tree().change_scene_to_file("res://tools/wardrobe_lab.tscn")
 
 func actor_change() -> void:
+	actor.fitting = false
 	actor.dress(not actor.flight)
+
+func _body() -> void:
+	actor.split = false
+	actor.fitting = not actor.fitting
+	actor.dress(actor.flight)
+
+func _compare() -> void:
+	actor.fitting = false
+	actor.split = not actor.split
+	actor.dress(actor.flight)
+
+func _focus() -> void:
+	focus = (focus+1)%4
+	orbit = focus!=0
+	distance = [4.1,1.53,.455,.455][focus]
+	elevation = .13
+	bearing = motion.yaw+[0.,-.56,2.06,-2.06][focus]
 
 func restart(index: int, watch: bool, vertical := false) -> void:
 	guided = watch
 	frozen = false
 	orbit = false
+	focus = 0
 	low = false
 	jump = false
 	climb = false
@@ -120,13 +146,17 @@ func manual() -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion and event.button_mask&MOUSE_BUTTON_MASK_LEFT:
+		if actor.split and event.shift_pressed:
+			actor.divider = clampf(event.position.x/get_viewport().get_visible_rect().size.x,.02,.98)
+			actor.dress(actor.flight)
+			return
 		orbit = true
 		bearing -= event.relative.x*.006
 		elevation = clampf(elevation+event.relative.y*.005,-.12,1.25)
 	if event is InputEventMouseButton and event.pressed:
 		if event.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]:
 			orbit = true
-			distance = clampf(distance*(.91 if event.button_index==MOUSE_BUTTON_WHEEL_UP else 1.1),1.7,7.)
+			distance = clampf(distance*(.91 if event.button_index==MOUSE_BUTTON_WHEEL_UP else 1.1),.28,7.)
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
 			KEY_TAB: actor.ui.visible = not actor.ui.visible
@@ -135,6 +165,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_P: frozen = not frozen
 			KEY_Z: slow = not slow
 			KEY_F: actor_change()
+			KEY_U: _body()
+			KEY_X: _compare()
+			KEY_V: _focus()
 			KEY_PERIOD:
 				frozen = true
 				for i in 4: tick()
@@ -223,8 +256,17 @@ func display() -> void:
 	var target := Vector3(motion.pos.x,frame_y+.9,motion.pos.z)
 	if guided and not orbit and route.mode==Route.Mode.TOUR and motion.time<2.65:
 		target.y = lerpf(1.22,.88,smoothstep(.2,2.65,motion.time))
+	if focus==1:
+		target = motion.pos+Vector3.UP*1.235
+	elif focus>=2:
+		var rig := actor.rig
+		var joint: String = "Hand"+rig.SUFFIX[focus-2]
+		var wrist: Transform3D = rig.local.affine_inverse()*rig.pose[joint]
+		target = wrist*(rig.pivot(joint)-Vector3.UP*.087)
 	var back := -Basis(Vector3.UP,bearing).z
 	var eye := target+distance*(cos(elevation)*back+sin(elevation)*Vector3.UP)
+	if focus>=2 and motion.on_ladder() and target.y<Ground.HIGH+.12:
+		eye.z = minf(eye.z,Ground.TOP-.29)
 	# Keep the chase view above the deck lip on a manual approach.
 	if motion.pos.z<Ground.TOP-.2 and eye.z>Ground.TOP-.2 and target.y<Ground.HIGH+.2:
 		var gap := Ground.TOP-.2-motion.pos.z
@@ -241,8 +283,12 @@ func display() -> void:
 	suit.text = "Base uniform" if actor.flight else "Flight suit"
 	for button: Button in [tour,hold,speed,suit]:
 		button.theme_type_variation = &"ToggleOn" if (button==hold and frozen) or (button==speed and slow) else &""
-	if guided:
-		actor.status.text = "WASD   Take over       1–6   Stations       7   Sprint drill       8   Ladder       Drag   Orbit       Wheel   Zoom       P   Pause       .   Step       R   Replay       Tab   Hide"
+	body.theme_type_variation = &"ToggleOn" if actor.fitting else &""
+	compare.theme_type_variation = &"ToggleOn" if actor.split else &""
+	if actor.split or actor.fitting or focus:
+		actor.status.text = "U   Body     F   Outfit     X   Compare     Shift + drag   Divider     V   Focus     P   Pause     .   Step     Z   Slow     Tab   Hide"
+	elif guided:
+		actor.status.text = "WASD   Take over     1–6   Stations     7   Sprint     8   Ladder     V   Focus     Drag   Orbit     P   Pause     .   Step     R   Tour     Tab   Hide"
 	elif motion.near_ladder() or motion.on_ladder():
 		actor.status.text = "E   Climb up or down       5 / 6   Incline       9 / 0   Vertical       Drag   Orbit       Z   Slow       P   Pause       R   Tour"
 	else:

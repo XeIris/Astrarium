@@ -1,6 +1,7 @@
 extends RefCounted
 
 const Ground := preload("res://tools/field/ground.gd")
+const Grasp := preload("res://tools/field/grasp.gd")
 const Brake := preload("res://tools/field/brake.gd")
 const Step := preload("res://tools/field/step.gd")
 const UP := Vector3.UP
@@ -49,6 +50,9 @@ var launch := 0.
 var jump_from: Array[Transform3D] = []
 var jump_flex := Vector2.ZERO
 var hand_open := Vector2.ZERO
+var hold := Vector2.ZERO
+var spread := Vector2.ZERO
+var contact := [Vector3.ZERO,Vector3.ZERO]
 var climb := -1.
 var approach := false
 var descend := false
@@ -354,20 +358,28 @@ func _climb(dt: float) -> void:
 		foot.flex = 0.
 		foot.planted = u>=1. or u<=0.
 		# Reach with the hand opposite the rising knee.
-		var hand_level := level+.25
+		var hand_level := level+.25*smoothstep(0.,.7,level)
 		var a := floori((hand_level-1+i)*.5)*2+1-i
 		var v := clampf(hand_level-a,0.,1.)
-		hand_open[i] = sin(PI*v)
-		var h := lerpf(maxf(a-1,0.),a+1,smoothstep(0.,1.,v))
+		hand_open[i] = pow(sin(PI*v),2.)
+		var h := lerpf(maxf(a-1,0.),a+1,smoothstep(.116,.884,v))
 		grip[i] = smoothstep(.12+i*.14,MOUNT,t)
 		if vertical:
-			palm[i].x = Ground.LADDER_X+foot.side*(.342+.037*hand_open[i])
-			palm[i].z = Ground.WALL-.095-.135*hand_open[i]
-			palm[i].y = minf(1.214+h*Ground.LIFT,Ground.HIGH+.963)
-			grip[i] *= 1.-smoothstep(7.18+i*.22,8.2+i*.23,level)
+			h = minf(h,7.02)
+			grip[i] *= 1.-smoothstep(6.74+i*.16,7.86+i*.16,level)
 		else:
-			palm[i] = Vector3(.308*foot.side,1.138+h*Ground.LIFT,Ground.BASE+.207+h*Ground.RUN-.085*hand_open[i])
-			grip[i] *= 1.-smoothstep(6.25+i*.43,7.95+i*.43,level)
+			grip[i] *= 1.-smoothstep(6.24+i*.33,7.76+i*.36,level)
+		contact[i] = Ground.rail(foot.side,vertical,h if vertical else h-.22)
+		palm[i] = contact[i]-Grasp.offset(foot.side,vertical)
+		var free := maxf(hand_open[i],1.-grip[i])
+		grip[i] = smoothstep(0.,.66,grip[i])
+		hold[i] = 1.-smoothstep(.002,.32,free)
+		spread[i] = (1.-hold[i])*(1.-smoothstep(.34,.75,free))
+		# First uncurl around the bar, then withdraw the open fingers.
+		var outside := smoothstep(.10,.48,free)
+		var back := smoothstep(.34,1.,free)
+		palm[i] += Vector3(foot.side*(.043*outside-.016*back),0.,-.121*back)
+		palm[i].x += foot.side*.066*pow(sin(PI*grip[i]),2.)
 	if climb>=CLIMB_END:
 		climb = -1.
 		settled = true

@@ -10,6 +10,7 @@ const END := DOWN+4.*DEPTH
 const HILLS := 22.
 const FLAT := 30.
 const BASE := 33.
+const RAIL_RADIUS := .019
 const LADDER_X := -2.35
 const WALL := BASE+.97
 const APRON := WALL-.48
@@ -19,6 +20,10 @@ const STEPS := 8
 const TOP := BASE+RUN*STEPS+.32
 const HIGH := LIFT*STEPS
 const STARTS := [0.,5.,12.7,21.5,BASE-.51,TOP+.6]
+
+static func rail(side: float, vertical: bool, level: float) -> Vector3:
+	if vertical: return Vector3(LADDER_X+.33*side,1.214+level*LIFT,WALL)
+	return Vector3(.294*side,1.167+level*LIFT,BASE+.285+level*RUN)
 
 static func height(x: float, z: float) -> float:
 	if z>=TOP-.2: return HIGH

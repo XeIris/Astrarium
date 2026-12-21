@@ -17,6 +17,13 @@ open `tools/field_lab.tscn` and use **Run Current Scene** (F6).
 - **Sprint drill** or **7** plays a hard stop, a second sprint into a
   180° pivot and a running jump. **Ladder** or **8** plays the vertical
   climb, a pause on the upper deck and the descent.
+- **Body** or **U** toggles the training reference in its fitted top
+  and shorts. **Compare** or **X** splits the view between the reference
+  and the current outfit. Hold **Shift** and drag to slide the divider.
+  The reference keeps the boot pose, including 3.4 cm of sole clearance.
+- **V** cycles through shoulders, left hand, right hand and full body.
+  Try **8**, pause with **P** during a reach, then use **V**, **X** and
+  **Period** to compare a sleeve or glove one frame at a time.
 - **WASD** takes over and moves relative to the camera. Drag to orbit
   and scroll to zoom. **Q** toggles walk and brisk walk. Hold **Shift**
   to run, or hold it in brisk mode to sprint. From the start, press **Q**,

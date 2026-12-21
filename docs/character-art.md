@@ -992,10 +992,10 @@ in reverse on descent.
   from the imported skeleton. The pelvis lowers to keep the planted
   ankles reachable. The knees and climbing elbows use two-link inverse
   kinematics. The face, shoulders, wrists and hair follow the motion.
-  The glove shader curls the fingers in palm space for a run or grip.
+  The finger poses follow each wrist on the shared rig.
 - The course is a height field with two dedicated ladders. The marked jump
   is over level ground. General obstacle collisions, free climbing,
-  individual finger contact and dynamic cloth are outside this scene.
+  arbitrary graspable objects and dynamic cloth are outside this scene.
   Jumps across step edges deserve separate inspection.
 
 The structure of the course draws on Epic's
@@ -1026,9 +1026,28 @@ both feet and the time between footfalls.
   The hands aim for the side rails. **5 / 6** and **9 / 0** let you try
   the inclined and vertical climbs manually from either end with **E**.
 
+## Terrace XX and shoulder motion
+
+The ribs and collarbones respond separately to stride, reaching and load.
+During a climb the upper arm and forearm share a bend axis. The rig
+distributes the remaining palm rotation along the forearm and wrist.
+The [grip poses](../tools/field/grasp.gd) use the palm coordinates from
+[the hand model](../tools/wardrobe/source/hands.py). Each hand has a
+closed pose and a release pose. Both use the 19 mm rail radius shared
+with the course. The rig aligns the hand to the rail before closing the
+fingers. The thumb extends to the opposite side during release.
+
+Use **U** to view the training body, **X** to compare it to the outfit
+and **V** to cycle between shoulder, hand and full-body framing.
+The field reference preserves the exact pose across the split, including
+the 34 mm shoe allowance under the bare feet. The hand targets are
+specific to these ladders. A fitted sleeve can still crease or clip.
+
 Run `python3 tools/check.py --only fieldcheck` for the tour, both drills,
 manual cuts, boot skinning and rung samples, hand targets, controls, both
-ladder directions and release on close. The check compares sampled tread vertices
+ladder directions and release on close. It checks arm roll, finger clearance
+through a release and each digit on the far side of a loaded rail.
+The check compares sampled tread vertices
 to the analytic course surface. It does not certify all mesh intersections
 or every possible manual path. Use the side view and slow playback to
 judge rhythm, heel clearance, knee motion and the hand passing the belt.

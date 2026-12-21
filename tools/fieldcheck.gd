@@ -303,6 +303,95 @@ func ladder(lab, boots: Array) -> void:
 	expect(drop<.016,"smooth ladder weight transfer")
 	print("Vertical ladder wrist %.2f mm, ankle %.2f mm, hip step %.2f mm"%[reach*1000.,error*1000.,drop*1000.])
 
+func hand_samples(node: MeshInstance3D, side: int) -> Array:
+	var mesh := node.mesh
+	var points: PackedVector3Array = mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	var shapes := mesh.surface_get_blend_shape_arrays(0)
+	var closed: PackedVector3Array = shapes[side][Mesh.ARRAY_VERTEX]
+	var release: PackedVector3Array = shapes[side+2][Mesh.ARRAY_VERTEX]
+	var sign_x := 1. if side==0 else -1.
+	var samples := []
+	# Distal vertices are entirely on the hand bone. Use actual skin
+	# positions, including the extra thickness of the flight glove.
+	for i in range(0,points.size(),19):
+		if points[i].x*sign_x<.195 or points[i].y>.789: continue
+		var p := Motion.Grasp.frame(1.,true)*(points[i]*Vector3(sign_x,1.,1.)-Motion.Grasp.WRIST)
+		var d := 0 if p.y>.020 else (1 if p.y>.001 else (2 if p.y>-.019 else 3))
+		if p.y>.028 and p.x<.013 and p.z<.145: d = 4
+		samples.append([points[i],closed[i],d,release[i]])
+	return samples
+
+func hands(lab) -> void:
+	var rig: Rig = lab.actor.rig
+	var previous := {}
+	var roll := 0.
+	var snap := 0.
+	var error := 0.
+	var misses := 0
+	var checks_per_side := [0,0]
+	var moving := 0.
+	var points := [[],[]]
+	for side in 2:
+		for node in [lab.actor.skeleton.get_node("Figure"),lab.actor.clothes.get_node("Base/BaseSkin"),
+				lab.actor.clothes.get_node("Flight/FlightGlove")]:
+			points[side].append(hand_samples(node,side))
+	for mode in [KEY_5,KEY_8]:
+		key(lab,mode)
+		var m: Motion = lab.motion
+		previous.clear()
+		for frame in 1750:
+			if mode==KEY_5:
+				m.advance(lab.STEP,Vector3.ZERO,0.,false,false,frame==0)
+			else: lab.tick()
+			if not m.on_ladder(): continue
+			lab.actor.sample(m)
+			for side in 2:
+				var s: String = Rig.SUFFIX[side]
+				for part in ["UpperArm","Forearm","Hand"]:
+					var bone: String = part+s
+					var rotation: Quaternion = rig.pose[bone].basis.get_rotation_quaternion()
+					if previous.has(bone): snap = maxf(snap,rotation.angle_to(previous[bone]))
+					previous[bone] = rotation
+				if m.grip[side]<.999: continue
+				var upper: Basis = rig.pose["UpperArm"+s].basis
+				var lower: Basis = rig.pose["Forearm"+s].basis
+				var arm := upper*(rig.pivot("Forearm"+s)-rig.pivot("UpperArm"+s))
+				var fore := lower*(rig.pivot("Hand"+s)-rig.pivot("Forearm"+s))
+				var aligned := Basis(Quaternion(arm,fore))*upper
+				roll = maxf(roll,aligned.get_rotation_quaternion().angle_to(lower.get_rotation_quaternion()))
+				if frame%5: continue
+				var locked := m.hold[side]>=.9999
+				if locked:
+					for skin in lab.actor.grasp.skins:
+						if skin.get_blend_shape_value(side)<.999: misses += 1
+					checks_per_side[side] += 1
+				var hand: MeshInstance3D = lab.actor.grasp.skins[0]
+				var curl := hand.get_blend_shape_value(side)
+				var release := hand.get_blend_shape_value(side+2)
+				var axis := Vector3.UP if m.vertical else Vector3(0.,Ground.LIFT,Ground.RUN).normalized()
+				var rail := Ground.rail(m.feet[side].side,m.vertical,0.)
+				var wrist: Transform3D = rig.local.affine_inverse()*rig.pose["Hand"+s]
+				for look in points[side]:
+					var pads := [INF,INF,INF,INF,INF]
+					for row in look:
+						var p: Vector3 = wrist*(row[0]+row[1]*curl+row[3]*release)-rail
+						var radial := p.slide(axis)
+						var gap := radial.length()-Ground.RAIL_RADIUS
+						if not locked:
+							moving = maxf(moving,-gap)
+							continue
+						error = maxf(error,-gap)
+						if radial.x*m.feet[side].side<-.004:
+							pads[row[2]] = minf(pads[row[2]],gap)
+					if locked and pads.max()>.005: misses += 1
+	expect(checks_per_side.min()>55,"sample both hands during loaded grips")
+	expect(misses==0 and error<.001,"four finger pads and opposing thumb wrap each rail on all looks")
+	expect(moving<.003,"finger clearance between grips")
+	print("Moving finger overlap %.2f mm"%(moving*1000.))
+	expect(roll<.91 and snap<.25,"bounded forearm roll and continuous arm rotation")
+	print("Arm step %.1f deg, forearm roll %.1f deg, grip overlap %.2f mm, loose grips %d"%[
+		rad_to_deg(snap),rad_to_deg(roll),error*1000.,misses])
+
 func manual(lab) -> void:
 	key(lab,KEY_5)
 	expect(not lab.guided and lab.motion.near_ladder(),"lower station")
@@ -331,6 +420,13 @@ func manual(lab) -> void:
 	key(lab,KEY_F)
 	expect(not lab.actor.flight and lab.actor.clothes.get_node("Base").visible,"uniform swap")
 	expect(clock==lab.motion.time and held==lab.actor.model.get_node("Face").global_transform,"pose holds through swap")
+	key(lab,KEY_U)
+	expect(lab.actor.figure.visible and not lab.actor.clothes.get_node("Base").visible,"training body reference")
+	key(lab,KEY_X)
+	expect(lab.actor.figure.visible and lab.actor.clothes.get_node("Base").visible,"split reference")
+	for i in 4: key(lab,KEY_V)
+	expect(lab.focus==0 and lab.motion.time==clock and held==lab.actor.model.get_node("Face").global_transform,"focus cycle preserves pose")
+	key(lab,KEY_X)
 	key(lab,KEY_PERIOD)
 	expect(is_equal_approx(lab.motion.time-clock,1./30.) and lab.frozen,"single frame advance")
 	key(lab,KEY_D)
@@ -353,6 +449,7 @@ func run() -> void:
 		loaded,penetration*1000.,hover*1000.,rung_overlap*1000.])
 	expect(loaded>3900 and penetration<.005 and hover<.005 and rung_overlap<.001,"all routes clear the deck and rungs")
 	manual(lab)
+	hands(lab)
 	lab.free()
 	expect(get_node_count()==initial,"release field scene")
 	print("FIELDCHECK DONE checks=%d failures=%d"%[checks,failures])
