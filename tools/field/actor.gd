@@ -1,6 +1,7 @@
 extends "res://tools/wardrobe/lab.gd"
 
 const Rig := preload("res://tools/field/rig.gd")
+const Elbow := preload("res://tools/field/elbow.gd")
 const Motion := preload("res://tools/field/motion.gd")
 var rig: Rig
 var grasp := preload("res://tools/field/grasp.gd").new()
@@ -17,6 +18,10 @@ func _ready() -> void:
 			child.hide()
 	floor_card.hide()
 	camera.current = false
+	for side: String in Rig.SUFFIX: Elbow.extend(skeleton,side)
+	Elbow.fit(skeleton.get_node("Figure"))
+	for id in ["Base/BaseMarine","Flight/FlightCanvas","Flight/FlightIndigo"]:
+		Elbow.fit(clothes.get_node(id))
 	rig = Rig.new(skeleton)
 	grasp.bind(skeleton.get_node("Figure"))
 	for id in ["Base/BaseSkin","Base/BaseNail","Flight/FlightGlove","Flight/FlightHide","Flight/FlightStone"]:

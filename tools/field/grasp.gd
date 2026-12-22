@@ -5,6 +5,9 @@ const WRIST := Vector3(.247,.848,.031)
 const CENTER := Vector3(-.014,.002,.091)
 const X := Vector3.RIGHT
 const Y := Vector3.UP
+# The knuckles lie diagonally across the rail. Pitch the palm up
+# from the wrist and keep the finger pads on the cylinder.
+const PITCH := .57
 # Knuckle centres from wardrobe/source/hands.py after the sleeve fit,
 # in wrist-local millimetres (back of hand, thumb edge, fingertips).
 const DIGITS := [
@@ -27,9 +30,12 @@ static func frame(side: float, vertical: bool) -> Basis:
 	var slope := 0. if vertical else atan2(Ground.RUN,Ground.LIFT)
 	return Basis(X,slope-PI*.5)*Basis(Y,side*atan2(.565,.825))
 
+static func grip_frame(side: float, vertical: bool) -> Basis:
+	return Basis(X,-PITCH)*frame(side,vertical)
+
 static func offset(side: float, vertical: bool) -> Vector3:
 	var slope := 0. if vertical else atan2(Ground.RUN,Ground.LIFT)
-	return Basis(X,slope)*Vector3(CENTER.x*side,CENTER.y,CENTER.z)
+	return Basis(X,slope-PITCH)*Vector3(CENTER.x*side,CENTER.y,CENTER.z)
 
 func _init() -> void:
 	for d in DIGITS.size():
@@ -84,12 +90,16 @@ func _fold(p: Vector3) -> Transform3D:
 		dest = dest.lerp(oppose*p,thumb)
 		rotate = rotate.slerp(oppose.basis,thumb)
 	var center := CENTER*1000.
-	var radius := Vector2(dest.x-center.x,dest.z-center.z)
+	var tilt := Basis(X,PITCH*maxf(amount,thumb))
+	rotate = tilt*rotate
+	var radial := Basis(X,-PITCH)*tilt*(dest-center)
+	var radius := Vector2(radial.x,radial.z)
 	var clearance := Ground.RAIL_RADIUS*1000.+.35
 	if radius.length()<clearance:
 		var pad := radius.normalized()*clearance
-		dest.x = center.x+pad.x
-		dest.z = center.z+pad.y
+		radial.x = pad.x
+		radial.z = pad.y
+	dest = center+Basis(X,PITCH)*radial
 	return Transform3D(rotate,dest-rotate*p)
 
 func bind(node: MeshInstance3D) -> void:
@@ -130,11 +140,14 @@ func bind(node: MeshInstance3D) -> void:
 				# Carry the tips around opposite sides of the cylinder during
 				# opening. Linear interpolation through its chord cuts the rail.
 				var thumb := _thumb(p)
-				var forward := .011*smoothstep(106.,167.,p.z)
+				var knuckle := Vector3(24.,0.,104.)
+				var open := smoothstep(85.,126.,p.z)
+				var forward := (Basis(Y,-.61)*(p-knuckle)+knuckle-p)*open
 				var base := Vector3(9.,21.,66.)
-				var back := (Basis(Y,-1.89)*(p-base)+base-p)*.001
-				var extra := Vector3(0.,0.,forward).lerp(back,thumb)
-				extra.x += .054*thumb*(1.-thumb)-.016*smoothstep(135.,170.,p.z)
+				var back := Basis(Y,-1.62)*(p-base)+base-p
+				forward.z += 6.*open
+				var extra := forward.lerp(back,thumb)*.001
+				extra.x += .044*thumb*(1.-thumb)
 				arc[k] = (extra*axes)*mirror
 				var n := axes*(normals[k]*mirror)
 				normal[k] = ((fold.basis*n-n)*axes)*mirror

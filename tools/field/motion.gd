@@ -357,29 +357,26 @@ func _climb(dt: float) -> void:
 		foot.sole = foot.anchor.interpolate_with(Transform3D(Basis.IDENTITY,step),align)
 		foot.flex = 0.
 		foot.planted = u>=1. or u<=0.
-		# Reach with the hand opposite the rising knee.
-		var hand_level := level+.25*smoothstep(0.,.7,level)
+		# Release from the last hold. Starting another reach while
+		# stepping onto the deck folds the arm across the chest.
+		var hand_level := minf(level+.17*smoothstep(0.,.7,level),7.+i)
 		var a := floori((hand_level-1+i)*.5)*2+1-i
 		var v := clampf(hand_level-a,0.,1.)
 		hand_open[i] = pow(sin(PI*v),2.)
 		var h := lerpf(maxf(a-1,0.),a+1,smoothstep(.116,.884,v))
-		grip[i] = smoothstep(.12+i*.14,MOUNT,t)
-		if vertical:
-			h = minf(h,7.02)
-			grip[i] *= 1.-smoothstep(6.74+i*.16,7.86+i*.16,level)
-		else:
-			grip[i] *= 1.-smoothstep(6.24+i*.33,7.76+i*.36,level)
-		contact[i] = Ground.rail(foot.side,vertical,h if vertical else h-.22)
+		var mount_time := t-.067*i
+		var exit := level-(6.43 if vertical else 6.29)-.26*i
+		grip[i] = smoothstep(.0,.46,mount_time)*(1.-smoothstep(.21,1.32,exit))
+		contact[i] = Ground.rail(foot.side,vertical,h if vertical else h-.30)
 		palm[i] = contact[i]-Grasp.offset(foot.side,vertical)
-		var free := maxf(hand_open[i],1.-grip[i])
-		grip[i] = smoothstep(0.,.66,grip[i])
+		var free := maxf(hand_open[i],1.-smoothstep(.23,.55,mount_time))
+		free = maxf(free,smoothstep(0.,.38,exit))
 		hold[i] = 1.-smoothstep(.002,.32,free)
 		spread[i] = (1.-hold[i])*(1.-smoothstep(.34,.75,free))
 		# First uncurl around the bar, then withdraw the open fingers.
 		var outside := smoothstep(.10,.48,free)
 		var back := smoothstep(.34,1.,free)
-		palm[i] += Vector3(foot.side*(.043*outside-.016*back),0.,-.121*back)
-		palm[i].x += foot.side*.066*pow(sin(PI*grip[i]),2.)
+		palm[i] += Vector3(foot.side*(.044*outside-.009*back),0.,-.059*back)
 	if climb>=CLIMB_END:
 		climb = -1.
 		settled = true

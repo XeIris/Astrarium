@@ -321,9 +321,72 @@ func hand_samples(node: MeshInstance3D, side: int) -> Array:
 		samples.append([points[i],closed[i],d,release[i]])
 	return samples
 
+func arm_step(rig: Rig, previous: Dictionary) -> float:
+	var peak := 0.
+	for s: String in Rig.SUFFIX:
+		for part in ["Clavicle","UpperArm","Forearm","Hand"]:
+			var name: String = part+s
+			var q: Quaternion = rig.pose[name].basis.get_rotation_quaternion()
+			if previous.has(name): peak = maxf(peak,q.angle_to(previous[name]))
+			previous[name] = q
+	return peak
+
+func free_arms(lab) -> void:
+	var rig: Rig = lab.actor.rig
+	var peak := 0.
+	var land := 0.
+	# Change which arm is back at launch and exercise a sudden stop
+	# at the side boundary after a hard cut.
+	for frame in range(157,228,6):
+		for jump in [true,false]:
+			var m := Motion.new()
+			for i in frame: m.advance(lab.STEP,Vector3.BACK,Motion.SPRINT,false,false,false)
+			var previous := {}
+			for i in 200:
+				m.advance(lab.STEP,Vector3.BACK if jump else Vector3.LEFT,Motion.SPRINT,false,jump and i==0,false)
+				rig.apply(m)
+				var step := arm_step(rig,previous)
+				peak = maxf(peak,step)
+				if jump and absf(m.jump-Motion.PREPARE-Motion.FLIGHT)<.01:
+					land = maxf(land,step)
+	expect(land>0. and land<.09,"no arm snap on stride reset at touchdown")
+	expect(peak<.17,"bounded upper-body motion through takeoff and abrupt stops")
+	print("Arm step on jumps and cuts %.1f deg, at touchdown %.1f deg"%[rad_to_deg(peak),rad_to_deg(land)])
+
+func elbow_ring(node: MeshInstance3D, rig: Rig, side: String) -> float:
+	var data := node.mesh.surface_get_arrays(0)
+	var points: PackedVector3Array = data[Mesh.ARRAY_VERTEX]
+	var bones: PackedInt32Array = data[Mesh.ARRAY_BONES]
+	var weights: PackedFloat32Array = data[Mesh.ARRAY_WEIGHTS]
+	var stride := bones.size()/points.size()
+	var joint := rig.pivot("Forearm"+side)
+	var bent: Vector3 = rig.pose["Forearm"+side]*joint
+	var minimum := 1.
+	var count := 0
+	for j in points.size():
+		var p := points[j]
+		if absf(p.y-joint.y)>.006 or p.distance_to(joint)>.071: continue
+		var skinned := Vector3.ZERO
+		var on_arm := false
+		for n in stride:
+			var k := j*stride+n
+			if weights[k]<=0.: continue
+			var name := String(node.skin.get_bind_name(bones[k]))
+			if name=="Elbow"+side: on_arm = true
+			var transform := rig.skeleton.get_bone_global_pose(rig.skeleton.find_bone(name))
+			skinned += (transform*node.skin.get_bind_pose(bones[k])*p)*weights[k]
+		if not on_arm: continue
+		minimum = minf(minimum,skinned.distance_to(bent)/p.distance_to(joint))
+		count += 1
+	expect(count>=20,"skinned elbow samples on "+str(node.name)+side)
+	return minimum
+
 func hands(lab) -> void:
 	var rig: Rig = lab.actor.rig
 	var previous := {}
+	var wrist_angle := 0.
+	var radius := 1.
+	var sampled := {}
 	var roll := 0.
 	var snap := 0.
 	var error := 0.
@@ -335,28 +398,32 @@ func hands(lab) -> void:
 		for node in [lab.actor.skeleton.get_node("Figure"),lab.actor.clothes.get_node("Base/BaseSkin"),
 				lab.actor.clothes.get_node("Flight/FlightGlove")]:
 			points[side].append(hand_samples(node,side))
-	for mode in [KEY_5,KEY_8]:
+	for mode in [KEY_5,KEY_6,KEY_8]:
 		key(lab,mode)
 		var m: Motion = lab.motion
 		previous.clear()
 		for frame in 1750:
-			if mode==KEY_5:
+			if mode!=KEY_8:
 				m.advance(lab.STEP,Vector3.ZERO,0.,false,false,frame==0)
 			else: lab.tick()
-			if not m.on_ladder(): continue
+			if not m.on_ladder():
+				previous.clear()
+				continue
 			lab.actor.sample(m)
+			snap = maxf(snap,arm_step(rig,previous))
 			for side in 2:
 				var s: String = Rig.SUFFIX[side]
-				for part in ["UpperArm","Forearm","Hand"]:
-					var bone: String = part+s
-					var rotation: Quaternion = rig.pose[bone].basis.get_rotation_quaternion()
-					if previous.has(bone): snap = maxf(snap,rotation.angle_to(previous[bone]))
-					previous[bone] = rotation
-				if m.grip[side]<.999: continue
 				var upper: Basis = rig.pose["UpperArm"+s].basis
 				var lower: Basis = rig.pose["Forearm"+s].basis
+				var palm: Basis = rig.pose["Hand"+s].basis
+				wrist_angle = maxf(wrist_angle,lower.get_rotation_quaternion().angle_to(palm.get_rotation_quaternion()))
 				var arm := upper*(rig.pivot("Forearm"+s)-rig.pivot("UpperArm"+s))
 				var fore := lower*(rig.pivot("Hand"+s)-rig.pivot("Forearm"+s))
+				if not sampled.has(s) and arm.angle_to(fore)>deg_to_rad(123.):
+					sampled[s] = true
+					for node in [lab.actor.skeleton.get_node("Figure"),lab.actor.clothes.get_node("Base/BaseMarine"),
+							lab.actor.clothes.get_node("Flight/FlightCanvas"),lab.actor.clothes.get_node("Flight/FlightIndigo")]:
+						radius = minf(radius,elbow_ring(node,rig,s))
 				var aligned := Basis(Quaternion(arm,fore))*upper
 				roll = maxf(roll,aligned.get_rotation_quaternion().angle_to(lower.get_rotation_quaternion()))
 				if frame%5: continue
@@ -368,14 +435,15 @@ func hands(lab) -> void:
 				var hand: MeshInstance3D = lab.actor.grasp.skins[0]
 				var curl := hand.get_blend_shape_value(side)
 				var release := hand.get_blend_shape_value(side+2)
-				var axis := Vector3.UP if m.vertical else Vector3(0.,Ground.LIFT,Ground.RUN).normalized()
-				var rail := Ground.rail(m.feet[side].side,m.vertical,0.)
+				# The open hand passes below the end of the inclined rail.
+				var rail := Ground.rail_start(m.feet[side].side,m.vertical)
+				var tip := Ground.rail_end(m.feet[side].side,m.vertical)
 				var wrist: Transform3D = rig.local.affine_inverse()*rig.pose["Hand"+s]
 				for look in points[side]:
 					var pads := [INF,INF,INF,INF,INF]
 					for row in look:
-						var p: Vector3 = wrist*(row[0]+row[1]*curl+row[3]*release)-rail
-						var radial := p.slide(axis)
+						var p: Vector3 = wrist*(row[0]+row[1]*curl+row[3]*release)
+						var radial := p-Geometry3D.get_closest_point_to_segment(p,rail,tip)
 						var gap := radial.length()-Ground.RAIL_RADIUS
 						if not locked:
 							moving = maxf(moving,-gap)
@@ -386,9 +454,12 @@ func hands(lab) -> void:
 					if locked and pads.max()>.005: misses += 1
 	expect(checks_per_side.min()>55,"sample both hands during loaded grips")
 	expect(misses==0 and error<.001,"four finger pads and opposing thumb wrap each rail on all looks")
-	expect(moving<.003,"finger clearance between grips")
+	expect(moving<.0015,"finger clearance including mount and release")
 	print("Moving finger overlap %.2f mm"%(moving*1000.))
-	expect(roll<.91 and snap<.25,"bounded forearm roll and continuous arm rotation")
+	expect(sampled.size()==2 and radius>.81,"elbow volume through a deep bend")
+	expect(wrist_angle<deg_to_rad(52.),"wrist angle including unloaded reaches")
+	print("Wrist rotation %.1f deg, minimum elbow radius %.1f%%"%[rad_to_deg(wrist_angle),radius*100.])
+	expect(roll<.91 and snap<.11,"bounded forearm roll and continuous arm rotation")
 	print("Arm step %.1f deg, forearm roll %.1f deg, grip overlap %.2f mm, loose grips %d"%[
 		rad_to_deg(snap),rad_to_deg(roll),error*1000.,misses])
 
@@ -449,6 +520,7 @@ func run() -> void:
 		loaded,penetration*1000.,hover*1000.,rung_overlap*1000.])
 	expect(loaded>3900 and penetration<.005 and hover<.005 and rung_overlap<.001,"all routes clear the deck and rungs")
 	manual(lab)
+	free_arms(lab)
 	hands(lab)
 	lab.free()
 	expect(get_node_count()==initial,"release field scene")

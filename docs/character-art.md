@@ -1043,10 +1043,26 @@ The field reference preserves the exact pose across the split, including
 the 34 mm shoe allowance under the bare feet. The hand targets are
 specific to these ladders. A fitted sleeve can still crease or clip.
 
+## Terrace XXI and arm recovery
+
+The [arm rig](../tools/field/rig.gd) blends elbow rotation relative to
+the upper arm and wrist rotation relative to the forearm. The open
+hand travels around the rail before the fingers close. The palm sits
+at an angle to the rail while the finger pads stay on the cylinder.
+Each arm releases from its final hold as the body moves onto the deck.
+The arm swing fades through touchdown so a change of leading foot
+doesn't reverse a moving arm.
+
+The [elbow helpers](../tools/field/elbow.gd) run only on the field
+actor. The body and sleeve panels share a half-bend at the elbow.
+Rotation builds along the forearm and finishes above the cuff.
+The original mesh resources and wardrobe clips keep their authored weights.
+
 Run `python3 tools/check.py --only fieldcheck` for the tour, both drills,
 manual cuts, boot skinning and rung samples, hand targets, controls, both
-ladder directions and release on close. It checks arm roll, finger clearance
-through a release and each digit on the far side of a loaded rail.
+ladder directions and release on close. It checks wrist and arm rotation,
+elbow thickness in a deep bend, finger clearance past the ends of the rails
+and each digit on the far side of a loaded rail.
 The check compares sampled tread vertices
 to the analytic course surface. It does not certify all mesh intersections
 or every possible manual path. Use the side view and slow playback to

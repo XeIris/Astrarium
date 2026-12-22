@@ -150,8 +150,8 @@ func _ladder() -> void:
 	for side in [-1.,1.]:
 		var base := Ground.rail(side,true,0.)
 		base.y = 0.
-		var tip := base+Y*(Ground.HIGH+1.04)
-		rod(base-.13*Y,tip,Ground.RAIL_RADIUS,GOLD)
+		var tip := Ground.rail_end(side,true)
+		rod(Ground.rail_start(side,true),tip,Ground.RAIL_RADIUS,GOLD)
 		for h: float in [.06,Ground.HIGH-.07]:
 			var point := base+h*Y
 			rod(point,point+Z*(.34 if h>.1 else -.34),.028,STEEL)
@@ -166,7 +166,7 @@ func _ladder() -> void:
 		var slope := Vector3(0.,Ground.LIFT,Ground.RUN)
 		rod(p,p+slope*8.3,.045,STEEL)
 		var rail := Ground.rail(side,false,0.)
-		rod(rail-slope*1.2,rail+slope*8.,Ground.RAIL_RADIUS,GOLD)
+		rod(Ground.rail_start(side,false),Ground.rail_end(side,false),Ground.RAIL_RADIUS,GOLD)
 		for i in [0,4,8]:
 			rod(p+slope*i,rail+slope*(i-.5),.022,STEEL)
 		var ledge := Vector3(side*2.81,Ground.HIGH,Ground.TOP-.2)

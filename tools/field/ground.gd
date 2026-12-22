@@ -25,6 +25,18 @@ static func rail(side: float, vertical: bool, level: float) -> Vector3:
 	if vertical: return Vector3(LADDER_X+.33*side,1.214+level*LIFT,WALL)
 	return Vector3(.294*side,1.167+level*LIFT,BASE+.285+level*RUN)
 
+static func rail_start(side: float, vertical: bool) -> Vector3:
+	if not vertical: return rail(side,false,-1.2)
+	var bottom := rail(side,true,0.)
+	bottom.y = -.13
+	return bottom
+
+static func rail_end(side: float, vertical: bool) -> Vector3:
+	if not vertical: return rail(side,false,STEPS)
+	var top := rail(side,true,0.)
+	top.y = HIGH+1.04
+	return top
+
 static func height(x: float, z: float) -> float:
 	if z>=TOP-.2: return HIGH
 	if z>=FIRST and z<DOWN:

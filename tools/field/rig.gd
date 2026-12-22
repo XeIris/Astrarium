@@ -49,7 +49,12 @@ func apply(m: Motion) -> void:
 	glance = (.5*sin(.92*m.time)+.5*sin(1.66*m.time))*(1.-m.stride)*(1.-m.climbing)
 	cycle = PI*m.phase
 	stride = m.stride*(1.-m.launch)
-	swing = stride*cos(cycle-.17+.59*m.drive)
+	# The leading foot picks a new gait phase on impact. Fade out
+	# the old arm swing before that change and resume after contact.
+	if m.jump>=0.:
+		var after := m.jump-Motion.PREPARE-Motion.FLIGHT
+		stride = m.stride*(1.-smoothstep(.01,.275,m.jump)*(1.-smoothstep(.0,.30,after)))
+	swing = smoothstep(0.,1.,stride)*cos(cycle-.17+.59*m.drive)
 	bob = sin(cycle-.06)*stride
 	for i in 2:
 		var base: Transform3D = local*m.feet[i].sole
@@ -82,8 +87,9 @@ func _torso(m: Motion) -> void:
 	var wind := m.look_turn
 	var side := .026*bob*(1.-.48*m.drive)+.024*shift*idle+.045*m.turn*stride
 	side -= .052*wind+.044*m.bank
-	var down := walk*(.039+.016*cos(2.*cycle-.52))
-	down += run*(.073+.031*cos(2.*cycle-1.62))
+	var foot_load := m.stride*(1.-m.launch)
+	var down := (1.-m.drive)*foot_load*(.039+.016*cos(2.*cycle-.52))
+	down += m.drive*foot_load*(.073+.031*cos(2.*cycle-1.62))
 	down += .184*m.crouch+.129*m.compression+.068*climb+.26*absf(m.pitch)*stride+.006*idle+.042*absf(m.turn)*stride
 	down += .059*m.launch+.039*m.braking*(1.-climb)
 	down += .071*brace+.024*m.impact+.018*absf(transfer)
@@ -166,7 +172,9 @@ func _arm(m: Motion, i: int) -> void:
 	var wrist := pivot("Hand"+s)
 	var chest: Transform3D = pose.Chest
 	var pump := sign_x*swing
-	var run := m.drive*stride
+	# An abrupt stop reduces both speed and stride length. Multiplying
+	# both fades would straighten the elbow twice as quickly.
+	var run := minf(smoothstep(.0,1.,m.drive),stride)
 	# Elevate the reaching shoulder and depress the loaded collar
 	# as the torso passes the planted hand.
 	var height: float = (local*m.palm[i]).y
@@ -180,56 +188,38 @@ func _arm(m: Motion, i: int) -> void:
 	var pivot_arm: Vector3 = pose["Clavicle"+s]*shoulder
 	place("Panel"+s,chest.basis,chest*(pivot("Panel"+s)+Vector3(0.,rise*.53,.002*breath)))
 	var toss := m.launch*(1. if i==m.leading else -1.)*(.7+.31*sin(PI*m.air))
-	var back := (.342+.381*run)*pump+.245*run-.034*stride+.33*m.compression
+	# At takeoff the rib cage is already pitching forward. Let the
+	# arms trail that motion instead of driving a second backswing.
+	var back := (.336+.352*run)*pump+.23*run-.034*stride+.075*m.compression
 	back += .77*toss-(.35-.34*m.air)*m.launch-.14*m.crouch-.56*lean+.032*sin(m.time*1.59+sign_x)
 	var out := -.018+.071*run+.11*m.crouch+.31*m.launch+.09*m.compression
 	var flex := .104+.119*stride+1.16*run-.134*pump+.61*m.launch+.43*m.crouch
-	back += sign_x*(.53*m.look_turn-.45*m.brace_side*m.plant_load+.49*m.brace_side*m.push_off)+.21*m.impact-.17*m.follow
+	back += sign_x*(.46*m.look_turn-.35*m.brace_side*m.plant_load+.37*m.brace_side*m.push_off)+.19*m.impact-.12*m.follow
 	out += .24*m.plant_load+.15*m.follow
 	if not m.vertical: out -= .048*m.climbing*(1.-reach)
 	flex += .69*m.plant_load+.84*m.push_off+.25*m.follow
 	var arm := chest.basis*Basis(X,back)*Basis(Z,sign_x*out)
 	var fore := arm*Basis(Y,-sign_x*(.025+.17*run*(1.-pump)))*Basis(X,-flex)
 	var hand := fore*Basis(X,.089*pump+.068*sin(m.time*1.8))
+	if reach>0.:
+		var target: Vector3 = local*m.palm[i]-pivot_arm
+		var upper := elbow-shoulder
+		var lower := wrist-elbow
+		var lifted := _reach(m,i,target,upper,lower)
+		# Blend the bend *relative* to the upper arm. An independent
+		# wrist path can cross the shoulder and reverse the elbow plane.
+		var bend := (arm.transposed()*fore).slerp(lifted[0].transposed()*lifted[1],reach)
+		var palm := (fore.transposed()*hand).slerp(lifted[1].transposed()*lifted[2],reach)
+		arm = arm.slerp(lifted[0],reach)
+		# Sweep behind the rail before bringing the fingers round its
+		# outer edge. Rotate the whole chain so both lengths stay fixed.
+		var arc := sin(PI*reach)
+		var steer := Basis(X,.47*arc)*Basis(Z,sign_x*.23*arc)*Basis(Y,sign_x*.18*arc)
+		arm = steer*arm
+		fore = arm*bend
+		hand = fore*palm
 	var k := pivot_arm+arm*(elbow-shoulder)
 	var w := k+fore*(wrist-elbow)
-	if reach>0.:
-		var grip: Vector3 = local*m.palm[i]
-		var u := shoulder.distance_to(elbow)
-		var l := elbow.distance_to(wrist)
-		var end := pivot_arm+(grip-pivot_arm).limit_length(u+l-.003)
-		var bend := hinge(pivot_arm,end,Vector3(sign_x*.31,-1.,-.56),u,l)
-		# Both bones share the elbow hinge. Independent shortest swings
-		# can disagree by half a turn when the forearm points upward.
-		var upper := (bend-pivot_arm).normalized()
-		var lower := (end-bend).normalized()
-		var joint := lower.cross(upper).normalized()
-		var axis := (wrist-elbow).cross(elbow-shoulder).normalized()
-		var humerus := _align(elbow-shoulder,axis,upper,joint)
-		var radius := _align(wrist-elbow,axis,lower,joint)
-		# Share pronation between forearm and wrist while preserving the
-		# elbow plane and the wrist position.
-		var grip_basis := Motion.Grasp.frame(sign_x,m.vertical)
-		var q := (grip_basis*radius.transposed()).get_rotation_quaternion()
-		var twist := wrapf(2.*atan2(Vector3(q.x,q.y,q.z).dot(lower),q.w),-PI,PI)
-		radius = Basis(lower,clampf(.58*twist,-.78,.78))*radius
-		arm = arm.slerp(humerus,reach)
-		fore = fore.slerp(radius,reach)
-		if reach<1.:
-			# Keep the wrist behind the rail until the open palm has
-			# passed it. Angular blending alone cuts through the ladder.
-			var mixed := w.lerp(end,reach)
-			var sweep := Vector3(.068*sign_x,.014,-.096)*sin(PI*reach)
-			var target := pivot_arm+(mixed+sweep-pivot_arm).limit_length(u+l-.003)
-			var raised := arm*(elbow-shoulder)
-			var toward := raised+fore*(wrist-elbow)
-			var swing_axis := Basis(Quaternion(toward,target-pivot_arm))*raised
-			var tip := hinge(pivot_arm,target,swing_axis,u,l)
-			arm = Basis(Quaternion(raised,tip-pivot_arm))*arm
-			fore = Basis(Quaternion(fore*(wrist-elbow),target-tip))*fore
-		hand = hand.slerp(grip_basis,reach)
-		k = pivot_arm+arm*(elbow-shoulder)
-		w = k+fore*(wrist-elbow)
 	# The sleeve cap and inside fold share the swing with the collar.
 	for part: String in SLEEVE:
 		var weight: float = SLEEVE[part]
@@ -237,5 +227,37 @@ func _arm(m: Motion, i: int) -> void:
 		place(part+s,partial,pivot_arm+partial*(pivot(part+s)-shoulder))
 	var crease := pivot("Axilla"+s)
 	place("Axilla"+s,chest.basis.slerp(arm,.34),chest*crease)
+	# Keep the point of the elbow on the hinge. The radius turns
+	# towards the thumb progressively on the way to the cuff.
+	var hinge_swing := Basis(Quaternion(arm*(wrist-elbow),w-k))*arm
+	var ulna := hinge_swing.slerp(fore,.12)
+	place("Elbow"+s,arm.slerp(ulna,.5),k)
+	place("Ulna"+s,ulna,k)
 	place("Forearm"+s,fore,k)
 	place("Hand"+s,hand,w)
+
+func _reach(m: Motion, i: int, target: Vector3, u: Vector3, v: Vector3) -> Array[Basis]:
+	var side := m.feet[i].side
+	# As the shoulder passes the last hold, ease the open arm back
+	# to the side without aiming through the torso.
+	var loose := 1.-m.grip[i]
+	target.z = lerpf(target.z,maxf(.21,target.z),smoothstep(0.,.46,loose))
+	target.y = lerpf(target.y,maxf(-.12,target.y),smoothstep(0.,.46,loose))
+	var end := target.limit_length(u.length()+v.length()-.003)
+	var pole := Vector3(.06*side,-1.,-.4) if m.vertical else Vector3(.28*side,-1.,-.75)
+	var bend := hinge(Vector3.ZERO,end,pole,u.length(),v.length())
+	var upper := bend.normalized()
+	var lower := (end-bend).normalized()
+	var joint := lower.cross(upper).normalized()
+	var axis := v.cross(u).normalized()
+	var humerus := _align(u,axis,upper,joint)
+	var radius := _align(v,axis,lower,joint)
+	var palm := Motion.Grasp.grip_frame(side,m.vertical)
+	var q := (palm*radius.transposed()).get_rotation_quaternion()
+	var twist := wrapf(2.*atan2(Vector3(q.x,q.y,q.z).dot(lower),q.w),-PI,PI)
+	radius = Basis(lower,clampf(.68*twist,-.78,.78))*radius
+	# The fingers lead only while on the bar. A free wrist follows
+	# the forearm during the recovery between holds.
+	var free := maxf(m.hand_open[i],1.-m.grip[i])
+	palm = palm.slerp(radius,.39*smoothstep(.24,1.,free))
+	return [humerus,radius,palm]
