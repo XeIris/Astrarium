@@ -10,13 +10,16 @@ The default scene is the wardrobe lab.
 
 ## Field course
 
-Click **Field course** at the bottom of the left column. A 38-second
-demonstration starts automatically. In the Godot editor you can also
+Click **Field course** at the bottom of the left column to start the
+guided demonstration. In the Godot editor you can also
 open `tools/field_lab.tscn` and use **Run Current Scene** (F6).
 
 - **Sprint drill** or **7** plays a hard stop, a second sprint into a
   180° pivot and a running jump. **Ladder** or **8** plays the vertical
   climb, a pause on the upper deck and the descent.
+- To inspect the handoff, press **8**, then **U** for the training body.
+  Watch the right hand on the deck post as the trailing foot lands.
+  Use **P** to pause and **X** to check the elbow against the sleeve.
 - **Body** or **U** toggles the training reference in its fitted top
   and shorts. **Compare** or **X** splits the view between the reference
   and the current outfit. Hold **Shift** and drag to slide the divider.

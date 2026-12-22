@@ -179,7 +179,7 @@ func _arm(m: Motion, i: int) -> void:
 	# as the torso passes the planted hand.
 	var height: float = (local*m.palm[i]).y
 	var lift := smoothstep(1.06,1.62,height)
-	var raise := reach*(.006+.036*lift+.008*m.hand_open[i])
+	var raise := reach*(.006+.048*lift+.008*m.hand_open[i])
 	var rise := .003*breath+raise+.011*run-.013*pump+.011*m.follow
 	rise += .008*run*sign_x*sin(cycle+.32)-.011*m.impact
 	var protract := reach*(.044+.033*lift)
@@ -214,24 +214,38 @@ func _arm(m: Motion, i: int) -> void:
 		# Sweep behind the rail before bringing the fingers round its
 		# outer edge. Rotate the whole chain so both lengths stay fixed.
 		var arc := sin(PI*reach)
+		if i==0 and m.level>8.: arc *= .35
 		var steer := Basis(X,.47*arc)*Basis(Z,sign_x*.23*arc)*Basis(Y,sign_x*.18*arc)
 		arm = steer*arm
 		fore = arm*bend
 		hand = fore*palm
 	var k := pivot_arm+arm*(elbow-shoulder)
 	var w := k+fore*(wrist-elbow)
-	# The sleeve cap and inside fold share the swing with the collar.
+	# Lift the cap with the collar without transferring the full
+	# inward roll of the upper arm into the armpit.
+	var collar: Basis = pose["Clavicle"+s].basis
+	var swing_arm := Basis(Quaternion(collar*(elbow-shoulder),k-pivot_arm))*collar
+	var lifted_cap := reach*lift
+	var base := chest.basis.slerp(collar,.65*lifted_cap)
 	for part: String in SLEEVE:
 		var weight: float = SLEEVE[part]
-		var partial := chest.basis.slerp(arm,weight)
-		place(part+s,partial,pivot_arm+partial*(pivot(part+s)-shoulder))
+		var sweep := arm.slerp(swing_arm,minf(1.,2.*(1.-weight)*lifted_cap))
+		var partial := base.slerp(sweep,weight+.30*lifted_cap*weight*(1.-weight))
+		var cap := .018*lifted_cap if part=="Deltoid" else 0.
+		place(part+s,partial,pivot_arm+partial*(pivot(part+s)-shoulder)+Y*cap)
+	place("Biceps"+s,arm,k+Y*.014*lifted_cap)
 	var crease := pivot("Axilla"+s)
-	place("Axilla"+s,chest.basis.slerp(arm,.34),chest*crease)
+	var underarm := chest*crease+.45*lifted_cap*(pivot_arm-chest*shoulder)
+	place("Axilla"+s,chest.basis.slerp(arm.slerp(swing_arm,lifted_cap),.34),underarm)
 	# Keep the point of the elbow on the hinge. The radius turns
 	# towards the thumb progressively on the way to the cuff.
 	var hinge_swing := Basis(Quaternion(arm*(wrist-elbow),w-k))*arm
 	var ulna := hinge_swing.slerp(fore,.12)
-	place("Elbow"+s,arm.slerp(ulna,.5),k)
+	var half_bend := arm.slerp(ulna,.5)
+	var crease_dir := ((pivot_arm-k).normalized()+(w-k).normalized()).normalized()
+	var flexion := 1.-arm.get_rotation_quaternion().dot(ulna.get_rotation_quaternion()) ** 2
+	place("Elbow"+s,half_bend,k)
+	place("Crook"+s,half_bend,k+crease_dir*.035*flexion)
 	place("Ulna"+s,ulna,k)
 	place("Forearm"+s,fore,k)
 	place("Hand"+s,hand,w)
@@ -241,10 +255,19 @@ func _reach(m: Motion, i: int, target: Vector3, u: Vector3, v: Vector3) -> Array
 	# As the shoulder passes the last hold, ease the open arm back
 	# to the side without aiming through the torso.
 	var loose := 1.-m.grip[i]
-	target.z = lerpf(target.z,maxf(.21,target.z),smoothstep(0.,.46,loose))
-	target.y = lerpf(target.y,maxf(-.12,target.y),smoothstep(0.,.46,loose))
+	target.z = lerpf(target.z,maxf(.21,target.z),smoothstep(0.,.74,loose))
+	target.y = lerpf(target.y,maxf(-.12,target.y),smoothstep(0.,.74,loose))
 	var end := target.limit_length(u.length()+v.length()-.003)
 	var pole := Vector3(.06*side,-1.,-.4) if m.vertical else Vector3(.28*side,-1.,-.75)
+	# Tuck each elbow inside its upright. Once the shoulder
+	# overtakes the first grip, the elbow must trail the wrist.
+	if m.vertical and i==0:
+		pole.x -= .59*smoothstep(7.10,7.43,m.level)*(1.-smoothstep(7.93,8.5,m.level))
+		var pass_rail := .32*smoothstep(7.93,8.63,m.level)*(1.-smoothstep(8.52,8.95,m.level))
+		pole = pole.lerp(Vector3(.52,-.52,-1.3),pass_rail)
+		pole = pole.lerp(Vector3(.06,0.,-1.),smoothstep(8.54,8.79,m.level))
+	elif m.vertical:
+		pole.z -= .28*smoothstep(7.7,7.89,m.level)*(1.-smoothstep(7.9,8.2,m.level))
 	var bend := hinge(Vector3.ZERO,end,pole,u.length(),v.length())
 	var upper := bend.normalized()
 	var lower := (end-bend).normalized()
@@ -252,12 +275,12 @@ func _reach(m: Motion, i: int, target: Vector3, u: Vector3, v: Vector3) -> Array
 	var axis := v.cross(u).normalized()
 	var humerus := _align(u,axis,upper,joint)
 	var radius := _align(v,axis,lower,joint)
-	var palm := Motion.Grasp.grip_frame(side,m.vertical)
+	var palm: Basis = m.palm_basis[i]
 	var q := (palm*radius.transposed()).get_rotation_quaternion()
 	var twist := wrapf(2.*atan2(Vector3(q.x,q.y,q.z).dot(lower),q.w),-PI,PI)
 	radius = Basis(lower,clampf(.68*twist,-.78,.78))*radius
 	# The fingers lead only while on the bar. A free wrist follows
 	# the forearm during the recovery between holds.
 	var free := maxf(m.hand_open[i],1.-m.grip[i])
-	palm = palm.slerp(radius,.39*smoothstep(.24,1.,free))
+	palm = palm.slerp(radius,maxf(.48*smoothstep(.15,.92,free),.69*m.withdraw[i]))
 	return [humerus,radius,palm]

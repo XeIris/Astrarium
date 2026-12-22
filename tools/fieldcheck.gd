@@ -273,7 +273,7 @@ func ladder(lab, boots: Array) -> void:
 	var drop := 0.
 	var high := 0.
 	var steps := {}
-	for i in 1900:
+	for i in 2200:
 		lab.tick()
 		rig.apply(m)
 		if i%2==0: contacts(rig,m,boots[(i/2)%2])
@@ -362,6 +362,7 @@ func elbow_ring(node: MeshInstance3D, rig: Rig, side: String) -> float:
 	var joint := rig.pivot("Forearm"+side)
 	var bent: Vector3 = rig.pose["Forearm"+side]*joint
 	var minimum := 1.
+	var maximum := 1.
 	var count := 0
 	for j in points.size():
 		var p := points[j]
@@ -372,13 +373,16 @@ func elbow_ring(node: MeshInstance3D, rig: Rig, side: String) -> float:
 			var k := j*stride+n
 			if weights[k]<=0.: continue
 			var name := String(node.skin.get_bind_name(bones[k]))
-			if name=="Elbow"+side: on_arm = true
+			if name=="Elbow"+side or name=="Crook"+side: on_arm = true
 			var transform := rig.skeleton.get_bone_global_pose(rig.skeleton.find_bone(name))
 			skinned += (transform*node.skin.get_bind_pose(bones[k])*p)*weights[k]
 		if not on_arm: continue
-		minimum = minf(minimum,skinned.distance_to(bent)/p.distance_to(joint))
+		var ratio := skinned.distance_to(bent)/p.distance_to(joint)
+		minimum = minf(minimum,ratio)
+		maximum = maxf(maximum,ratio)
 		count += 1
 	expect(count>=20,"skinned elbow samples on "+str(node.name)+side)
+	expect(maximum<1.5,"no bulge at "+str(node.name)+side+" %.2f"%maximum)
 	return minimum
 
 func hands(lab) -> void:
@@ -393,6 +397,10 @@ func hands(lab) -> void:
 	var misses := 0
 	var checks_per_side := [0,0]
 	var moving := 0.
+	var unsupported := 0
+	var slip := 0.
+	var clearance := INF
+	var transfers := {}
 	var points := [[],[]]
 	for side in 2:
 		for node in [lab.actor.skeleton.get_node("Figure"),lab.actor.clothes.get_node("Base/BaseSkin"),
@@ -402,15 +410,25 @@ func hands(lab) -> void:
 		key(lab,mode)
 		var m: Motion = lab.motion
 		previous.clear()
-		for frame in 1750:
+		var anchors := {}
+		for frame in 2200:
 			if mode!=KEY_8:
 				m.advance(lab.STEP,Vector3.ZERO,0.,false,false,frame==0)
 			else: lab.tick()
 			if not m.on_ladder():
 				previous.clear()
+				anchors.clear()
 				continue
 			lab.actor.sample(m)
 			snap = maxf(snap,arm_step(rig,previous))
+			# Check the feet independently of the clock driving the hands.
+			var on_deck := true
+			for foot in m.feet:
+				var sole := foot.sole.origin
+				if not foot.planted or sole.z<Ground.TOP-.2 or absf(sole.y-Ground.HIGH)>.001:
+					on_deck = false
+			if m.level>0. and not on_deck and maxf(m.hold.x,m.hold.y)<.9999:
+				unsupported += 1
 			for side in 2:
 				var s: String = Rig.SUFFIX[side]
 				var upper: Basis = rig.pose["UpperArm"+s].basis
@@ -426,32 +444,61 @@ func hands(lab) -> void:
 						radius = minf(radius,elbow_ring(node,rig,s))
 				var aligned := Basis(Quaternion(arm,fore))*upper
 				roll = maxf(roll,aligned.get_rotation_quaternion().angle_to(lower.get_rotation_quaternion()))
-				if frame%5: continue
 				var locked := m.hold[side]>=.9999
+				var sign_x := m.feet[side].side
+				var wrist: Transform3D = rig.local.affine_inverse()*rig.pose["Hand"+s]
+				var axes := wrist.basis*Motion.Grasp.frame(sign_x,true).transposed()
+				var joint := wrist*rig.pivot("Hand"+s)
+				var rails := Ground.rails(sign_x,m.vertical)
+				if m.level>6.5:
+					var elbow := joint-rig.local.basis.transposed()*fore
+					for bar in rails:
+						var pair := Geometry3D.get_closest_points_between_segments(elbow,joint,bar[0],bar[1])
+						clearance = minf(clearance,pair[0].distance_to(pair[1])-Ground.RAIL_RADIUS)
 				if locked:
+					var center := Motion.Grasp.CENTER
+					center.x *= sign_x
+					var at := joint+axes*center
+					if not anchors.has(side): anchors[side] = at
+					slip = maxf(slip,at.distance_to(anchors[side]))
+					slip = maxf(slip,at.distance_to(m.contact[side]))
+					if m.level>8.95 and m.level<9. and side==1:
+						transfers[Vector2i(int(m.vertical),int(m.descend))] = true
+						slip = maxf(slip,at.distance_to(Ground.landing_hold(sign_x,m.vertical)))
 					for skin in lab.actor.grasp.skins:
 						if skin.get_blend_shape_value(side)<.999: misses += 1
+				else: anchors.erase(side)
+				if frame%5: continue
+				if locked:
 					checks_per_side[side] += 1
 				var hand: MeshInstance3D = lab.actor.grasp.skins[0]
 				var curl := hand.get_blend_shape_value(side)
 				var release := hand.get_blend_shape_value(side+2)
-				# The open hand passes below the end of the inclined rail.
-				var rail := Ground.rail_start(m.feet[side].side,m.vertical)
-				var tip := Ground.rail_end(m.feet[side].side,m.vertical)
-				var wrist: Transform3D = rig.local.affine_inverse()*rig.pose["Hand"+s]
+				# Check the entire return rail while changing holds. The
+				# palm can swivel around an upright without sliding along it.
+				var bars := []
+				for bar in rails:
+					if joint.distance_to(Geometry3D.get_closest_point_to_segment(joint,bar[0],bar[1]))<.24:
+						bars.append(bar)
 				for look in points[side]:
 					var pads := [INF,INF,INF,INF,INF]
 					for row in look:
 						var p: Vector3 = wrist*(row[0]+row[1]*curl+row[3]*release)
-						var radial := p-Geometry3D.get_closest_point_to_segment(p,rail,tip)
-						var gap := radial.length()-Ground.RAIL_RADIUS
-						if not locked:
-							moving = maxf(moving,-gap)
-							continue
-						error = maxf(error,-gap)
-						if radial.x*m.feet[side].side<-.004:
-							pads[row[2]] = minf(pads[row[2]],gap)
+						for bar in bars:
+							var radial := p-Geometry3D.get_closest_point_to_segment(p,bar[0],bar[1])
+							var gap := radial.length()-Ground.RAIL_RADIUS
+							if not locked:
+								moving = maxf(moving,-gap)
+								continue
+							error = maxf(error,-gap)
+							if radial.dot(axes.x)*sign_x<-.004:
+								pads[row[2]] = minf(pads[row[2]],gap)
 					if locked and pads.max()>.005: misses += 1
+	expect(unsupported==0 and transfers.size()==4,"one closed grip until both boots land, in both directions")
+	expect(slip<.002,"loaded grip stays on the same point")
+	expect(is_finite(clearance) and clearance>.04,"forearm clears posts during the handoff")
+	print("Forearm axis to landing rail surface %.2f mm"%(clearance*1000.))
+	print("Unsupported ticks %d, grip drift %.2f mm"%[unsupported,slip*1000.])
 	expect(checks_per_side.min()>55,"sample both hands during loaded grips")
 	expect(misses==0 and error<.001,"four finger pads and opposing thumb wrap each rail on all looks")
 	expect(moving<.0015,"finger clearance including mount and release")

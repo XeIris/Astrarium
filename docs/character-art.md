@@ -1058,6 +1058,23 @@ actor. The body and sleeve panels share a half-bend at the elbow.
 Rotation builds along the forearm and finishes above the cuff.
 The original mesh resources and wardrobe clips keep their authored weights.
 
+## Terrace XXII and the last step
+
+Use **8** for the vertical ladder or **5** and **6** with **E** for
+the two ends of the incline. Pause with **P** and use **.** to advance.
+Watch the training body with **U** first, then compare sleeves with **X**.
+The shoulder cap follows the collar and upper arm with less inward twist.
+The elbow spreads compression farther along the inside of the joint.
+The sleeve weights gather fabric on either side of that fold as the arm bends.
+These are fitted deformations on the field actor, without a cloth simulation.
+
+The climb slows near the lip. The first hand takes the intermediate upright
+or the end of the inclined rail. The second hand takes the deck post and
+stays there until the trailing boot lands. Descent reverses that sequence.
+The course and the contact checks use the same [rail segments](../tools/field/ground.gd).
+The checks track a closed grip through every step, measure its drift and
+test the distance from the forearm axis to the bars during the transfer.
+
 Run `python3 tools/check.py --only fieldcheck` for the tour, both drills,
 manual cuts, boot skinning and rung samples, hand targets, controls, both
 ladder directions and release on close. It checks wrist and arm rotation,

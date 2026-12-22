@@ -11,6 +11,7 @@ const HILLS := 22.
 const FLAT := 30.
 const BASE := 33.
 const RAIL_RADIUS := .019
+const POST_HEIGHT := 1.26
 const LADDER_X := -2.35
 const WALL := BASE+.97
 const APRON := WALL-.48
@@ -32,10 +33,41 @@ static func rail_start(side: float, vertical: bool) -> Vector3:
 	return bottom
 
 static func rail_end(side: float, vertical: bool) -> Vector3:
-	if not vertical: return rail(side,false,STEPS)
+	if not vertical: return rail(side,false,7.19 if side>0. else 7.)
 	var top := rail(side,true,0.)
-	top.y = HIGH+1.04
+	top.y = HIGH+POST_HEIGHT
 	return top
+
+static func deck_post(side: float, vertical: bool) -> Vector3:
+	# Leave the first hand room to swing clear of the intermediate post.
+	var run := .48 if side>0. else .164
+	return Vector3((LADDER_X if vertical else 0.)+.355*side,HIGH+POST_HEIGHT,TOP+run)
+
+static func middle_post(side: float) -> Vector3:
+	return Vector3(LADDER_X+.355*side,HIGH+POST_HEIGHT,TOP-.20)
+
+static func landing_hold(side: float, vertical: bool) -> Vector3:
+	if side<0.: return deck_post(side,vertical)-Vector3.UP*.105
+	if not vertical: return rail(side,false,7.035)
+	return middle_post(side)-Vector3.UP*.225
+
+static func rails(side: float, vertical: bool) -> Array:
+	var tip := rail_end(side,vertical)
+	var end := deck_post(side,vertical)
+	var segments := [[rail_start(side,vertical),tip],[end,Vector3(end.x,HIGH,end.z)]]
+	if vertical:
+		if side>0.:
+			var mid := middle_post(side)
+			segments.append([mid,Vector3(mid.x,HIGH,mid.z)])
+			segments.append([tip,mid])
+			tip = mid
+		segments.append([tip,end])
+	else:
+		# The inclined handrail ends below the passing elbow.
+		var back := Vector3(end.x,end.y,TOP+.93)
+		segments.append([end,back])
+		segments.append([back,Vector3(back.x,HIGH,back.z)])
+	return segments
 
 static func height(x: float, z: float) -> float:
 	if z>=TOP-.2: return HIGH

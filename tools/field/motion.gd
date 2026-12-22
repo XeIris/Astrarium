@@ -13,7 +13,9 @@ const PREPARE := .19
 const FLIGHT := .68
 const RECOVER := .46
 const MOUNT := .62
-const CLIMB_TIME := 4.5
+const HANDOFF_SPAN := 2.2
+const HANDOFF_DURATION := HANDOFF_SPAN*2.3
+const CLIMB_TIME := .5*(Ground.STEPS+1+HANDOFF_DURATION-HANDOFF_SPAN)
 const CLIMB_END := MOUNT*2.+CLIMB_TIME
 
 var feet: Array[Step] = [Step.new(1.),Step.new(-1.)]
@@ -63,6 +65,8 @@ var entry := Vector3.ZERO
 var entry_yaw := 0.
 var palm := [Vector3.ZERO,Vector3.ZERO]
 var grip := Vector2.ZERO
+var palm_basis := [Basis.IDENTITY,Basis.IDENTITY]
+var withdraw := Vector2.ZERO
 
 func _init(start := 0.) -> void:
 	pos.z = start
@@ -306,6 +310,17 @@ func _jump(dt: float) -> void:
 				settled = false
 	if after>=RECOVER: jump = -1.
 
+# Integrate a slower cadence over the last two steps. The short
+# ramps keep the hips moving continuously in either direction.
+func _climb_progress(t: float) -> float:
+	const RAMP := .8
+	var steps := (t-MOUNT)*2.
+	var x := clampf(steps-6.4,0.,HANDOFF_DURATION+RAMP)
+	var ramp_in := maxf(0.,RAMP-x)
+	var ramp_out := maxf(0.,x-HANDOFF_DURATION)
+	var delay := x-.5*RAMP+(ramp_in*ramp_in-ramp_out*ramp_out)/(2.*RAMP)
+	return steps-delay*(1.-HANDOFF_SPAN/HANDOFF_DURATION)
+
 func _climb(dt: float) -> void:
 	climb += dt
 	var t := CLIMB_END-climb if descend else climb
@@ -320,7 +335,8 @@ func _climb(dt: float) -> void:
 	bank = 0.
 	braking *= exp(-dt*9.)
 	climbing = smoothstep(.0,MOUNT,t)*(1.-smoothstep(CLIMB_END-MOUNT,CLIMB_END,t))
-	level = clampf((t-MOUNT)/CLIMB_TIME,0.,1.)*(Ground.STEPS+1)
+	var progress := _climb_progress(t)
+	level = clampf(progress,0.,Ground.STEPS+1)
 	# The hips follow the average support level with a small lateral
 	# transfer once the leading foot has taken weight.
 	var rung := clampf(level-.88,0.,Ground.STEPS)
@@ -331,7 +347,8 @@ func _climb(dt: float) -> void:
 		center.y = Ground.LIFT*clampf(level-1.16,0.,Ground.STEPS)
 		center.y = lerpf(center.y,Ground.HIGH,smoothstep(8.,9.,level))
 		center.z = Ground.APRON+.068*climbing
-		center.z = lerpf(center.z,Ground.TOP,smoothstep(7.29,8.96,level))
+		center.z = lerpf(center.z,Ground.TOP,.68*smoothstep(7.02,8.94,level)+.32*smoothstep(8.24,9.,level))
+		center.z -= .076*smoothstep(7.52,7.85,level)*(1.-smoothstep(7.85,8.18,level))
 	pos = entry.lerp(center,align)
 	yaw = lerp_angle(entry_yaw,0.,align)
 	for i in 2:
@@ -357,27 +374,64 @@ func _climb(dt: float) -> void:
 		foot.sole = foot.anchor.interpolate_with(Transform3D(Basis.IDENTITY,step),align)
 		foot.flex = 0.
 		foot.planted = u>=1. or u<=0.
-		# Release from the last hold. Starting another reach while
-		# stepping onto the deck folds the arm across the chest.
-		var hand_level := minf(level+.17*smoothstep(0.,.7,level),7.+i)
-		var a := floori((hand_level-1+i)*.5)*2+1-i
-		var v := clampf(hand_level-a,0.,1.)
-		hand_open[i] = pow(sin(PI*v),2.)
-		var h := lerpf(maxf(a-1,0.),a+1,smoothstep(.116,.884,v))
-		var mount_time := t-.067*i
-		var exit := level-(6.43 if vertical else 6.29)-.26*i
-		grip[i] = smoothstep(.0,.46,mount_time)*(1.-smoothstep(.21,1.32,exit))
-		contact[i] = Ground.rail(foot.side,vertical,h if vertical else h-.30)
-		palm[i] = contact[i]-Grasp.offset(foot.side,vertical)
-		var free := maxf(hand_open[i],1.-smoothstep(.23,.55,mount_time))
-		free = maxf(free,smoothstep(0.,.38,exit))
-		hold[i] = 1.-smoothstep(.002,.32,free)
-		spread[i] = (1.-hold[i])*(1.-smoothstep(.34,.75,free))
-		# First uncurl around the bar, then withdraw the open fingers.
-		var outside := smoothstep(.10,.48,free)
-		var back := smoothstep(.34,1.,free)
-		palm[i] += Vector3(foot.side*(.044*outside-.009*back),0.,-.059*back)
+		_climb_hand(i,t,progress)
 	if climb>=CLIMB_END:
 		climb = -1.
 		settled = true
 		for foot in feet: foot.reset(pos,yaw)
+
+func _climb_hand(i: int, t: float, progress: float) -> void:
+	var side := feet[i].side
+	var hand_level := minf(level+.17*smoothstep(0.,.7,level),7.+i)
+	var a := floori((hand_level-1+i)*.5)*2+1-i
+	var v := clampf(hand_level-a,0.,1.)
+	var h := lerpf(maxf(a-1,0.),a+1,smoothstep(.116,.884,v))
+	var rail := Ground.rail(side,vertical,h if vertical else h-.30)
+	# Stagger the transfer to the landing posts so the other hand
+	# carries the load. Reverse the same contacts on descent.
+	var transfer := clampf((progress-6.81)/.826 if i==0 else (progress-7.61)/.83,0.,1.)
+	var post := smoothstep(.20,.82,transfer)
+	hand_open[i] = pow(maxf(sin(PI*v),sin(PI*transfer)),2.)
+	var mount_time := t-.067*i
+	var release := progress-(8.411 if i==0 else 9.02)
+	grip[i] = smoothstep(.0,.46,mount_time)*(1.-smoothstep(.20,1.26 if i==0 else 1.14,release))
+	contact[i] = rail.lerp(Ground.landing_hold(side,vertical),post)
+	# Swivel about the cylinder, keeping the grip centre fixed as
+	# the palm turns to pass the inside edge of the rail.
+	var swivel := Basis.IDENTITY
+	if vertical:
+		var turn_in := smoothstep(.60,.82,transfer)
+		var swing := smoothstep(6.52+.85*i,6.97+.85*i,progress)*(1.-turn_in)
+		var twist := (1.04 if i==0 else 1.24)*swing
+		if i==0:
+			twist += .65*turn_in*(1.-smoothstep(7.65,8.35,progress))
+			twist += .67*smoothstep(8.03,8.47,progress)
+		swivel = Basis(UP,side*twist)
+	var upright := post if i==1 else 0.
+	palm_basis[i] = swivel*Grasp.grip_frame(side,vertical).slerp(Grasp.grip_frame(side,true),upright)
+	palm[i] = contact[i]-swivel*Grasp.offset(side,vertical).lerp(Grasp.offset(side,true),upright)
+	withdraw[i] = smoothstep(.044,.27,release)
+	var free := maxf(hand_open[i],1.-smoothstep(.23,.55,mount_time))
+	free = maxf(free,smoothstep(0.,.38,release))
+	hold[i] = 1.-smoothstep(.002,.32,free)
+	spread[i] = (1.-hold[i])*(1.-smoothstep(.34,.75,free))
+	var outside := smoothstep(.10,.48,free)
+	var back := smoothstep(.34,1.,free)
+	palm[i] += swivel*Vector3(side*((.044+.005*withdraw[i])*outside-.009*back),0.,-.059*back)
+	# The first hand clears the sloped rail above its tip or
+	# passes between the body and the intermediate upright.
+	if i==0:
+		palm[i].z += (.34 if vertical else .29)*smoothstep(.18,.96,release)
+		if not vertical:
+			palm[i].y += .205*smoothstep(.22,.54,release)*(1.-smoothstep(.65,1.,release))
+		else:
+			palm[i].x -= .123*smoothstep(.14,.41,release)*(1.-smoothstep(.50,.86,release))
+			palm[i].y -= .155*smoothstep(.06,.44,release)
+			palm[i].z -= .036*smoothstep(.11,.27,release)*(1.-smoothstep(.25,.61,release))
+	if vertical:
+		var tuck := smoothstep(.155,.38,transfer)*(1.-smoothstep(.57,.79,transfer))
+		var leave := smoothstep(.16,.285,transfer)*(1.-smoothstep(.31,.5,transfer))
+		var arrive := smoothstep(.55,.69,transfer)*(1.-smoothstep(.69,.83,transfer))
+		palm[i].x -= side*(.086 if i==0 else .105)*tuck
+		if i==1: palm[i].y -= .177*smoothstep(.14,.365,transfer)*(1.-smoothstep(.51,.82,transfer))
+		palm[i].z -= (.075 if i==0 else .077)*leave+.085*arrive
