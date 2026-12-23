@@ -63,9 +63,14 @@ func update(s: DVec3, m: DVec3) -> void:
 func _sep_at(q: Vector3) -> float:
 	return (off - (q - sun * q.dot(sun)) * per_m).length()
 
+## The separation the table starts from, Sun radii. Inside its inner contacts a larger Moon leaves nothing, but a smaller one
+## leaves a ring whose light changes as it crosses, because the Sun's edge is dimmer than its middle.
+func _least() -> float:
+	return maxf(k - 1.0, 0.0)
+
 ## The Sun's light left at separation `x` Sun radii, per primary.
 func light(x: float) -> Color:
-	var a := absf(k - 1.0)
+	var a := _least()
 	var u := sqrt(clampf((x - a) / (1.0 + k - a), 0.0, 1.0)) * (N - 1)
 	var i := mini(int(u), N - 2)
 	var f := u - i
@@ -114,7 +119,7 @@ static func coefficients() -> Array:
 func _table() -> void:
 	_k_tab = k
 	_tab.resize(N * 4)
-	var a := absf(k - 1.0)
+	var a := _least()
 	var ld := coefficients()
 	for i in N:
 		var u := i / float(N - 1)
@@ -130,7 +135,7 @@ func apply(mat: ShaderMaterial) -> void:
 	mat.set_shader_parameter("uEclipse", 1.0 if on else 0.0)
 	if not on: return
 	mat.set_shader_parameter("uEclOff", off)
-	mat.set_shader_parameter("uEclScale", Vector3(absf(k - 1.0), 1.0 + k, per_m))
+	mat.set_shader_parameter("uEclScale", Vector3(_least(), 1.0 + k, per_m))
 	mat.set_shader_parameter("uEclTab", _tex)
 
 ## No eclipse.

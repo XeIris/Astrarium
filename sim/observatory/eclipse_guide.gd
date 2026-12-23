@@ -26,6 +26,8 @@ const PLACES := {
 ## How long before totality, or a partial's middle, one arrives, s.
 const EARLY := 100.0
 const EARLY_PARTIAL := 900.0
+## The Moon's shadow is on the Earth this long at most either side of the greatest eclipse, days.
+const CROSSING := 0.13
 
 var _obs: WeakRef
 var _key := []
@@ -56,10 +58,16 @@ func go(key: String) -> void:
 func step(dir: int) -> bool:
 	var o: Observatory = _obs.get_ref()
 	if o.in_space(): return false
+	# The date may have changed since the last frame.
+	o._follow_eclipse()
 	var seen := here()
 	var from: float = o.tt()
-	# Past the one under way, whichever side of its middle the clock is.
-	if not seen.is_empty() and seen.kind != "" and absf(from - float(seen.max)) < 0.25: from = o.eclipse.tt + dir * 1.0
+	# The nearest one goes by its times here, which may lie hours to either side of the greatest eclipse that find() goes by.
+	if not seen.is_empty() and seen.kind != "" and seen.up:
+		if (from < float(seen.c1)) if dir > 0 else (from > float(seen.c4)):
+			_arrive(o.eclipse)
+			return true
+		from = o.eclipse.tt + dir * 1.0
 	var e := SolarEclipse.find(from, dir, func(x: SolarEclipse) -> bool:
 		var l := x.local(o.lat, o.lon, o.h)
 		return l.kind != "" and l.up)
@@ -70,7 +78,7 @@ func step(dir: int) -> bool:
 ## To the ground under the middle of the next total eclipse anywhere, or the one before.
 func total(dir: int) -> void:
 	var o: Observatory = _obs.get_ref()
-	var e := SolarEclipse.find(o.tt() + dir * 0.5, dir, func(x: SolarEclipse) -> bool: return x.kind in ["total", "hybrid"] and not x.centre(x.tt).is_empty())
+	var e := SolarEclipse.find(o.tt() + dir * CROSSING, dir, func(x: SolarEclipse) -> bool: return x.kind in ["total", "hybrid"] and not x.centre(x.tt).is_empty())
 	if e == null: return
 	var c := e.centre(e.tt)
 	o.set_custom(c.lat, c.lon, 0.0)
@@ -79,7 +87,9 @@ func total(dir: int) -> void:
 func _arrive(e: SolarEclipse) -> void:
 	var o: Observatory = _obs.get_ref()
 	var l := e.local(o.lat, o.lon, o.h)
-	var t: float = float(l.c2) - EARLY / TimeScales.DAY_S if not is_nan(l.c2) else float(l.max) - EARLY_PARTIAL / TimeScales.DAY_S
+	# Never before it begins: a graze lasts minutes, and step() takes an eclipse still to come for the next one.
+	var t: float = float(l.c2) - EARLY / TimeScales.DAY_S if not is_nan(l.c2) \
+		else maxf(float(l.max) - EARLY_PARTIAL / TimeScales.DAY_S, float(l.c1) + 1.0 / TimeScales.DAY_S)
 	o.set_civil(EarthFrame.civil_of_tt(t))
 	o.set_rate("1x")
 	o.tracking = ""

@@ -2633,8 +2633,7 @@ func _on_obs_action(action: String, arg) -> void:
 			if not observatory.guide.step(int(arg)): toast("No eclipse found from here.", 3500)
 		"eclipse_total": observatory.guide.total(int(arg))
 		"eclipse_sun":
-			observatory.point_at("Sun")
-			observatory.stage.observer.fov = 2.4
+			if observatory.point_at("Sun"): observer.fov = 2.4
 		"solar_filter":
 			observatory.solar_filter = not observatory.solar_filter
 			observatory.sync_hud()

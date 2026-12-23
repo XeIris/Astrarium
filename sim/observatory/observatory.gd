@@ -120,6 +120,7 @@ func enter(opts: Dictionary = {}) -> void:
 		_prev_clock = {"speed": stage.state.speed, "paused": stage.state.paused, "time_scale": stage.state.time_scale}
 		_prev_fov = stage.observer.fov
 	active = true
+	solar_filter = opts.get("solar_filter", false)
 	# The solar preset has no home world; the surface view stands on one.
 	var earth: Body = stage.state.body_named("Earth")
 	if earth != null: stage.state.home_id = earth.id
@@ -152,7 +153,6 @@ func enter(opts: Dictionary = {}) -> void:
 	else:
 		if EclipseGuide.PLACES.has(opts.get("eclipse", "")): guide.go(opts.eclipse)
 		if opts.has("point"): _point_next = String(opts.point)
-	solar_filter = opts.get("solar_filter", false)
 	_desk_next = opts
 
 func leave() -> void:
@@ -534,6 +534,8 @@ func eclipse_now() -> Dictionary:
 	if _place.is_empty() or _place.key != Vector3(lat, lon, h):
 		_place = eclipse.place(lat, lon, h)
 		_place.key = Vector3(lat, lon, h)
+		# Each place sees a little past another side of the Moon.
+		covered.limb = null
 	return eclipse.seen(_place, tt())
 
 ## A GCRS direction in the site's own axes: x west, y up, z north.
@@ -552,6 +554,7 @@ func _drive_craft(dt: float) -> void:
 	var far := site_key == "galileo"
 	# LocalView's own axes are any right-handed set here: up, north and the Sun in this frame.
 	local.night_bounce = 0.10 if not far else 0.22
+	local.daylight = 1.0
 	local.update({"env": _env, "altitude": 1.0e9 if far else h, "surfaceR": SpaceVantage.RE,
 		"sunDirWorld": DVec3.from_v3(sun_local), "upWorld": DVec3.new(0, 1, 0), "northWorld": DVec3.new(0, 0, 1),
 		"starFlux": 1.0, "planetSpin": 0.0, "dt": dt, "frame": Basis(), "cloudWind": Vector3.ZERO, "cloudCover": 0.0,
@@ -561,14 +564,13 @@ func _drive_craft(dt: float) -> void:
 	local.camera.fov = stage.cam_fov
 	local.camera.far = 2.0e4
 	local.camera.near = 0.2
-	local.apply_origin(_local_basis)
 	shadow.clear()
+	shadow.apply(local.sky_mat)
+	local.apply_origin(_local_basis)
 	covered.hide(local)
 	veil.clear()
 	veil.update(local, Vector3.UP, 1.0, 1.0)
 	if sun_b.viz != null: sun_b.viz.group.visible = true
-	local.daylight = 1.0
-	local.sky_mat.set_shader_parameter("uEclipse", 0.0)
 	sky_exposure = 1.0
 	_sky_gain = 0.55
 	SkyModel.apply_day_gain(stage.pipe.sky_materials, _sky_gain)
@@ -628,6 +630,8 @@ func _drive_local(dt: float) -> void:
 	local.camera.fov = stage.cam_fov
 	local.camera.far = 4.0e6
 	local.camera.near = local.camera.far * 1.0e-7
+	# First, because apply_origin works out the sky's table from the material.
+	shadow.apply(local.sky_mat)
 	local.apply_origin(_local_basis)
 	# The orrery's own Sun would shine round the Moon through a sky this dark.
 	if sun_b.viz != null: sun_b.viz.group.visible = not shadow.on
@@ -638,7 +642,6 @@ func _drive_local(dt: float) -> void:
 	sun_local = fr.sun_local
 	_light_site(local)
 	veil.update(local, sun_local, local.daylight, shadow.zenith)
-	shadow.apply(local.sky_mat)
 	site_scene.season(civil())
 	site_scene.animate(dt)
 	local.sky_mat.set_shader_parameter("uSkyExposure", sky_exposure)
@@ -728,13 +731,13 @@ func target_azalt(name: String, eye: DVec3) -> Dictionary:
 	return {"az": rad_to_deg(EarthFrame.azimuth(frame, d)), "alt": rad_to_deg(EarthFrame.altitude(frame, d))}
 
 ## Slew to `name` and follow it, its disc a third of the frame's height at most. Refuses
-## a body below the horizon, with the reason as a toast.
-func point_at(name: String) -> void:
+## a body below the horizon, with the reason as a toast; returns whether it turned.
+func point_at(name: String) -> bool:
 	var d := target_azalt(name, stage.cam_pos)
-	if d.is_empty(): return
+	if d.is_empty(): return false
 	if not in_space() and float(d.alt) < 0.0:
 		stage.toast("%s is below the horizon (%+.0f°) at this site and time." % [name, d.alt], 3500)
-		return
+		return false
 	tracking = name
 	tracking_dir = null
 	var b: Body = stage.state.body_named(name)
@@ -742,6 +745,7 @@ func point_at(name: String) -> void:
 	var ang_deg := rad_to_deg(atan(b.radius / maxf(dist, 1e-9)))
 	# Most planets stop at the camera's floor, where Jupiter's true disc is about 10 pixels.
 	stage.observer.fov = clampf(ang_deg * 2.0 * 3.0, MIN_FOV, 70.0)
+	return true
 
 ## Slew to J2000 direction `d` and follow it, at `fov_deg`. Refuses it below the horizon.
 func point_dir(d: DVec3, fov_deg := 4.0) -> void:

@@ -126,6 +126,12 @@ func finder() -> void:
 		t = e.tt + 1.0
 	check(got == ["2026-02-17 annular", "2026-08-12 total", "2027-02-06 annular", "2027-08-02 total", "2028-01-26 annular", "2028-07-22 total", "2029-01-14 partial"], "seven in a row: %s" % [got])
 	check(TimeScales.stamp(EarthFrame.civil_of_tt(SolarEclipse.find(t - 20.0, -1).tt)).left(10) == "2028-07-22", "and back again")
+	# Hours away, on either side: the mean new moon the search starts from may lie on the other side of the clock.
+	for r: Array in CATALOGUE:
+		var want := jd(r[0], r[1])
+		for dir: int in [1, -1]:
+			var e := SolarEclipse.find(want - dir * 0.3, dir)
+			check(absf(e.tt - want) < 0.01, "%s found from seven hours %s it: %+.1f days off" % [r[0], "before" if dir > 0 else "after", e.tt - want])
 
 ## The light left, against the overlap of two circles where the Sun has no limb darkening, and its own limits.
 func cover() -> void:
@@ -142,6 +148,13 @@ func cover() -> void:
 	near(EclipseSky.uncovered(0.95, 0.0, flat, 4000).g, 1.0 - 0.95 * 0.95, 2e-4, "the ring of an annular one")
 	var thin := EclipseSky.uncovered(1.03, 0.1, ld, 4000)
 	check(thin.r > thin.g and thin.g > thin.b and thin.b > 0.0, "the last crescent is the limb's red")
+	# The table the sky is lit from, right through the middle of a total and of an annular eclipse.
+	for k: float in [1.03, 0.95]:
+		var s := EclipseSky.new()
+		var rs := asin(SolarEclipse.SUN_M / 1.496e11)
+		s.update(DVec3.new(0.0, 1.496e11, 0.0), DVec3.new(0.0, SolarEclipse.MOON_M / sin(k * rs), 0.0))
+		for x: float in [0.0, 0.01, 0.03, 0.05, 0.3, 1.0]:
+			near(s.light(x).g, EclipseSky.uncovered(k, x, ld).g, 0.002, "the table for a Moon of %.2f at %.2f" % [k, x])
 
 ## The zenith in mid-totality against tools/eclipse_sky_mc.c (400 000 photons a direction): [Sun's altitude, the umbra's radius, m, share
 ## of the day's green light].

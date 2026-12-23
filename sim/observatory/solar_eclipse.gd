@@ -69,7 +69,8 @@ static func at_new_moon(near: float) -> SolarEclipse:
 
 ## The next eclipse after `t` (or before it, with `dir` −1) of any kind that `want` accepts.
 static func find(t: float, dir := 1, want := Callable()) -> SolarEclipse:
-	var near := t + dir * SYNODIC * 0.5
+	# From the new moon nearest `t`, on either side: the mean one it is found by may be half a day from the true.
+	var near := t
 	for i in 400:
 		var e := at_new_moon(near)
 		if (e.tt - t) * dir > 1e-6 and e.kind != "" and (not want.is_valid() or want.call(e)): return e
