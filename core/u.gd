@@ -11,6 +11,7 @@ extends RefCounted
 #   U.lin(0xRRGGBB)  sRGB hex → linear Color; every colour reaching a uniform or
 #                    light goes through this (or a `source_color` uniform)
 #   U.smooth(x, lo, hi)  smoothstep with x FIRST (Godot's takes it last)
+#   U.share(n, f, what)  a WorkerThreadPool group whose workers never enter new code together
 
 const LN10 := 2.302585092994046
 
@@ -116,6 +117,14 @@ static func find(arr: Array, f: Callable):
 		if f.call(e):
 			return e
 	return null
+
+## f(0) … f(n − 1) over the worker threads, back when all are done. The first runs alone: Godot 4.7 caches an
+## untyped operator's function on its first use without a barrier, so workers that enter new code together can crash.
+static func share(n: int, f: Callable, what: String) -> void:
+	if n > 0: f.call(0)
+	if n < 2: return
+	WorkerThreadPool.wait_for_group_task_completion(
+		WorkerThreadPool.add_group_task(func(i: int): f.call(i + 1), n - 1, -1, true, what))
 
 ## Deep-ish merge of option dictionaries: `{...a, ...b}`.
 static func merged(a: Dictionary, b: Dictionary) -> Dictionary:

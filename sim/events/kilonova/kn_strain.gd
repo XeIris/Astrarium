@@ -235,8 +235,7 @@ static func scan(preps: Array, mc0: float, half: float, n: int, about: float, re
 static func spread(n: int, f: Callable) -> Array:
 	var out := []
 	out.resize(n)
-	var g := WorkerThreadPool.add_group_task(func(i): out[i] = f.call(i), n, -1, true, "GW170817")
-	WorkerThreadPool.wait_for_group_task_completion(g)
+	U.share(n, func(i): out[i] = f.call(i), "GW170817")
 	return out
 
 static func _one(preps: Array, refs: Array, mc: float, q: float, chi: float, about: float, reach: float, step: float) -> Dictionary:

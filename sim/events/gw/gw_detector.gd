@@ -41,7 +41,10 @@ static func frame(jd: float) -> PackedFloat64Array:
 	return out
 
 static func _turn(f: PackedFloat64Array, v: Array) -> DVec3:
-	return DVec3.new(f[0] * v[0] + f[1] * v[1] + f[2] * v[2], f[3] * v[0] + f[4] * v[1] + f[5] * v[2], f[6] * v[0] + f[7] * v[1] + f[8] * v[2])
+	var x: float = v[0]
+	var y: float = v[1]
+	var z: float = v[2]
+	return DVec3.new(f[0] * x + f[1] * y + f[2] * z, f[3] * x + f[4] * y + f[5] * z, f[6] * x + f[7] * y + f[8] * z)
 
 ## The detector in J2000 axes at a frame(): {r (light seconds from the geocentre), x, y (arm
 ## unit vectors), d (response tensor xx yy zz xy xz yz)}. Reuse it: Earth turns 0.004° a second.

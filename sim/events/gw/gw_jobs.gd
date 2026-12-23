@@ -5,19 +5,30 @@ extends RefCounted
 # waiting one, results come back on the main thread in tick(), and nothing outlives settle() or stop().
 
 var _live := {}      # name → {id, parts, out, done, stop}
-var _next := {}      # name → [parts, work, done]
+var _next := {}      # name → [parts, work, done, kind]
+static var _warm := {}           # the kinds of work that have run once
+static var _first := Mutex.new()
 
 ## `work(i)` for i in 0…parts−1 on workers, then `done(results)` on the main thread. A request that
-## finds its name busy waits for it, unless a newer one takes its place.
-func run(name: String, parts: int, work: Callable, done: Callable) -> void:
+## finds its name busy waits for it, unless a newer one takes its place. `kind` names the path through the code:
+## the first part of a new one runs alone, for the reason U.share gives.
+func run(name: String, parts: int, work: Callable, done: Callable, kind := "") -> void:
+	if kind == "": kind = name
 	if _live.has(name):
 		_live[name].stop = true
-		_next[name] = [parts, work, done]
+		_next[name] = [parts, work, done, kind]
 		return
 	var job := {"parts": parts, "out": [], "done": done, "stop": false}
 	(job.out as Array).resize(parts)
 	job.id = WorkerThreadPool.add_group_task(func(i: int):
-		if not job.stop: job.out[i] = work.call(i), parts, -1, false, "GW " + name)
+		if job.stop: return
+		_first.lock()
+		var alone := not _warm.has(kind)
+		if not alone: _first.unlock()
+		job.out[i] = work.call(i)
+		if alone:
+			_warm[kind] = true
+			_first.unlock(), parts, -1, false, "GW " + name)
 	_live[name] = job
 
 func busy(name: String) -> bool:
@@ -41,7 +52,7 @@ func _adopt(name: String) -> void:
 	_live.erase(name)
 	var next: Array = _next.get(name, [])
 	_next.erase(name)
-	if not next.is_empty(): run(name, next[0], next[1], next[2])
+	if not next.is_empty(): run(name, next[0], next[1], next[2], next[3])
 	# A result that was overtaken is stale, not wrong: it is dropped.
 	if not job.stop: job.done.call(job.out)
 

@@ -476,8 +476,7 @@ static func _rows(count: int, job: Callable, serial: bool) -> PackedFloat32Array
 	if serial:
 		for j in count: rows[j] = job.call(j)
 	else:
-		var id := WorkerThreadPool.add_group_task(func(j: int): rows[j] = job.call(j), count, -1, true, "site relief")
-		WorkerThreadPool.wait_for_group_task_completion(id)
+		U.share(count, func(j: int): rows[j] = job.call(j), "site relief")
 	var out := PackedFloat32Array()
 	for r: PackedFloat32Array in rows: out.append_array(r)
 	return out

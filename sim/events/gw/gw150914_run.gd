@@ -152,7 +152,8 @@ func _look() -> void:
 					if _psd.size() > 24: _psd.clear()
 					_psd[ids[DETS[i]]] = out[i].psd
 			tried_shifts.clear()
-			trace_rev += 1)
+			trace_rev += 1,
+		"trace %s %s %s" % [f.white, f.notch, not fit.is_empty()])
 
 func _set_filter(changes: Dictionary) -> void:
 	filt.merge(changes, true)

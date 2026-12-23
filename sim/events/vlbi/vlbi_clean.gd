@@ -112,15 +112,11 @@ func _tables() -> void:
 			_cv[q * N + i] = cos(k * d.v[q] * x)
 			_sv[q * N + i] = sin(k * d.v[q] * x)
 
-static func _parallel(count: int, job: Callable, what: String) -> void:
-	var id := WorkerThreadPool.add_group_task(job, count, -1, true, what)
-	WorkerThreadPool.wait_for_group_task_completion(id)
-
 func _make_beam() -> void:
 	var rows := []
 	rows.resize(2 * N)
 	var k := TAU * PIXEL * VlbiMap.UAS
-	_parallel(2 * N, func(j: int):
+	U.share(2 * N, func(j: int):
 		var out := PackedFloat64Array(); out.resize(2 * N)
 		for q in size():
 			var c := cos(k * d.v[q] * (j - N))
@@ -150,7 +146,7 @@ func residual() -> void:
 			ri[q] -= mv[q * 2 + 1]
 	var rows := []
 	rows.resize(N)
-	_parallel(N, func(j: int):
+	U.share(N, func(j: int):
 		var out := PackedFloat64Array(); out.resize(N)
 		for q in size():
 			# Re[V exp(+2πi(ul + vm))], with l and m running against the columns and rows.

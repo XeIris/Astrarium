@@ -50,8 +50,7 @@ static func basis(model := {}) -> Dictionary:
 	m.merge(model, true)
 	var rows := []
 	rows.resize(m.n)
-	var id := WorkerThreadPool.add_group_task(func(j: int): rows[j] = _row(m, j), m.n, -1, true, "M87 ray trace")
-	WorkerThreadPool.wait_for_group_task_completion(id)
+	U.share(m.n, func(j: int): rows[j] = _row(m, j), "M87 ray trace")
 	var out := {"n": m.n, "pixel": m.pixel}
 	var total := 0.0
 	for r: Array in rows:
