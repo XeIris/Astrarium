@@ -22,7 +22,7 @@ const COARSE := {"phot": 16, "camera": 5}
 const BANDS := [292e-9, 945e-9]
 const NOISE := [0.010, 0.0025]
 const JUPITER_IF := [0.25, 0.45]
-const PHASE := 0.55     # Jupiter's brightness at Galileo's 51° against full (estimate)
+const PHASE := 0.55     # Jupiter's brightness at Galileo's 51° against full (Marker.planet_v)
 
 ## Tape a recording needs, bits.
 static func tape(kind: String, seconds: float) -> float:
@@ -91,7 +91,7 @@ static func pictures(t0: float, t1: float, filt: String, texp: float, run_seed: 
 			var p := place(t)
 			var km: float = float(p.au) * JupiterGeom.AU_KM
 			var alpha := rad_to_deg(acos(clampf((p.o as DVec3).dot(p.s), -1.0, 1.0)))
-			var v: float = -9.395 + 5.0 * U.log10(float(p.au) * float(p.sun_au)) - 3.7e-4 * alpha + 6.16e-4 * alpha * alpha
+			var v: float = Marker.planet_v("Jupiter", alpha) + 5.0 * U.log10(float(p.au) * float(p.sun_au))
 			var dir := (p.o as DVec3).scaled(-1.0)
 			var f := Imager.expose({"row": row, "centre": dir, "x": 1.0, "k_v": 0.0, "sky_v": 23.0, "seeing": 0.0, "exposure": texp, "w": CAM_W, "seed": hash([run_seed, "ssi", i]),
 				"year": 1994.5, "tdb": p.tdb, "jd": Sl9Data.epoch_jd() + t / 86400.0, "bodies": [{"name": "Jupiter", "dir": dir, "radius": 69911.0 / km, "o": p.o, "to_sun": p.s, "v": v}],
@@ -134,6 +134,17 @@ static func light_curve(frames: Array) -> Dictionary:
 	out.sigma = sqrt(var_sum) / total
 	return out
 
+## When a camera's light curve jumps most, half way between two frames, or NAN when nothing in it stands out.
+## Light seen before that is the fragment's trail.
+static func onset(c: Dictionary) -> float:
+	var top := 5.0 * float(c.sigma)
+	var at := NAN
+	for i in range(1, c.share.size()):
+		if c.share[i] - c.share[i - 1] > top:
+			top = c.share[i] - c.share[i - 1]
+			at = 0.5 * (c.t[i] + c.t[i - 1])
+	return at
+
 ## The temperature at which two channels have this ratio, K.
 static func colour_temperature(uv: float, ir: float) -> float:
 	var want := uv / ir
@@ -171,11 +182,16 @@ static func read_flash(r: Dictionary) -> Dictionary:
 		var du := sqrt(ir[i] / glow_flux(up, 1.0, r.km, BANDS[1])) - d
 		var dx := sqrt((ir[i] + r.ir_s) / glow_flux(over, 1.0, r.km, BANDS[1])) - d
 		rows.append({"t": r.t[i], "temp": t, "temp_s": sqrt(pow(up - t, 2.0) + pow(over - t, 2.0)), "size": d, "size_s": sqrt(du * du + dx * dx), "i": i})
-	var wt := 0.0; var st := 0.0; var wd := 0.0; var sd := 0.0; var n := 0
-	for q: Dictionary in rows:
-		if absi(int(q.i) - pk) > 2: continue
-		var a := 1.0 / pow(float(q.temp_s), 2.0)
-		var b := 1.0 / pow(float(q.size_s), 2.0)
-		wt += a; st += a * float(q.temp); wd += b; sd += b * float(q.size); n += 1
-	if n == 0: return {}
-	return {"onset": r.t[on], "peak": r.t[pk], "temp": st / wt, "temp_s": sqrt(1.0 / wt), "size": sd / wd, "size_s": sqrt(1.0 / wd), "n": n, "rows": rows}
+	# The light of the five samples round the peak is added up first: averaging their temperatures would favour the
+	# cooler ones, whose errors are smaller.
+	var su := 0.0; var si := 0.0; var n := 0
+	for i in range(maxi(pk - 2, on), mini(pk + 3, uv.size())):
+		su += uv[i]; si += ir[i]; n += 1
+	var nu: float = r.uv_s * sqrt(float(n))
+	var ni: float = r.ir_s * sqrt(float(n))
+	if su < 3.0 * nu or si < 3.0 * ni: return {}
+	var size := func(u: float, i: float) -> float: return sqrt(i / n / glow_flux(colour_temperature(u, i), 1.0, r.km, BANDS[1]))
+	var temp := colour_temperature(su, si)
+	var d: float = size.call(su, si)
+	return {"onset": r.t[on], "peak": r.t[pk], "temp": temp, "temp_s": sqrt(pow(colour_temperature(su + nu, si) - temp, 2.0) + pow(colour_temperature(su, si + ni) - temp, 2.0)),
+		"size": d, "size_s": sqrt(pow(size.call(su + nu, si) - d, 2.0) + pow(size.call(su, si + ni) - d, 2.0)), "n": n, "rows": rows}

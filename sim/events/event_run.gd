@@ -104,15 +104,19 @@ func note(text: String, kind := "") -> void:
 	log.append({"t": clock.t, "text": text, "kind": kind})
 	events.deck_dirty()
 
-func measure(key: String, value: float, sigma: float, text := "") -> void:
+## `sigma` is one error, or [below, above].
+func measure(key: String, value: float, sigma: Variant, text := "") -> void:
 	measured[key] = {"value": value, "sigma": sigma, "note": text}
 	events.deck_dirty()
 
-## How far a measurement is from the published value in combined standard errors, or NAN.
+## How far a measurement is from the published value in combined standard errors, or NAN. A row's `level` is how many
+## standard errors its ranges hold: 1.645 for 90 %.
 static func off_by(row: Dictionary, m: Dictionary) -> float:
 	if m.is_empty() or is_nan(float(row.published)): return NAN
 	var d := float(m.value) - float(row.published)
 	var s = row.get("sigma", 0.0)
 	var sp: float = (float(s[1]) if d > 0.0 else float(s[0])) if s is Array else float(s)
-	var tot := sqrt(sp * sp + pow(float(m.sigma), 2.0))
-	return absf(d) / tot if tot > 0.0 else NAN
+	# Errors on the side the other value lies.
+	var own: float = float(m.sigma[0] if d > 0.0 else m.sigma[1]) if m.sigma is Array else float(m.sigma)
+	var tot := sqrt(sp * sp + own * own)
+	return absf(d) / tot * float(row.get("level", 1.0)) if tot > 0.0 else NAN

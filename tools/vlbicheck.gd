@@ -23,7 +23,7 @@ func _init() -> void:
 	var only := ""
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("part="): only = a.trim_prefix("part=")
-	var parts := {"physics": [rays, source, array, closures], "pipeline": [pipeline], "campaign": [campaign, careless], "desk": [dishes, arrays, everything]}
+	var parts := {"physics": [rays, source, array, globe, closures], "pipeline": [pipeline], "campaign": [campaign, careless], "desk": [dishes, arrays, everything]}
 	check(only == "" or parts.has(only), "a part called %s" % only)
 	for name: String in parts:
 		if only != "" and name != only: continue
@@ -136,6 +136,16 @@ static func _night(day: float, seed: int, drop := []) -> Array:
 	c.advance(M87Campaign.start(int(day)) - 1.0, M87Campaign.start(int(day)) + M87Campaign.TRACK_TO)
 	return c.scans(int(day))
 
+## Seen from M87 the Earth has east on the right: Spain, then Mexico and Arizona to its left.
+func globe() -> void:
+	var g := M87Charts.Globe.new()
+	var t := M87Campaign.start(11) + 3.0 * 3600.0
+	g.show_at(M87Campaign.jd(t), M87Campaign.new(1).states(t))
+	var x := {}
+	for d: Dictionary in g.dots: x[d.key] = d.at.x if d.front else NAN
+	check(x.pv > x.alma + 0.2 and x.alma > x.lmt and x.lmt > x.smt - 0.1, "Spain is right of Chile and Chile right of Mexico: %.2f, %.2f, %.2f" % [x.pv, x.alma, x.lmt])
+	g.free()
+
 func closures() -> void:
 	var sc := _night(11.0, 3)
 	check(sc.size() > 20 and sc.size() < 30, "a night holds the published 25 or so scans: %d" % sc.size())
@@ -204,6 +214,18 @@ func pipeline() -> void:
 	check(ring.ok and ring.asym < 0.15, "an even ring looks even: %.2f" % ring.get("asym", NAN))
 	check(not disc.ok or disc.fc > ring.fc + 0.2, "a filled disc looks filled: %.2f against %.2f" % [disc.get("fc", NAN), ring.fc])
 	check(not VlbiMap.ring(_image(sc, VlbiMap.test_image("double"), 0.6, 4).restored(), VlbiClean.N, VlbiClean.PIXEL).ok, "two blobs are not called a ring")
+	# A larger ring must look larger, though sizes are pulled towards 40 µas (docs/physics/vlbi.md).
+	var last := 0.0
+	for rad: float in [18.0, 25.0]:
+		var e2 := VlbiMap.test_image("ring", 128, 1.0, 0.6, rad)
+		var z2 := VlbiMap.ring(VlbiMap.blur(e2, 128, 20.0), 128, 1.0)
+		var r2 := VlbiMap.ring(_image(sc, e2, 0.6, 4).restored(), VlbiClean.N, VlbiClean.PIXEL)
+		check(r2.ok and absf(r2.d - z2.d) < 4.0 and r2.d > last + 5.0, "a ring of %.1f µas comes back as %.1f" % [z2.d, r2.get("d", NAN)])
+		last = r2.get("d", 0.0)
+	# The closures know a ring from what is none.
+	for k: String in ["ring", "crescent", "disc", "double"]:
+		var x: float = RingFit.fit(VlbiSim.correlate(sc, EhtArray.m87(), VlbiMap.test_image(k), 128, 1.0, 0.6, 4)).chi2
+		check((x < RingFit.POOR) == (k in ["ring", "crescent"]), "closures of the %s: χ² %.1f" % [k, x])
 	# What Hawaii was worth: without it the hole in the middle fills.
 	var e := M87Image.on_day(11.0)
 	var full := VlbiMap.ring(_image(sc, e, 0.55, 4).restored(), VlbiClean.N, VlbiClean.PIXEL)

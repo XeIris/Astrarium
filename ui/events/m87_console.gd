@@ -92,7 +92,7 @@ func _build_plan() -> void:
 	globe = M87Charts.Globe.new()
 	two.add_child(globe)
 	uv = _uv_plot(two)
-	note(c[1], "Left: what each pair of dishes measures depends on how far apart they look from M87. Right: those lengths, in billions of wavelengths, as the Earth turns.")
+	note(c[1], "Left: what each pair of dishes measures depends on how far apart they look from M87. Right: those lengths, in billions of wavelengths, as the Earth turns. East is right on the globe, which we see from outside, and left on the sky.")
 	facts(c[1], [["nights", "Nights used"], ["scans", "Scans tonight"], ["points", "Points of coverage"], ["longest", "Longest baseline"]])
 
 func _uv_plot(parent: Node) -> EventPlot:

@@ -161,7 +161,7 @@ static func overlap(a: Dictionary, b: Dictionary, shift: float, turned: bool, t0
 		sab += v * bx[i]
 		saa += v * v
 		sbb += bx[i] * bx[i]
-	var r := sab / sqrt(maxf(saa * sbb, 1e-60))
+	var r := sab / maxf(sqrt(saa) * sqrt(sbb), 1e-200)
 	return -r if turned else r
 
 ## The two sites answer one wave with phases that differ by a half turn only on average: Earth curves between them.

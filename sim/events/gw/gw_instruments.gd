@@ -23,7 +23,7 @@ const BOTH := 10.0
 
 static func _row(det: String, site: String, name: String, note: String) -> Dictionary:
 	return {"kind": "gw", "backend": PATH, "det": det, "site": site, "part": 0, "name": name, "telescope": name, "min_alt": -90.0, "az_rate": 1e6, "el_rate": 1e6, "pixel": 1.0, "note": note,
-		"filters": {"plain": {"name": "Data as recorded", "note": "Noise like the detector's own, and the published signals at their times."},
+		"filters": {"plain": {"name": "The observing runs", "note": "Made for this desk: noise like the detector's own, with GW150914 and GW170817 at their times. The runs' other events are not in it."},
 			"add": {"name": "Add a test binary", "note": "A pair merging in the target's direction at the desk's time. Its tilt is drawn afresh each time."}}, "filter0": "plain"}
 
 static var INSTRUMENTS := {

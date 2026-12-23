@@ -7,6 +7,9 @@ extends EventView
 const STILL := 2.0          # s either side of the arrival held as samples
 const FS := 4096.0
 const ARM := 3994.5
+## What this mirror, at the X arm's end, takes of the difference between the arms, seen from the corner: this
+## wave stretches one arm by 0.88 of it while the other shrinks by 0.12.
+const SHARE := 0.88
 ## The model's fibres clear their stops within this swing (m).
 const REACH := 0.003
 const LENGTH := 0.602       # m, from the mass above
@@ -40,7 +43,7 @@ func build() -> void:
 	x0 = s.t0
 	var top := 0.0
 	for v in x: top = maxf(top, absf(v))
-	scale_up = REACH / maxf(top * ARM * 0.5, 1e-30)
+	scale_up = REACH / maxf(top * ARM * SHARE, 1e-30)
 	var models := {}
 	for q: String in ["bsc_cut", "quad"]:
 		var n := SiteModels.stage(q, models)
@@ -133,7 +136,7 @@ func _beam() -> void:
 	m.material_override = g
 	root.add_child(m)
 
-## The arm's change in length (m) at `t`.
+## The difference between the arms' changes in length (m) at `t`: what the detector measures.
 func change(t: float) -> float:
 	var i := (t - x0) * FS
 	if i < 0.0 or i >= x.size() - 1: return 0.0
@@ -142,11 +145,11 @@ func change(t: float) -> float:
 func update(_dt: float, t: float) -> void:
 	target = PEG.lerp(WHOLE, smoothstep(0.2, 1.1, radius))
 	var d := change(t)
-	var a := d * 0.5 * scale_up / LENGTH
+	var a := d * SHARE * scale_up / LENGTH
 	for i in _hang.size():
 		_hang[i].transform = _rest[i] * Transform3D(Basis(Vector3.RIGHT, -a), Vector3.ZERO)
-	_labels = [{"at": Vector3(0.105, 1.822, 0.1035) if radius < 0.6 else Vector3(0.0, 1.885, 0.1), "text": "Arm length %s" % ("%+.1f × 10⁻¹⁸ m" % (d * 1e18) if absf(d) > 5e-20 else "at rest"), "sub": "half of it at this mirror"}]
-	caption = "Livingston's end mirror, 40 kg, hanging in vacuum. The wave's own push, drawn %.0f × 10¹⁵ times too large: the arm changes by %.1f × 10⁻¹⁸ m at most, 1/%d of a proton's width. Zoom in on the pegs beside the glass to see it move. The lamp, and the laser's colour, are for the picture; the real light is infrared." % [scale_up / 1e15, REACH / scale_up * 2e18, roundi(PROTON / (REACH / scale_up * 2.0))]
+	_labels = [{"at": Vector3(0.105, 1.822, 0.1035) if radius < 0.6 else Vector3(0.0, 1.885, 0.1), "text": "Arms differ by %s" % ("%+.1f × 10⁻¹⁸ m" % (d * 1e18) if absf(d) > 5e-20 else "nothing"), "sub": "88% of it at this mirror"}]
+	caption = "Livingston's end mirror, 40 kg, hanging in vacuum. The wave's own push, drawn %.0f × 10¹⁵ times too large: the two arms come to differ by %.1f × 10⁻¹⁸ m at most, 1/%d of a proton's width. Zoom in on the pegs beside the glass to see it move. The lamp, and the laser's colour, are for the picture; the real light is infrared." % [scale_up / 1e15, REACH / scale_up / SHARE * 1e18, roundi(PROTON / (REACH / scale_up / SHARE))]
 
 func labels() -> Array:
 	return _labels

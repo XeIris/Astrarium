@@ -70,8 +70,9 @@ did); the rest are drawn. A forecast misses ln τ by 0.16 for tonight and 0.12 m
 
 M87 is given the whole of its window, 0h21 to 8h UT. In 2017 it shared the nights with OJ 287,
 3C 279 and Sgr A*, and 7 April had none of it. Scans are 5 minutes, one every 18 when 3C 279 is
-observed in between, which gives the 25 scans of 6 April. Fewer calibrators mean more scans and
-1.5 or 2.4 times the pointing drift.
+observed in between, which gives the 25 scans of 6 April (published: 18 on the 5th, 7 on the
+10th, 22 on the 11th; here every night can give 26). Fewer calibrators mean more scans and 1.5
+or 2.4 times the pointing drift.
 
 Tsys follows the opacity and the elevation from each station's 2017 value with a 60 K receiver
 and 260 K air. The South Pole never sees M87 (12.3° below its horizon). Its disks left in
@@ -99,18 +100,22 @@ phase self-calibration and then amplitude, a 20 µas restoring beam, residuals l
 start from an even disc filling the window. Twenty rounds each CLEAN from nothing and calibrate
 on the result; amplitudes join half way and may move by three times the station's calibration
 error plus its pointing loss. ALMA's weight is cut to 0.4 (paper IV: 0.1), which brought
-synthetic crescents, with and without a halo, back truer; M87's own image did not choose it.
+synthetic crescents, with and without a halo, back truer; M87's own image did not choose it. CLEAN stops at
+0.6 Jy in the disc, where the paper's DIFMAP choice for these nights was 0.5.
 
 The ring is measured as in paper IV, section 9: the centre that makes the radii of peak
 brightness most nearly equal; twice their mean; the mean width at half height; the first
 Fourier mode for the bright side. The middle's brightness is an upper limit, because the beam
 spills light into it. Table 7 gives it to one figure without an error, so ±0.05 is used.
 
-Mass = d / 11.0 × c²D/G, with α = 11.0 (+0.5 −0.3) from paper VI.
+Mass = d / 11.0 × c²D/G. α = 11.0 is paper VI's for DIFMAP images; papers I and VI leave it open to
+about a tenth for the source's structure, spin and tilt, and the mass's error carries that.
 
 `RingFit` is the cross-check: a blurred ring with two Fourier modes of brightness, fitted to
 closures alone. Its diameter is of a thin ring; blurring by w moves the peak inwards by
-w²/(4 ln2 d), which is taken off before it is compared with the image.
+w²/(4 ln2 d), which is taken off before it is compared with the image. That leaves it 0.7–1.6 µas
+wide on known rings, so it is quoted to ±1.5. χ² says whether a ring fits at all: 0.3–1.3 over
+fifteen rings, 3.5 to 22 over ten discs and pairs of blobs, and past 2.5 the fit is refused.
 
 **How well it does.** Recovered minus the source's own ring through the same beam, eight nights
 with different noise: diameter −0.1 ± 0.5 µas, width −1 ± 2 µas, bright side +5 ± 3°, asymmetry
@@ -122,7 +127,14 @@ the papers 0.20–0.24. An eighth of the source's light lies more than 34 µas o
 window. CLEAN cannot put it there, and the calibration bends towards the bright side to absorb
 it: with that light cut from the source the asymmetry came back within 0.04. A crescent bright
 in the east also came back turned by about 20°, because few baselines run that way. The player's
-errors add 0.12 to the asymmetry and 5° to the bright side for this.
+errors add 0.12 to the asymmetry, 8° to the bright side (it comes back 8° too far round on 5 and 6
+April, 3° on the 10th and 11th) and 2 µas to the width for this.
+
+**Sizes are pulled towards 40 µas.** Even rings of 30.5, 40.2, 46.7 and 53.3 µas come back as 31.9,
+40.2, 44.0 and 47.7 (three nights each). A window 80 µas across changes none of them by more than
+the scatter, so the window is not the cause. M87's own ring sits where the pull is nil, which is
+part of why it comes back unbiased. For this source, then, agreement with the published diameter shows
+that the array and the imaging hold together; it is not a second measurement of the hole.
 
 What a station is worth: without Hawaii the E–W null is not sampled and the middle fills in;
 without the LMT nothing shorter than 2 Gλ fixes the total and the bright side is lost.

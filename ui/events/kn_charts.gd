@@ -171,7 +171,7 @@ class Chart extends HudCanvas:
 ## The new picture, the old one and what is left when one is taken from the other. A click asks what is there.
 class Pictures extends HudCanvas:
 	signal picked(x: float, y: float)
-	const NAMES := ["Tonight", "Weeks before", "Difference"]
+	const NAMES := ["Tonight", "Archive", "Difference"]
 	var tex: Array = []
 	var mark := Vector2.INF
 	var ring := 3.0

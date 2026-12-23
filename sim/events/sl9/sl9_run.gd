@@ -131,6 +131,8 @@ func _visit_over(v: Dictionary) -> void:
 func _impact_news(f: Dictionary, at: float) -> void:
 	var text := ""
 	if f.lost: text = "Nothing was seen where fragment %s should have struck. It had faded away." % f.key
+	elif float(f.sigma) >= 300.0:
+		text = "No one saw fragment %s strike. Its orbit puts it about %d minutes %s than predicted, give or take %d." % [f.key, absi(roundi((float(f.t) - float(f.pred)) / 60.0)), "later" if f.t > f.pred else "earlier", roundi(float(f.sigma) / 60.0)]
 	else:
 		text = "Reports are in: fragment %s struck about %d minutes %s than predicted." % [f.key, absi(roundi((float(f.t) - float(f.pred)) / 60.0)), "later" if f.t > f.pred else "earlier"]
 		if f.key == "A": text += " The site has turned into view with a dark spot no one expected."
@@ -439,7 +441,7 @@ func _fit_place(key: String) -> void:
 	for c: Dictionary in cores[key].values():
 		la.append(float(c.lat))
 		lo.append(first + wrapf(float(c.lon_w) - first, -180.0, 180.0))
-	var a := _mean(la, 0.12); var b := _mean(lo, 0.2)
+	var a := _mean(la, 0.2); var b := _mean(lo, 0.25)
 	measure("lat", a[0], a[1], "site " + key)
 	measure("lon", fposmod(b[0], 360.0), b[1], "site " + key)
 
@@ -542,13 +544,12 @@ func read_flash() -> void:
 	var key: String = window().key
 	if l.data.kind == "camera":
 		var c: Dictionary = l.data.curve
-		for i in c.share.size():
-			if c.share[i] > 5.0 * c.sigma:
-				var t0: float = c.t[i] - Sl9Galileo.FRAME_S * 0.5 * (Sl9Galileo.COARSE.camera if l.coarse else 1)
-				reading = {"key": key, "onset": t0, "camera": true}
-				_late(key, t0, Sl9Galileo.FRAME_S * 0.5 * (Sl9Galileo.COARSE.camera if l.coarse else 1))
-				return
-		_toast("No flash in this record.")
+		var t0 := Sl9Galileo.onset(c)
+		if is_nan(t0):
+			_toast("No flash in this record.")
+			return
+		reading = {"key": key, "onset": t0, "camera": true}
+		_late(key, t0, Sl9Galileo.FRAME_S * 0.5 * (Sl9Galileo.COARSE.camera if l.coarse else 1))
 		return
 	var r := Sl9Galileo.read_flash(l.data)
 	if r.is_empty():
@@ -573,15 +574,17 @@ func results() -> Array:
 	var place: String = on.call("lat") if measured.has("lat") else "G"
 	var f := Sl9Data.frag(late_key)
 	var s := Sl9Data.frag(place)
+	# Galileo's published reading is of G alone.
+	var of_g: bool = not measured.has("temp") or on.call("temp") == "G"
 	return [
 		{"key": "late", "label": "Fragment %s came late by" % late_key, "unit": "min", "published": (float(f.t) - float(f.pred)) / 60.0, "sigma": float(f.sigma) / 60.0, "source": "Chodas & Yeomans 1996", "digits": 2},
 		{"key": "top", "label": "Plume height", "unit": "km", "published": Sl9Data.PLUME_G_KM if top_key == "G" else Sl9Data.PLUME_KM, "sigma": 300.0, "source": "Hammel et al. 1995", "digits": 0},
-		{"key": "launch", "label": "Launch speed", "unit": "km/s", "published": 11.8, "sigma": 0.6, "source": "Harrington & Deming 2001; error from the height's", "digits": 2},
+		{"key": "launch", "label": "Launch speed", "unit": "km/s", "published": 11.8, "sigma": 0.6, "source": "Harrington & Deming 2001; error from the height's", "digits": 2, "tip": "Harrington & Deming 2001; error from the height's. Height and speed are one measurement seen two ways: how high a stone goes is set by how fast it left"},
 		{"key": "ring", "label": "Ring speed", "unit": "m/s", "published": Sl9Data.RING_V * 1000.0, "sigma": 20.0, "source": "Hammel et al. 1995", "digits": 0},
 		{"key": "lat", "label": "Site %s latitude" % place, "unit": "°", "published": s.lat, "sigma": 0.2, "source": "Chodas & Yeomans 1996; error assumed", "digits": 2},
 		{"key": "lon", "label": "Site %s longitude" % place, "unit": "° W", "published": s.lon_w, "sigma": 0.5, "source": "Chodas & Yeomans 1996; error assumed", "digits": 1},
-		{"key": "temp", "label": "Flash temperature", "unit": "K", "published": 8000.0, "sigma": 1000.0, "source": "Galileo on G, 1994: 8,000 K or more; error assumed", "digits": 0},
-		{"key": "size", "label": "Flash diameter", "unit": "km", "published": 7.0, "sigma": 1.0, "source": "Galileo on G, 1994: about 7 km; error assumed", "digits": 1},
+		{"key": "temp", "label": "Flash temperature", "unit": "K", "published": 8000.0 if of_g else NAN, "sigma": 1000.0, "source": "Galileo on G, 1994: 8,000 K or more; error assumed" if of_g else "published for G only: 8,000 K or more", "digits": 0},
+		{"key": "size", "label": "Flash diameter", "unit": "km", "published": 7.0 if of_g else NAN, "sigma": 1.0, "source": "Galileo on G, 1994: about 7 km; error assumed" if of_g else "published for G only: about 7 km", "digits": 1},
 	]
 
 func hint() -> String:

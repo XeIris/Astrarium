@@ -1,7 +1,8 @@
 shader_type canvas_item;
 
-// The Earth as M87 sees it: north up, east on the left as on the sky. The rows of `to_earth`
-// carry the view's axes (east, north, towards M87) into Earth-fixed ones.
+// The Earth as M87 sees it, from outside: north up and east on the right as on any globe, where a
+// map of the sky has it on the left. The rows of `to_earth` carry the view's axes (east, north,
+// towards M87) into Earth-fixed ones.
 
 uniform sampler2D day_map : source_color, filter_linear_mipmap, repeat_enable;
 uniform mat3 to_earth;
@@ -12,7 +13,7 @@ void fragment() {
 	vec2 p = (UV * 2.0 - 1.0) / fill;
 	float r2 = dot(p, p);
 	float edge = fwidth(length(p));
-	vec3 v = vec3(-p.x, -p.y, sqrt(max(1.0 - r2, 0.0)));
+	vec3 v = vec3(p.x, -p.y, sqrt(max(1.0 - r2, 0.0)));
 	vec3 q = to_earth * v;
 	vec2 uv = vec2(atan(q.y, q.x) / TAU + 0.5, 0.5 - asin(clamp(q.z, -1.0, 1.0)) / PI);
 	// The seam behind the date line would pick the smallest mip.

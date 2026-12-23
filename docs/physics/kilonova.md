@@ -37,7 +37,12 @@ beside them.
 | 23:33 | 10.9 h | the Swope's ninth picture, with the new star in it |
 | 01:27 | 12.8 h | the field sinks past three airmasses |
 
-The trigger is not the start: the pulse reaches a tenth of its height 0.31 s before it.
+The trigger is not the start: the pulse reaches a tenth of its height 0.31 s before it. Over 42 seeds the
+start read off the counts averages 1.72 ± 0.07 s with quoted errors of 0.06.
+
+**The trigger barely fired, and here it sometimes does not.** The flight software watches several windows at
+once, two crystals above 4.5σ; the run tries 0.064, 0.256, 0.512 and 1.024 s. It fires in 37 of 42 seeds. With
+the 0.256 s window alone, the one that fired in 2017, it is nearer six in ten.
 
 ## The gamma rays
 
@@ -45,7 +50,8 @@ The burst is Goldstein et al. (2017, ApJ 848 L14)'s: a pulse exp(−((t − t_p)
 before the trigger, σ = 0.129 s rising and 0.306 s falling, with a cut-off power law (index −0.62,
 peak 185 keV, 1.8 × 10⁻⁷ erg/cm² over its interval), then a 10.3 keV blackbody tail from 0.8 to
 2.0 s with 0.61 × 10⁻⁷ erg/cm². `Gbm.fold` turns the fluences into counts through a 12.7 cm crystal.
-How much a crystal stops at each energy is a rough curve, not the instrument's response matrix.
+How much a crystal stops at each energy is a rough curve, not the instrument's response matrix. Seen edge on
+it keeps 0.2 of its face-on response, an estimate for its side and what scatters off the spacecraft.
 
 Crystals point as in Meegan et al. (2009), table 1. The spacecraft's axes at that moment are solved
 from the four places its notices gave both on the sky and in its own frame. The angles from the
@@ -55,13 +61,13 @@ burst that follow, 39°, 15° and 42° for detectors 1, 2 and 5, match the publi
 sub-satellite point (321.53° E, 3.90° N, heading south) at the trigger. No orbital elements were
 used. The solved attitude agrees with it independently: the spacecraft rocks 50.1° from the zenith,
 square to its motion. From there the source stands 82° from the zenith, 29° clear of the Earth's
-edge, and rose 462 s before the merger. Fermi enters the South Atlantic Anomaly 136 s after it.
+edge, and rose 462 s before the merger. Fermi enters the South Atlantic Anomaly about 120 s after it.
 The data stop there.
 
 The background, 320 counts/s for each crystal at 50–300 keV, is published. Its split between the
 other bands and its slow drift are estimates. Direction comes from how twelve crystals share the
-counts, widened by the published 7.6° of systematic error. Over ten seeds the 90% area averaged
-2300 deg², where the published ones are 1100 to 1800. The simple response throws some information
+counts, widened by the published 7.6° of systematic error. Over fourteen seeds the 90% area averaged
+1930 deg², where the published ones are 1100 to 1800. The simple response throws some information
 away.
 
 ## The chirp
@@ -92,8 +98,9 @@ Two sites' arrival times, loudness and phases go through `GwSky.locate`. A third
 hardly heard the wave is no use as a peak: its loudest moment is as likely noise. `KnSky` reads its filter's
 output at the moment each direction predicts and weighs that instead. This is how Virgo's silence
 counts. The published 90% areas are 190 deg² with two sites and 31 deg² with three (GCN 21513;
-28 and 16 deg² in later analyses). Over fourteen seeds ours run from 204 to 288 and from 14 to 70, and the source
-lies inside the 90% area each time. The median distance at the galaxy averages 40.1 Mpc for a true 40.7.
+28 and 16 deg² in later analyses). On a map 1° to the pixel for two sites and finer for three, ours
+over eight seeds run from 168 to 229, 197 on average, and from 15 to 65, 29 on average, and the source
+lies inside the 90% area each time. The median distance at the galaxy averages 40.4 Mpc for a true 40.7.
 
 The distance is a median over direction and tilt. A face-on pair far off looks like a tilted one
 nearer by, which is why the range is wide.
@@ -109,8 +116,10 @@ slewing (1.5°/s) are estimates, set so that eight 60 s fields take the twenty m
 Seeing averages 1.05″ at the zenith, also an estimate. Nights end at 19.5° altitude and are always clear.
 
 Pictures come from the Observatory's `Imager`, with the galaxies painted by `DeepSky`. The template
-is a 25-minute frame of the same field weeks before, blurred to match and scaled. Particle hits,
-badly subtracted middles and noise peaks are what they are; none is placed. A reported position is
+is a 25-minute frame of the same field weeks before, blurred to match and scaled. No such pictures were taken: the
+real search compared by eye with archive images from other telescopes. Particle hits,
+badly subtracted middles and noise peaks are what they are; none is placed. Stars that fill their
+pixels, and the column they spill down, are masked. A reported position is
 followed whether or not anything is there. Magnitudes carry a nightly zero-point error of 0.015 mag.
 
 ### The offset's direction
@@ -124,7 +133,8 @@ offset from the star, with the signs turned round. The first circular's i = 16.0
 have **stand-in** sizes, shapes and angles, estimated from their blue magnitudes, and where the
 magnitude is unlisted, that is a guess too. The bright ones (Messier's and others) carry sizes,
 axis ratios and colours typed from memory of the RC3 catalogue: they were not checked against it.
-All are smooth: no arms, dust or bars.
+All are smooth: no arms, dust or bars. Their light is cut at ten half-light radii (more for ellipticals), and
+the level there is taken off so that no edge shows. The faint stars round NGC 4993 are invented ones too.
 
 ## The light
 
@@ -132,6 +142,10 @@ All are smooth: no arms, dust or bars.
 Arcavi, Valenti and others, 2017). Tanvir's were published with extinction removed, and it is put back. Between
 points it interpolates; beyond them it uses the slope. The kilonova shows in any optical frame of the
 Observatory on the right dates.
+
+**Errors of the published fits.** `KnData.FITS`' radius errors are wider than the papers' own (Smartt et al. quote
+2 to 6% for days 1 to 4): they are what separates one paper's radius from another's. The player's fit widens its
+own by √(χ²/dof) when a blackbody fits badly.
 
 The model beside it is Villar et al. (2017, ApJ 851 L21)'s three shells, heated by radioactive decay
 (Korobkin et al. 2012) that partly escapes (Barnes et al. 2016), with light diffusing out as in
@@ -154,7 +168,10 @@ Arnett (1982):
   speed each. Other models of the same light give 0.03 to 0.08 M☉.
 - **Hubble's constant**: the wave's distance at the reported galaxy, with every tilt allowed, against the
   group's 3017 ± 166 km/s (Abbott et al. 2017, Nature 551, 85). The answer is the peak of a lopsided
-  curve. It peaks where the pair would be seen face-on. This one is tilted, so runs come out near 65 and lean high. For a wrong galaxy the velocity is
+  curve, with unequal errors either side of it. **It reads low on purpose.** The published estimator peaks where the
+pair would be seen face-on, and this one is tilted: 40.7 Mpc and 3017 km/s are 74 km/s/Mpc, but over 26 seeds
+the peak averages 66 ± 1.6, as the published 70 +12 −8 also sat below it. The value put in lies inside the
+quoted range every time. For a wrong galaxy the velocity is
   its catalogue distance times 70 km/s/Mpc, which is circular and serves only to show a number.
 
 ## The instruments
@@ -172,5 +189,8 @@ After contact the shapes are modelled. Whether the remnant collapsed at once is 
 drawn in velocity, since each grain keeps its speed, so the cloud keeps its shape and the view widens
 with c·t. Its three parts have the table's temperatures and optical depths, blue over the poles
 and red round the equator. Colours are deepened and brightness is evened out: the real one fades a hundredfold.
+In the first minutes the equator's debris is drawn blue-white and the poles white: both are far hotter than any
+colour the eye tells apart. The pair bends the stars behind it at under half its true strength: the orrery's lens is a black hole's, with a
+shadow that a neutron star does not have, and at this strength it stays hidden behind the star.
 The knots, the jet's look and the gas around it are illustrative. The jet's narrowness and its angle to us, 15–30°, come
 from radio interferometry (Mooley et al. 2018).

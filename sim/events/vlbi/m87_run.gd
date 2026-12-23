@@ -9,9 +9,10 @@ extends EventRun
 const DESKS := [["plan", "Campaign", "Choose the nights and watch the telescopes work"], ["corr", "Correlator", "Find each station's clock"], ["image", "Imaging", "Make the image and measure it"]]
 ## Days for the last modules to reach Haystack and Bonn (an estimate).
 const SHIPPING := 14.0 * 86400.0
-## Shadow diameter over GM/(c²D) for these images, with its error (paper VI), and M87's distance.
+## Ring diameter over GM/(c²D) for these images; what theory leaves open in it, a tenth (papers I
+## and VI); and the error on M87's distance.
 const ALPHA := 11.0
-const ALPHA_ERR := [0.3, 0.5]
+const ALPHA_ERR := 1.1
 const DIST_ERR := 0.8 / 16.8
 ## Paper IV table 7, DIFMAP: diameter, width, bright side, asymmetry (each with its error) and
 ## centre over ring, which is given to one figure and no error: half of that figure is taken.
@@ -517,13 +518,13 @@ func measure_ring() -> void:
 		return
 	var text := "%d April, %d stations" % [night, _in_image()]
 	measure("d", ring.d, ring.sd, text)
-	measure("w", ring.w, ring.sw, text)
-	# What the method itself gets wrong, measured on known sources (vlbi.md#the-known-bias).
-	measure("pa", ring.pa, sqrt(ring.spa * ring.spa + 25.0), text)
+	# What the method itself gets wrong, measured on known sources (vlbi.md, "The known bias").
+	measure("w", ring.w, sqrt(ring.sw * ring.sw + 4.0), text)
+	measure("pa", ring.pa, sqrt(ring.spa * ring.spa + 64.0), text)
 	measure("asym", ring.asym, sqrt(ring.sa * ring.sa + 0.0144), text)
 	measure("centre", ring.fc, ring.sfc, text)
 	var m := M87Image.MASS / 1e9 * float(ring.d) / ALPHA / M87Image.theta_g()
-	measure("mass", m, m * sqrt(pow(float(ring.sd) / float(ring.d), 2.0) + pow(0.4 / ALPHA, 2.0) + DIST_ERR * DIST_ERR), "with α = 11.0 and 16.8 Mpc")
+	measure("mass", m, m * sqrt(pow(float(ring.sd) / float(ring.d), 2.0) + pow(ALPHA_ERR / ALPHA, 2.0) + DIST_ERR * DIST_ERR), "with α = 11.0 and 16.8 Mpc")
 	note("Ring measured: %.1f µas across, %.1f billion Suns." % [ring.d, m], "good")
 	touch()
 
@@ -546,8 +547,12 @@ func _judge_fit() -> void:
 		note("Too few closures to fit a ring.", "bad")
 		return
 	fit.d20 = RingFit.seen(fit, VlbiClean.BEAM)
+	if fit.chi2 > RingFit.POOR:
+		fit.ok = false
+		note("No ring fits these closures: χ² is %.1f for each of %d, where a ring gives about 1." % [fit.chi2, fit.n], "bad")
+		return
 	if blind == "": measure("null", 2.404826 / (PI * float(fit.d) * VlbiMap.UAS) / 1e9, 0.0, "from the ring fitted to closures")
-	note("Ring fitted to closures: %.1f µas through a 20 µas beam, no image needed." % fit.d20, "good")
+	note("Ring fitted to closures: %.1f ± %.1f µas through a 20 µas beam, χ² %.1f, no image needed." % [fit.d20, RingFit.SEEN_ERR, fit.chi2], "good")
 
 # A SOURCE NOBODY NAMES
 
@@ -602,13 +607,14 @@ func results() -> Array:
 	var p: Array = PUBLISHED.get(night, [])
 	var src := "EHT 2019 paper IV, table 7 (DIFMAP, %d April)" % night if not p.is_empty() else "EHT 2019 papers I and IV, all nights"
 	return [
-		{"key": "d", "label": "Ring diameter", "unit": "µas", "published": p[0] if not p.is_empty() else 42.0, "sigma": p[1] if not p.is_empty() else 3.0, "digits": 1, "source": src},
+		{"key": "d", "label": "Ring diameter", "unit": "µas", "published": p[0] if not p.is_empty() else 42.0, "sigma": p[1] if not p.is_empty() else 3.0, "digits": 1, "source": src,
+			"tip": "The source here was made with the published ring's size, so this tests the array and the imaging, not the hole. " + src},
 		{"key": "w", "label": "Ring width", "unit": "µas", "published": p[2] if not p.is_empty() else 28.3, "sigma": 3.0, "digits": 1, "source": src, "tip": "Full width at half height, through a 20 µas beam. " + src},
 		{"key": "pa", "label": "Bright side", "unit": "° E of N", "published": p[4] if not p.is_empty() else 169.0, "sigma": p[5] if not p.is_empty() else 10.0, "digits": 0, "source": src},
 		{"key": "asym", "label": "Lopsidedness", "unit": "", "published": p[6] if not p.is_empty() else 0.22, "sigma": p[7] if not p.is_empty() else 0.05, "digits": 2, "source": src, "tip": "0 is even all round; 0.5 has all the light on one side. An image made this way comes out about 0.12 too lopsided, and the ± allows for it. " + src},
 		{"key": "centre", "label": "Centre over ring", "unit": "", "published": p[8] if not p.is_empty() else 0.45, "sigma": CENTRE_ERR, "digits": 2, "source": src, "tip": "Brightness of the middle over the ring's, through a 20 µas beam that spills light inwards: an upper limit on what is there. Published to one figure without an error, so half a figure is used. The papers' sharper methods give under 0.1. " + src},
 		{"key": "null", "label": "First null", "unit": "Gλ", "published": 3.4, "sigma": 0.0, "digits": 1, "source": "EHT 2019 paper I", "tip": "The baseline at which a ring this size cancels itself. EHT 2019 paper I"},
-		{"key": "mass", "label": "Black hole mass", "unit": "× 10⁹ M☉", "published": 6.5, "sigma": 0.7, "digits": 1, "source": "EHT 2019 paper VI", "tip": "Diameter over 11.0 GM/(c²D), at 16.8 Mpc. EHT 2019 paper VI"},
+		{"key": "mass", "label": "Black hole mass", "unit": "× 10⁹ M☉", "published": 6.5, "sigma": 0.7, "digits": 1, "source": "EHT 2019 paper VI", "tip": "Diameter over 11.0 GM/(c²D), at 16.8 Mpc. The source here was made with 6.5 billion Suns, so agreement shows that the measuring works. It does not weigh the hole again. EHT 2019 paper VI"},
 	]
 
 # THE COMMAND LINE

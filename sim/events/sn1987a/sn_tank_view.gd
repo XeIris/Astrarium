@@ -80,13 +80,13 @@ func build() -> void:
 		yaw = 0.35
 		pitch = 0.1
 		max_radius = 34.0
-		caption = "Kamiokande-II, 1000 m underground. The tank and its 948 tubes are modelled on the published plan; the lamp is for the picture, since the running tank was dark. Each flash is a trigger on the tape, slowed about fifteen million times."
+		caption = "Kamiokande-II, 1000 m underground. The tank's size and its 948 tubes are published; the rows they stand in are estimated; the lamp is for the picture, since the running tank was dark. Each flash is a trigger on the tape, slowed about fifteen million times."
 	else:
 		radius = 7.6
 		yaw = 1.2
 		pitch = 0.08
 		max_radius = 42.0
-		caption = "IMB, in a salt mine 600 m under Lake Erie's shore. The tank and its 2048 tubes are modelled on the published plan; the lamp is for the picture, since the running tank was dark. Each flash is a trigger on the tape, slowed about fifteen million times."
+		caption = "IMB, in a salt mine 600 m under Lake Erie's shore. The tank's size and its 2048 tubes are published; the grid they stand in is estimated; the lamp is for the picture, since the running tank was dark. Each flash is a trigger on the tape, slowed about fifteen million times."
 
 const LOOK := {"black-sheet": [0.0, 0.75], "tank": [0.15, 0.5], "frame": [0.55, 0.45], "pipe": [0.6, 0.35], "pmt-gold-far": [0.45, 0.10], "pmt-silver": [0.8, 0.25],
 	"rock": [0.0, 1.0], "shotcrete": [0.0, 1.0], "salt": [0.05, 0.85], "salt-band": [0.0, 0.95], "concrete": [0.0, 0.95]}

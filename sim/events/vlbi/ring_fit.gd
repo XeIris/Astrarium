@@ -9,6 +9,10 @@ const START := [28.0, 36.0, 44.0, 52.0, 62.0]
 ## Closure errors no noise explains (paper III): degrees, and in ln amplitude.
 const SYS_DEG := 2.0
 const SYS_LN := 0.04
+## A ring fits with χ² of 0.3 to 1.3; a disc or two blobs give 3.5 to 22 (vlbi.md).
+const POOR := 2.5
+## How far `seen` stands from the same ring in a blurred map: 0.7 to 1.6 µas too wide.
+const SEEN_ERR := 1.5
 
 ## J0, J1 and J2 by their series: the arguments here stay under 12.
 static func bessel(x: float) -> Array:

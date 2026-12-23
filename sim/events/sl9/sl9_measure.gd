@@ -263,8 +263,19 @@ static func _parabola(p: Array) -> Array:
 ## Fit h = v τ − ½ g τ² to heights [{t, km, sigma, cos}] (three or more): {v, t0, top} with
 ## errors. `cos` is the lean of the site's vertical from the sky's plane, which foreshortens the
 ## fall but not the ball's growth.
-## `guess` is a first idea of the impact time, s.
+## `guess` is a first idea of the impact time, s. A frame far off the curve the rest agree on is left out (`dropped`).
 static func ballistic(pts: Array, guess: float) -> Dictionary:
+	var out := _throw(pts, guess)
+	if pts.size() < 4 or (not out.is_empty() and float(out.chi2) < 9.0 * (pts.size() - 2)): return out
+	var best := {}
+	for i in pts.size():
+		var t := _throw(pts.slice(0, i) + pts.slice(i + 1), guess)
+		if not t.is_empty() and (best.is_empty() or float(t.chi2) < float(best.chi2)):
+			best = t
+			best.dropped = i
+	return best if not best.is_empty() and (out.is_empty() or float(out.chi2) - float(best.chi2) > 25.0) else out
+
+static func _throw(pts: Array, guess: float) -> Dictionary:
 	if pts.size() < 2: return {}
 	var g := Sl9Data.G_JUP
 	var v := 11.0

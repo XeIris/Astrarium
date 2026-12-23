@@ -105,7 +105,7 @@ func _build_watch() -> void:
 	choice(c[1], "band", [["10-50", "10–50 keV", "Soft X-rays"], ["50-300", "50–300 keV", "Where most bursts stand out"], ["300-1000", "300–1000 keV", "Hard gamma rays"]], func(b): r.act("band", b))
 	choice(c[1], "bin", [["2", "64 ms", ""], ["8", "¼ s", ""], ["32", "1 s", ""]], func(b): r.act("bin", b))
 	head(c[1], "Automatic trigger")
-	choice(c[1], "arm", [["0.064", "64 ms", "Watch for very short bursts"], ["0.256", "256 ms", "As the real trigger that day"], ["1.024", "1 s", "Watch for longer ones"]], func(w): r.act("arm", "width=" + w))
+	choice(c[1], "arm", [["0.000", "All", "Sums over 64, 256, 512 and 1,024 ms side by side, as the flight software does"], ["0.064", "64 ms", "Watch for very short bursts"], ["0.256", "256 ms", "As the real trigger that day"], ["1.024", "1 s", "Watch for longer ones"]], func(w): r.act("arm", "width=" + w))
 	slider(c[1], "Threshold", "Two detectors must rise this far above their own background. Lower catches more, and more noise.", 3.5, 8.0, 0.1, r.arm.sigma, func(v): r.arm.sigma = v, "sigma")
 	facts(c[1], [["f_rate", "Rate now", "All the detectors switched on"], ["f_trig", "Trigger", "What the spacecraft caught by itself"]], 1)
 	note(c[1], "The detectors stand round the spacecraft and look different ways. Each only counts well what is in front of it. The pointing directions and the background's level are published; the noise is drawn fresh each run.")
@@ -350,7 +350,7 @@ func _sync_strain() -> void:
 	put("s_lost", "—" if g.is_empty() or is_nan(r.tc) else "%d %%" % roundi(100.0 * KnStrain.lost(g, r.tc, r.mc_try)))
 	put("s_words", {"L1": "Livingston heard it best. But 1.1 s before the end its electronics overflowed for a few thousandths of a second, and the automatic search threw the detector out. The glitch reaches every frequency. Cut it out and the track runs straight through.",
 		"H1": "Hanford is less sensitive. The automatic search found the chirp here first, about six minutes after it passed.",
-		"V1": "Virgo joined seventeen days earlier. It should have seen this easily from most directions. A blank here means the wave came from one of its blind spots, and that says where to look."}[det] if r.has_tape() else "Nothing to see before the wave has passed.")
+		"V1": "Virgo joined sixteen days earlier. It should have seen this easily from most directions. A blank here means the wave came from one of its blind spots, and that says where to look."}[det] if r.has_tape() else "Nothing to see before the wave has passed.")
 
 func _build_chirp() -> void:
 	var c := _columns(1.4)
@@ -396,7 +396,7 @@ func _sync_chirp() -> void:
 	if r.heard.is_empty():
 		for k in ["c_h", "c_l", "c_v"]: put(k, "—")
 	else: put("c_chi", "%.1f" % r.heard[1].chi, HudTheme.WARN if r.heard[1].chi > 6.0 else HudTheme.ACCENT)
-	put("c_words", "Two neutron stars, not black holes: a pair this light circles for minutes in the detectors' hearing, some 3,000 turns, and every one counts towards the mass." if ok else
+	put("c_words", "Two neutron stars, not black holes: a pair this light circles for minutes in the detectors' hearing, some 3,000 waves, two to each turn, and every one counts towards the mass." if ok else
 		"Red is Hanford, blue Livingston, amber both. A computed chirp that keeps step with the data for a minute stands out even where the eye sees nothing." if r.scan.is_empty() else r.verdict)
 
 func _build_sky() -> void:
@@ -686,7 +686,7 @@ func _sync_debris() -> void:
 	put("e_v", "%.2f ± %.2f of light's" % [v.value, v.sigma] if not v.is_empty() else "needs three filters in one night")
 	put("e_m", "%.3f ± %.3f M☉" % [r.ejecta.m, r.ejecta.err] if not r.ejecta.is_empty() else "needs three nights")
 	put("e_d", "%d (%d–%d) Mpc" % [roundi(r.h0.d[1]), roundi(r.h0.d[0]), roundi(r.h0.d[2])] if not r.h0.is_empty() else "—")
-	put("e_w", "%d ± %d km/s" % [roundi(r.h0.v), int(KnData.FLOW_SIGMA)] if not r.h0.is_empty() else "—")
+	put("e_w", ("%d ± %d km/s" % [roundi(r.h0.v), int(KnData.FLOW_SIGMA)] if r.h0.host else "%d km/s: only its listed distance × 70" % roundi(r.h0.v)) if not r.h0.is_empty() else "—")
 	put("e_h", "%d (%d to %d)" % [roundi(r.h0.h0), roundi(r.h0.lo), roundi(r.h0.hi)] if not r.h0.is_empty() else "—")
 	put("e_words", "Each night's colours give a temperature, and temperature and brightness give a size. The mass uses Villar and others' published model: three shells that expand, are heated by radioactive nuclei and hold their own light in. Other models of the same light give 0.03 to 0.08 Suns. The Hubble constant needs no ladder of distances: the wave gives the distance by itself.")
 

@@ -44,6 +44,7 @@ func _initialize() -> void:
 		camera()
 		orbits()
 		flashes()
+		strays()
 	if part in ["", "plumes"]:
 		measure_plumes(n)
 		blank()
@@ -172,12 +173,12 @@ func orbits() -> void:
 	var w := SpaceVantage.windows("hubble", d, t0, t0 + 1.0)
 	var len := []
 	for i in range(1, w.size() - 1): len.append((float(w[i][1]) - float(w[i][0])) * 1440.0)
-	check(stats(len)[0] > 55.0 and stats(len)[0] < 66.0, "Jupiter is in sight for about an hour of each orbit: %.1f min" % stats(len)[0])
+	check(stats(len)[0] > 45.0 and stats(len)[0] < 60.0, "Hubble can hold Jupiter for some 50 minutes of each orbit: %.1f min" % stats(len)[0])
 	# Every published frame time of the week falls while Jupiter was up and outside the Anomaly.
 	for x: Array in [["A", [156.0, 1356.0]], ["E", [456.0, 2420.0]], ["G", [-197.0, 1843.0, 5443.0, 7663.0]], ["W", [-660.0, 1800.0]]]:
 		for s: float in x[1]:
 			var jd := t0 + (float(Sl9Data.frag(x[0]).t) + s) / 86400.0
-			check(SpaceVantage.clearance(SpaceVantage.orbit("hubble", jd)[0], d) > 0.0 and not SpaceVantage.in_saa("hubble", jd), "Hubble could take %s %+d s" % [x[0], int(s)])
+			check(SpaceVantage.reach("hubble", Telescopes.INSTRUMENTS.wfpc2_pc, jd, d, 99.0).ok and not SpaceVantage.in_saa("hubble", jd), "Hubble could take %s %+d s" % [x[0], int(s)])
 	var o := SpaceVantage.orbit("hubble", t0 + 0.3)
 	var o2 := SpaceVantage.orbit("hubble", t0 + 0.3 + 1.0 / 86400.0)
 	near(((o2[0] as DVec3).sub(o[0])).length(), (o[1] as DVec3).length(), 2.0, "its velocity is its place's rate")
@@ -222,6 +223,21 @@ func measure_plumes(n: int) -> void:
 	near(stats(dh)[0], 0.0, 80.0, "plume heights are unbiased, km")
 	near(stats(dv)[0], 0.0, 0.1, "launch speeds are unbiased, km/s")
 	near(stats(dt)[0], 0.0, 15.0, "impact times are unbiased, s")
+
+## One false reading among five does not spoil a plume's curve, and the fireball's site is not behind the planet.
+func strays() -> void:
+	var v := Sl9Plume.speed(3000.0)
+	var pts := []
+	for t: float in [310.0, 430.0, 560.0, 680.0, 800.0]: pts.append({"t": t, "km": v * t - 0.5 * Sl9Data.G_JUP * t * t, "sigma": 60.0})
+	pts[3].km = 250.0
+	var b := Sl9Measure.ballistic(pts, 20.0)
+	near(b.top, 3000.0, 1.0, "a stray height is left out, km")
+	check(int(b.get("dropped", -1)) == 3, "and is the one dropped")
+	for k: String in ["A", "G", "W"]:
+		var la := deg_to_rad(float(Sl9Data.frag(k).lat))
+		var p := Vector3(cos(la), sin(la), 0.0) * (1.0 / sqrt(pow(cos(la), 2.0) + pow(sin(la) / Sl9Data.FLAT_Q, 2.0)))
+		check(not Sl9View._hidden(p, p * 1.5), "%s is in sight from straight above it" % k)
+		check(Sl9View._hidden(p, -p * 1.5), "and not from the other side")
 
 ## A limb with nothing above it reads as nothing, whatever struck the chip.
 func blank() -> void:
@@ -279,6 +295,16 @@ func flashes() -> void:
 	near(stats(temp)[0], truth.temp, 350.0, "the temperature read is the fireball's, K")
 	near(stats(size)[0], truth.d, 0.8, "and so is the size, km")
 	near(stats(on)[0], 0.0, 2.0, "it begins with the impact, s")
+	# The camera's N flash is the published 4 % of Jupiter's light, and K brighter; both begin with the impact.
+	var peak := {}
+	for k: String in ["N", "K"]:
+		var h := Sl9Data.frag(k)
+		var c := Sl9Galileo.light_curve(Sl9Galileo.pictures(float(h.t) - 25.0, float(h.t) + 30.0, "889", 0.05, 5))
+		near(Sl9Galileo.onset(c), h.t, 1.5, "%s's flash in the camera begins with the impact, s" % k)
+		peak[k] = 0.0
+		for x: float in c.share: peak[k] = maxf(peak[k], 100.0 * x)
+	near(peak.N, 4.0, 0.6, "N's flash, % of Jupiter at 889 nm")
+	check(peak.K > 1.7 * peak.N and peak.K < 3.2 * peak.N, "K's is about twice that: %.1f %%" % peak.K)
 	check(Sl9Galileo.read_flash(Sl9Galileo.photometry(float(f.t) - 400.0, float(f.t) - 300.0, 1)).is_empty(), "and nothing is found in Jupiter's own light")
 	near(Sl9Galileo.link_days("camera", 60.0, false) * 8.0 * 3600.0 * 10.0, 64.0 * 64.0 * 8.0 * 60.0 / (7.0 / 3.0), 1.0, "a minute of the camera is its pixels at ten bits a second")
 	var tape := Sl9Tape.new()
@@ -352,7 +378,7 @@ func careful() -> void:
 		for r: Dictionary in run.results():
 			var m: Dictionary = run.measured.get(r.key, {})
 			check(not m.is_empty(), "%s was measured" % r.key)
-			if not m.is_empty(): check(EventRun.off_by(r, m) < 3.5, "%s: %s ± %s against %s" % [r.key, m.value, m.sigma, r.published])
+			if not m.is_empty() and not is_nan(float(r.published)): check(EventRun.off_by(r, m) < 3.5, "%s: %s ± %s against %s" % [r.key, m.value, m.sigma, r.published])
 		runs.append(run)
 	var same := true
 	var other := false

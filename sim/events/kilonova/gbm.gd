@@ -36,6 +36,8 @@ const TENTH := 1.5174271293851464    # √ln 10
 ## three together match Zhang et al. (2018); the split and the BGOs' are estimates.
 const BACK := [560.0, 320.0, 150.0]
 const BACK_BGO := [0.0, 90.0, 420.0]
+## Stretches the flight software sums over side by side, s: some of its own (Meegan et al. 2009).
+const WINDOWS := [0.064, 0.256, 0.512, 1.024]
 const AREA := 126.7          # cm², a 12.7 cm disc
 const KEV := 1.602177e-9     # erg
 
@@ -87,7 +89,9 @@ static func response(det: String, d: DVec3) -> float:
 	var side := 1.0 if NAI.find(det) < 6 else -1.0
 	if d.x * side < -0.15 and d.z < 0.6: return 0.0
 	if c <= -0.1: return 0.0
-	return maxf(c, 0.0) + 0.08 * sqrt(1.0 - c * c)
+	# The edge is an eighth of the face; the longer way through a tilted crystal and light scattered off the craft
+	# and the air bring it to a fifth (an estimate).
+	return maxf(c, 0.0) + 0.2 * sqrt(1.0 - c * c)
 
 # THE BURST
 
@@ -229,6 +233,14 @@ func trigger(t0: float, t1: float, band: String, width: float, sigma: float) -> 
 		if hits.size() >= 2: return {"t": first + (i + w) * BIN, "det": hits, "width": width, "band": band}
 		i += hop
 	return {}
+
+## The earliest of the triggers over several `widths` run side by side, as the flight software runs its own.
+func first(t0: float, t1: float, band: String, widths: Array, sigma: float) -> Dictionary:
+	var out := {}
+	for w: float in widths:
+		var got := trigger(t0, t1 + w, band, w, sigma + (0.5 if w < 0.1 else 0.0))
+		if not got.is_empty() and (out.is_empty() or got.t < out.t): out = got
+	return out
 
 # MEASURING THE BURST
 

@@ -108,7 +108,7 @@ func update(dt: float, t: float) -> void:
 		for i in 2:
 			_holes.append({"at": rel[i], "rs": _rs(masses[i]), "spin": 0.0})
 			# One label above and one below, so that they stay apart to the end.
-			_labels.append({"at": rel[i] + Vector3.UP * (2.9 if i == 0 else -2.9) * _rs(masses[i]), "text": "%.0f M☉" % masses[i], "sub": "%.0f km across · %.2f c" % [2.0 * KM * _rs(masses[i]), s[1 + i]]})
+			_labels.append({"at": rel[i] + Vector3.UP * (2.9 if i == 0 else -2.9) * _rs(masses[i]), "text": "%.0f M☉" % masses[i], "sub": "horizon %.0f km across · %.2f c" % [2.0 * KM * _rs(masses[i]), s[1 + i]]})
 	else:
 		# The common hole settles as the wave dies away.
 		var k := 1.0 - exp(-(t - 8.0 * pair.unit()) / (10.0 * pair.unit()))
@@ -124,7 +124,7 @@ func update(dt: float, t: float) -> void:
 	var fast: bool = not _first and absf(t - _was) * s[3] > 0.6 and sep > 0.0
 	_was = t
 	_first = false
-	caption = "Two black holes at the published masses, at their true size and distance apart. Orbit from the waveform; the fall together at the end is modelled. No light of their own: only the sky behind them is bent, and that sky is ours, as a stand-in."
+	caption = "Two black holes at the published masses, at their true size and distance apart. Each dark disc is a shadow, 2.6 times as wide as the horizon inside it. Orbit from the waveform; the fall together at the end is modelled. No light of their own: only the sky behind them is bent, and that sky is ours, as a stand-in."
 	if sheet_on: caption += " Sheet: the strain in the orbit's plane times the distance, %d times too tall. An illustration, not something to be seen." % int(TALL)
 	if fast: caption += " At this rate they go round faster than the screen can show."
 

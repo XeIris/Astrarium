@@ -32,7 +32,7 @@ var gbm: Gbm
 var dets := {}                  # detector → chosen
 var band := "50-300"
 var bin := 8                    # of 32 ms
-var arm := {"band": "50-300", "width": 0.256, "sigma": 4.5}
+var arm := {"band": "50-300", "width": 0.0, "sigma": 4.5}   # width 0: every one of Gbm.WINDOWS at once
 var trigger := {}               # what the flight software caught
 var _watched := floorf(OPEN / WATCH) * WATCH
 var looked := NAN               # the middle of the burst page's stretch of time
@@ -165,21 +165,22 @@ func _facing() -> DVec3:
 
 func advance(t0: float, t1: float) -> void:
 	# The flight software's windows start on a fixed grid, so the clock's steps do not matter to it.
-	if trigger.is_empty() and t1 > _watched + WATCH + float(arm.width):
-		var to := minf(t1, gbm.until) - float(arm.width)
+	var widths: Array = Gbm.WINDOWS if arm.width == 0.0 else [float(arm.width)]
+	if trigger.is_empty() and t1 > _watched + WATCH + float(widths[-1]):
+		var to := minf(t1, gbm.until) - float(widths[-1])
 		var end := _watched + floorf((to - _watched) / WATCH) * WATCH
 		if end > _watched:
-			trigger = gbm.trigger(_watched, end + float(arm.width), arm.band, arm.width, arm.sigma)
+			trigger = gbm.first(_watched, end, arm.band, widths, arm.sigma)
 			_watched = end
 		if not trigger.is_empty():
-			note_at(trigger.t, "Fermi's monitor has triggered itself: %s above %.1fσ. A notice goes round the world in %d s." % [_and(trigger.det.map(func(d): return d[0])), arm.sigma, int(Gbm.NOTICE)], "event")
+			note_at(trigger.t, "Fermi's monitor has triggered itself: %s above %.1fσ in %d ms. A notice goes round the world in %d s." % [_and(trigger.det.map(func(d): return d[0])), arm.sigma, roundi(trigger.width * 1000.0), int(Gbm.NOTICE)], "event")
 			if is_nan(looked): looked = trigger.t
 	if t0 < LISTED and t1 >= LISTED:
 		note_at(LISTED, "LIGO's automatic search lists a signal in Hanford at 12:41:04.4, like two neutron stars. Livingston is not on the list: something loud sits on its data there.", "event")
 		if is_nan(tc): tc = LISTED_AT
 		if is_nan(looked): looked = LISTED_AT + 2.0
 		if trigger.is_empty(): note_at(LISTED, "Fermi's monitor sent no notice, but its data are on the ground: look round the same moment.")
-	if t0 < NOTICE and t1 >= NOTICE: note_at(NOTICE, "The first notice goes to observers: two neutron stars, one detector, no place yet. The Sun sets in Chile at 22:21 UTC, and the southern spring sky follows it down.", "event")
+	if t0 < NOTICE and t1 >= NOTICE: note_at(NOTICE, "The first notice goes to observers: two neutron stars, one detector, no place yet. The Sun sets in Chile at 22:21 UTC, and the search area follows it down.", "event")
 	_nights(t0, t1)
 
 ## The telescope's part of a stretch of time, evening by evening.
@@ -357,7 +358,7 @@ func merger() -> Array:
 ## What the delay says of the two speeds, over 26 Mpc, the near end of the wave's own distance.
 static func speed_limit(d: float) -> String:
 	var way := 26.0 * 3.0857e22 / 299792458.0
-	return "speeds equal to %d parts in 10¹⁵" % ceili(maxf(absf(d), absf(d - 10.0)) / way * 1e15)
+	return "speeds equal to %d parts in 10¹⁵" % roundi(maxf(absf(d), absf(d - 10.0)) / way * 1e15)
 
 func locate_gamma() -> void:
 	if burst.is_empty() or burst.get("weak", false):
@@ -471,9 +472,9 @@ func locate() -> void:
 		# Both LIGO sites first, then the third.
 		var pair := loud.filter(func(k): return k.det != "V1")
 		if pair.size() < 2: pair = loud
-		x.two = GwSky.locate(pair, jd, 2.0, 400, s)
+		x.two = GwSky.locate(pair, jd, 1.0, 400, s)
 		var rest := quiet + loud.filter(func(k): return not pair.has(k))
-		x.three = KnSky.locate(pair, rest, x.two, jd, 4, 200, s) if not x.two.pix.is_empty() else x.two
+		x.three = KnSky.locate(pair, rest, x.two, jd, 2, 200, s) if not x.two.pix.is_empty() else x.two
 		for k: String in ["two", "three"]: x[k + "_img"] = GwSkyMap.paint(GwSky.grid(x[k]), PI),
 	func(x):
 		if x.three.pix.is_empty():
@@ -484,7 +485,7 @@ func locate() -> void:
 			maps[k + "_img"] = ImageTexture.create_from_image(x[k + "_img"])
 		far = GwSky.quantiles(x.three.dist, [0.05, 0.16, 0.5, 0.84, 0.95])
 		measure("area", x.three.a90, 0.0)
-		measure("dist", far[2], 0.5 * (far[4] - far[0]))
+		measure("dist", far[2], [far[2] - far[0], far[4] - far[2]])
 		note("The two LIGO sites leave %d square degrees. Virgo's near silence cuts that to %d, about %d million light years away." % [roundi(x.two.a90), roundi(x.three.a90), roundi(far[2] * 3.2616)], "good")
 		if maps.has("gamma"): _combine()
 		_delay()
@@ -790,7 +791,8 @@ func _hubble() -> void:
 		if h0.is_empty(): return
 		h0.v = v
 		h0.d = GwSky.quantiles(x.dist, [0.16, 0.5, 0.84])
-		measure("h0", h0.h0, 0.5 * (h0.hi - h0.lo)))
+		h0.host = host
+		measure("h0", h0.h0, [h0.h0 - h0.lo, h0.hi - h0.h0]))
 
 # WHAT TO DO NEXT, AND WHAT CAME OUT
 
@@ -805,7 +807,7 @@ func hint() -> String:
 	if gates.L1.is_empty() and mc.is_empty(): return "Livingston has a glitch a second before the merger. Go there, click on it in the spectrogram and cut it out, not too wide."
 	if mc.is_empty(): return "Open Chirp: lay the curve along the track with the slider, then search that range of chirp masses."
 	if maps.is_empty() or not maps.has("three"): return "The arrival times do not agree on a direction. Look at Livingston's data again: too narrow a cut leaves glitch, too wide a one takes the signal."
-	if hunt.frames.is_empty() and hunt.plan.is_empty(): return "Go to the Swope telescope and choose what to photograph. The search area is low in the west at dusk and gone two hours later."
+	if hunt.frames.is_empty() and hunt.plan.is_empty(): return "Go to the Swope telescope and choose what to photograph. The search area stands in the west at dusk and is too low some three hours later."
 	if found.is_empty():
 		if hunt.frames.is_empty(): return "Let the clock run to dusk. Each field costs about two and a half minutes."
 		if searched().any(func(f): return not f.seen): return "Go through the new pictures. Look for a star in the difference that the old picture lacks, as wide as the other stars."
@@ -829,11 +831,11 @@ func results() -> Array:
 		{"key": "mc", "label": "Chirp mass", "unit": "M☉", "published": KnStrain.MC, "sigma": 0.0001, "digits": 4, "source": "Abbott et al. 2019 (in the detectors' frame)", "tip": "As it reaches the Earth, stretched by 1% by the expansion of the Universe. Abbott et al. 2019."},
 		{"key": "delay", "label": "Gamma rays after the wave", "unit": "s", "published": 1.74, "sigma": 0.05, "digits": 2, "source": "Abbott et al. 2017, ApJ 848 L13", "tip": "From the merger to the start of the burst. Over 130 million years, it holds the two speeds equal to a few parts in 10¹⁵."},
 		{"key": "area", "label": "Sky area, 90%", "unit": "deg²", "published": 31.0, "sigma": 0.0, "digits": 0, "source": "LIGO and Virgo, GCN 21513", "tip": "The rapid map with three detectors. With the two LIGO sites alone it was 190."},
-		{"key": "dist", "label": "Distance, 90% range", "unit": "Mpc", "published": 40.0, "sigma": [14.0, 8.0], "digits": 0, "source": "Abbott et al. 2017, PRL 119, 161101", "tip": "From the wave's strength alone. A pair seen edge-on and near looks like one seen face-on and far."},
+		{"key": "dist", "label": "Distance, 90% range", "unit": "Mpc", "published": 40.0, "sigma": [14.0, 8.0], "digits": 0, "source": "Abbott et al. 2017, PRL 119, 161101", "level": 1.645, "tip": "From the wave's strength alone. A pair seen edge-on and near looks like one seen face-on and far."},
 		{"key": "host", "label": "New star, from its galaxy's middle", "unit": "″", "published": 10.31, "sigma": 0.01, "digits": 1, "source": "Levan et al. 2017", "tip": "Measured with Hubble."},
-		{"key": "speed", "label": "Speed of the debris, day %.1f" % t, "unit": "c", "published": v[0], "sigma": v[1], "digits": 2, "source": v[2], "tip": "Radius of the glowing surface over the time since the merger: a published blackbody fit of about the same day (%s)." % v[2]},
+		{"key": "speed", "label": "Speed of the debris, day %.1f" % t, "unit": "c", "published": v[0], "sigma": v[1], "digits": 2, "source": v[2], "tip": "Radius of the glowing surface over the time since the merger: a published blackbody fit of about the same day (%s). Published fits differ by a tenth or two among themselves: they find different temperatures for the same light." % v[2]},
 		{"key": "mass", "label": "Mass thrown out", "unit": "M☉", "published": 0.078, "sigma": 0.02, "digits": 3, "source": "Villar et al. 2017 (other models 0.03–0.08)", "tip": "Three shells of radioactive debris with one mass scale. Other models of the same light give 0.03 to 0.08; the ± is an estimate of that."},
-		{"key": "h0", "label": "Hubble constant", "unit": "km/s/Mpc", "published": 70.0, "sigma": [8.0, 12.0], "digits": 0, "source": "Abbott et al. 2017, Nature 551, 85", "tip": "The galaxy group's published speed over the wave's distance."},
+		{"key": "h0", "label": "Hubble constant", "unit": "km/s/Mpc", "published": 70.0, "sigma": [8.0, 12.0], "digits": 0, "source": "Abbott et al. 2017, Nature 551, 85", "tip": "The galaxy group's published speed over the wave's distance: the likeliest value and the narrowest 68 %, as published. This pair's orbit is tilted, and the likeliest value supposes less tilt, so most runs come out near 66 for the 74 put in; the range covers it."},
 	]
 
 ## The published radius nearest `t` days over the time since the merger: [c, σ, source].

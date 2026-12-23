@@ -23,7 +23,7 @@ const V_CORE := 3.5e8
 ## The cut's axes: across it, up it, and out of it towards the first view.
 static var FACE := Basis(Vector3.UP, 1.55) * Basis(Vector3.RIGHT, -0.14)
 ## This view's axes on the orrery's sky: west, north, and towards the Earth, so that from
-## there the ring stands before the stars that are really behind it.
+## there the ring stands before the stars seen past it (which are the Milky Way's, and nearer).
 static var SKY := _sky_axes()
 
 var zoom := 12.6

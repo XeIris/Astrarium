@@ -21,6 +21,7 @@ const AS := PI / 648000.0
 const SEEING := 1.05
 ## How far a night's zero point may be off, mag.
 const CALIBRATION := 0.015
+const MASKED := 1e6          # the noise given to a pixel that says nothing, electrons
 const REF_JD := 2457935.5    # 1 July 2017, long before
 const REF_SEEING := 0.9
 const REF_EXPOSURE := 1500.0
@@ -225,6 +226,13 @@ static func cutout(f: Dictionary, c: DVec3, w := 160) -> Dictionary:
 		clean[i] = a.e[i] - sky_a
 		diff[i] = clean[i] - ref[i]
 		noise[i] = sqrt(maxf(a.e[i], 1.0) + a.read * a.read + share * share * (maxf(b.e[i], 1.0) + b.read * b.read) * spread_)
+	# A star that fills its pixels spills down its column, which the old picture does not show: masked, as surveys do.
+	for i in n:
+		if a.e[i] < 0.95 * a.full: continue
+		for j in range(maxi(i / w - 2, 0), mini(i / w + 3, w)):
+			for k in range(maxi(i % w - 2, 0), mini(i % w + 3, w)):
+				diff[j * w + k] = 0.0
+				noise[j * w + k] = MASKED
 	return {"mid": _middle(ref, w), "new": clean, "ref": ref, "diff": diff, "noise": noise, "fwhm": a.fwhm / PIXEL, "w": w, "filter": f.filter, "c": c, "frame": f,
 		"gain": a.transmission * f.exposure, "sky": sky_a}
 

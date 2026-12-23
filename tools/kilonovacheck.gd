@@ -93,8 +93,8 @@ func gamma() -> void:
 		var f := Gbm.fit_pulse(c, 1.3, 2.9, s, 24)
 		starts.append(f.start)
 		errs.append(f.sigma)
-		if not g.trigger(-20.0, 20.0, "50-300", 0.256, 4.5).is_empty(): fired += 1
-		check(g.trigger(-60.0, -2.0, "50-300", 0.256, 5.5).is_empty(), "nothing triggers before it (seed %d)" % s)
+		if not g.first(-20.0, 20.0, "50-300", Gbm.WINDOWS, 4.5).is_empty(): fired += 1
+		check(g.first(-60.0, -2.0, "50-300", Gbm.WINDOWS, 5.5).is_empty(), "nothing triggers before it (seed %d)" % s)
 		if s < seeds:
 			var none := Gbm.fit_pulse(g.around(["n6", "n8", "n11"], "50-300", 1.3, 2.9), 1.3, 2.9, s, 4)
 			check(none.sure < 5.0, "detectors that look away do not show it: %.1f" % none.sure)
@@ -105,7 +105,7 @@ func gamma() -> void:
 	var se := stats(errs)
 	print("  burst starts %.3f ± %.3f s (own errors %.3f), triggers in %d of %d, 90%% areas %s" % [st[0], st[1], se[0], fired, n, far.map(func(a): return roundi(a))])
 	near(st[0], 1.735, 0.03 + 3.0 * maxf(st[1], se[0]) / sqrt(n), "the burst's start is not biased")
-	check(fired * 3 >= n, "the flight trigger fires about as often as it barely did")
+	check(fired * 10 >= n * 7, "the flight trigger mostly fires: %d of %d" % [fired, n])
 	for a: float in far: check(a > 500.0 and a < 6000.0, "a wide patch: %d deg²" % a)
 
 # THE WAVE
@@ -143,8 +143,8 @@ func wave() -> void:
 		var k := KnStrain.arrivals(p, r.best, 0.017)
 		check(not k[0].quiet and not k[1].quiet and k[2].snr < 6.0, "two hear it and Virgo hardly: %.1f %.1f %.1f" % [k[0].snr, k[1].snr, k[2].snr])
 		near(k[0].t - k[1].t, w.truth.response.H1.delay - w.truth.response.L1.delay, 0.0008, "the delay between the sites")
-		var two := GwSky.locate([k[0], k[1]], jd, 2.0, 300, s)
-		var three := KnSky.locate([k[0], k[1]], [k[2]], two, jd, 4, 140, s)
+		var two := GwSky.locate([k[0], k[1]], jd, 1.0, 300, s)
+		var three := KnSky.locate([k[0], k[1]], [k[2]], two, jd, 2, 140, s)
 		a2.append(two.a90)
 		a3.append(three.a90)
 		level.append(GwSky.level(GwSky.grid(three), deg_to_rad(KnData.HOST_RA), deg_to_rad(KnData.HOST_DEC)))

@@ -243,7 +243,7 @@ static func ring(e: PackedFloat64Array, n: int, px: float) -> Dictionary:
 		"asym": way.length(), "sa": sqrt(sa), "fc": fc, "sfc": sqrt(maxf(insq - inner * inner, 0.0)) / maxf(on, 1e-30), "east": east, "north": north, "radii": rad, "bright": bright}
 
 ## The papers' made-up sources for trying a pipeline out, `flux` Jy in all (paper IV section 5).
-static func test_image(kind: String, n := 128, px := 1.0, flux := 0.6) -> PackedFloat64Array:
+static func test_image(kind: String, n := 128, px := 1.0, flux := 0.6, radius := 22.0) -> PackedFloat64Array:
 	var e := PackedFloat64Array(); e.resize(n * n)
 	var sum := 0.0
 	for j in n:
@@ -253,7 +253,7 @@ static func test_image(kind: String, n := 128, px := 1.0, flux := 0.6) -> Packed
 			var r := sqrt(x * x + y * y)
 			var f := 0.0
 			match kind:
-				"ring": f = exp(-pow(r - 22.0, 2.0) / 18.0)
+				"ring": f = exp(-pow(r - radius, 2.0) / 18.0)
 				"crescent": f = exp(-pow(r - 22.0, 2.0) / 18.0) * (1.0 - 0.5 * y / maxf(r, 1e-6))
 				"disc": f = 1.0 / (1.0 + exp((r - 35.0) / 1.5))
 				_:

@@ -128,7 +128,8 @@ func advance(t0: float, t1: float) -> void:
 		events.deck_dirty()
 	if not survey.hubble.is_empty() and not survey.hubble.has("e"):
 		survey.take_hubble()
-		note("Hubble's Faint Object Camera has photographed the ring round the supernova.", "event")
+		log.append({"t": SnSurvey.HUBBLE_DAY * DAY, "text": "Hubble's Faint Object Camera has photographed the ring round the supernova.", "kind": "event"})
+		events.deck_dirty()
 
 func _close(at: float) -> void:
 	var p: AstroPlate = shutter.plate
@@ -182,7 +183,7 @@ func timeline() -> Dictionary:
 		{"t": CIRCULAR, "label": "Circular", "tip": "IAU Circular 4316 tells everyone", "hidden": true},
 		{"t": 84.5 * DAY, "label": "Maximum", "tip": "Brightest, near V 3", "hidden": true},
 		{"t": 80.0 * DAY, "label": "", "tip": "The near side of a ring of gas lights up", "hidden": true},
-		{"t": SnSurvey.HUBBLE_DAY * DAY, "label": "Hubble", "tip": "The Faint Object Camera's picture, 23 August 1990", "hidden": true},
+		{"t": SnSurvey.HUBBLE_DAY * DAY, "label": "Hubble", "tip": "The Faint Object Camera's picture, 23–24 August 1990", "hidden": true},
 	]
 	if reported.has("imb") or reported.has("kii"): m.push_front({"t": 0.0, "label": "Neutrinos", "tip": "The burst: 07:35:41 UTC"})
 	return {"t0": OPEN, "t1": END, "segments": [[OPEN, 14400.0, 1.1], [14400.0, 2.0 * DAY, 1.3], [2.0 * DAY, 30.0 * DAY, 0.7], [30.0 * DAY, 500.0 * DAY, 2.0], [500.0 * DAY, END, 1.2]], "marks": m}
@@ -296,7 +297,7 @@ func weigh() -> void:
 		return
 	_job("fitting", func(b):
 		b.fit = NeutrinoFit.fit(ev)
-		b.mass = NeutrinoFit.mass_limit(ev),
+		b.mass = NeutrinoFit.mass_limit(ev, b.fit.get("t", 3.9)),
 		func(b):
 			fit = b.fit
 			mass = b.mass
@@ -584,7 +585,7 @@ func results() -> Array:
 		{"key": "imb_time", "label": "Burst past 07:35 there", "unit": "s", "published": 41.374, "sigma": 0.05, "source": "Bratton et al. 1988, clock good to 50 ms", "digits": 2},
 		{"key": "temp", "label": "Antineutrino temperature", "unit": "MeV", "published": 3.9, "sigma": [0.3, 0.5], "source": "Vissani 2015", "digits": 1},
 		{"key": "energy", "label": "Energy in them", "unit": "×10⁵² erg", "published": 4.8, "sigma": [1.0, 2.3], "source": "Vissani 2015, at 50 kpc; six kinds of neutrino carry about six times this", "digits": 1},
-		{"key": "mass", "label": "Neutrino mass, at most", "unit": "eV", "published": 5.7, "sigma": 0.0, "source": "Loredo & Lamb 2002, 95 %", "digits": 1},
+		{"key": "mass", "label": "Neutrino mass, at most", "unit": "eV", "published": 5.7, "sigma": 0.0, "source": "Loredo & Lamb 2002, 95 %", "digits": 1, "tip": "Loredo & Lamb 2002, 95 %. They also weighed how likely each event was to be background, which tightens it"},
 		{"key": "plate_b", "label": "Plate magnitude (B)", "unit": "", "published": b, "sigma": 0.15, "source": "The published light curve at your plate's time (Shelton 1993 had 5.0)", "digits": 2},
 		{"key": "peak_v", "label": "Brightest, V", "unit": "", "published": 2.96, "sigma": 0.03, "source": "SAAO: Catchpole et al. 1987", "digits": 2},
 		{"key": "half", "label": "Half-life in the tail", "unit": "d", "published": 77.2, "sigma": 0.0, "source": "Cobalt-56 in the laboratory: 77.2 days", "digits": 1},

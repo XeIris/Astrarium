@@ -119,7 +119,7 @@ func _build_watch() -> void:
 	p.range_x(-60.0, 0.0).range_y(4.0, 2100.0, true)
 	button(c[1], "Toggle", "Hold this one", func():
 		_hold = not _hold, "Stop at the trigger on show")
-	note(c[1], "Every dot is a light sensor; size and colour are the light it caught. A muon from the sky lights hundreds. A positron of a few MeV lights a few dozen, in a ring." if r.det_now() == "kii" else "Every dot is a light sensor; size and colour are the light it caught. The dark patch is the quarter whose power supply had failed that week.")
+	note(c[1], "Every dot is a light sensor; size and colour are the light it caught. A muon from the sky lights hundreds. A positron of a few MeV lights a few dozen, in a ring." if r.det_now() == "kii" else "Every dot is a light sensor; size and colour are the light it caught. The dark patch is the quarter whose power supply had failed that week; which quarter it was is a guess.")
 	note(c[1], "The rates are published; the muons and the radioactivity are drawn fresh each run.")
 
 func _event_text(i: int) -> String:
@@ -305,7 +305,7 @@ func _build_weigh() -> void:
 		_shown.erase("late")
 		sync(), "f_try")
 	put("f_try", "%.1f eV" % r.mass_try)
-	_plot(c[1], "mass", "How badly each mass fits", 0.45, "mass (eV)", "−2 Δ ln L").range_x(0.0, 20.0).range_y(0.0, 14.0)
+	_plot(c[1], "mass", "How likely each mass is", 0.45, "mass (eV)", "probability per eV").range_x(0.0, 20.0).range_y(0.0, 0.25)
 	note(c[1], "After 168,000 years on the road a neutrino of 10 eV and 10 MeV would be 2.6 s behind light. The limit assumes a source that starts at once and dies away.")
 
 func _sync_weigh() -> void:
@@ -319,7 +319,7 @@ func _sync_weigh() -> void:
 		put("f_all", "%.1f × 10⁵³ erg" % (f.e * 0.6))
 		put("f_m", "%.1f eV" % r.mass.limit if r.mass.has("limit") and not is_nan(r.mass.limit) else "too few events")
 		(_plots.temp as EventPlot).show_items([{"kind": "hline", "at": -0.5, "col": Color(1, 1, 1, 0.3), "label": "1σ"}, {"kind": "line", "pts": f.curve}, {"kind": "vline", "at": f.t, "col": EventPlot.AMBER}])
-		if r.mass.has("curve"): (_plots.mass as EventPlot).show_items([{"kind": "hline", "at": 2.71, "col": Color(1, 1, 1, 0.3), "label": "95 %"}, {"kind": "line", "pts": r.mass.curve}])
+		if r.mass.has("curve"): (_plots.mass as EventPlot).show_items([{"kind": "vline", "at": r.mass.limit, "col": Color(1, 1, 1, 0.3), "label": "95 % below"}, {"kind": "line", "pts": r.mass.curve}])
 	if not r.luck.is_empty() and not is_same(_shown.get("luck"), r.luck):
 		_shown.luck = r.luck
 		var st := 0.0; var s2 := 0.0; var lo := 99; var hi := 0
@@ -535,7 +535,7 @@ func _build_light() -> void:
 	var b := Hud.hbox(c[1], 6.0, 0.0, 8.0)
 	button(b, "Toggle", "Measure the maximum", func(): r.take_peak(), "A parabola through the brightest month")
 	head(c[1], "The fading tail")
-	facts(c[1], [["l_win", "Chosen days"], ["l_rms", "Scatter about the line"], ["l_half", "Halves every"], ["l_ni", "Nickel made", "The tail's light is the decay of cobalt-56, which came from nickel-56; its brightness says how much there was"]])
+	facts(c[1], [["l_win", "Chosen days"], ["l_rms", "Scatter about the line"], ["l_half", "Halves every", "Cobalt-56 halves every 77.2 days. V is one colour and not all the light, so its own slope comes to 77 to 79 days by the months chosen"], ["l_ni", "Nickel made", "The tail's light is the decay of cobalt-56, which came from nickel-56; its brightness says how much there was"]])
 	button(c[1], "Primary", "Take this half-life", func(): r.take_tail(), "Keep the line through the chosen days")
 	HudStack.m(note(c[1], "Drag across the part that falls in a straight line. The points scatter about the published light curve by a night's real errors. Weather is drawn from each month's usual share of clear nights."), 10.0, 6.0)
 
@@ -617,7 +617,7 @@ func _sync_ring() -> void:
 	var foc := []
 	var im: Image = r.survey.hubble.get("image")
 	if im != null: foc.append({"kind": "image", "tex": _texture("foc", im), "rect": Rect2(-1.792, -1.792, 3.584, 3.584)})
-	else: foc.append({"kind": "text", "at": Vector2(0, 0), "text": "Hubble takes this picture on 23 August 1990", "align": 1, "col": HudTheme.TEXT_DIM})
+	else: foc.append({"kind": "text", "at": Vector2(0, 0), "text": "Hubble takes this picture on 23–24 August 1990", "align": 1, "col": HudTheme.TEXT_DIM})
 	foc.append({"kind": "points", "pts": r.ring_pts, "col": EventPlot.RED, "w": 2.6})
 	var e := r.oval
 	if not e.is_empty():
@@ -632,5 +632,5 @@ func _sync_ring() -> void:
 	else:
 		for k in ["r_a", "r_b", "r_t"]: put(k, "—")
 	put("r_d", "%.1f ± %.1f kpc" % [r.measured.distance.value, r.measured.distance.sigma] if r.measured.has("distance") else "—")
-	put("r_note", "Click five or more places on the ring; each click finds the bright ridge near it. Radius in light days over radius on the sky gives the distance, with nothing else to calibrate. The picture is simulated from the published ring, the two stars beside it and the flawed mirror's blur." if im != null else "")
+	put("r_note", "Click five or more places on the ring; each click finds the bright ridge near it. Radius in light days over radius on the sky gives the distance, with nothing else to calibrate. The picture is simulated from the published ring, the stars beside it and the flawed mirror's blur." if im != null else "")
 	(_plots.foc as EventPlot).show_items(foc)

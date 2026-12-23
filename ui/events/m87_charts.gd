@@ -87,7 +87,7 @@ class Globe extends HudCanvas:
 		dots.clear()
 		for k: String in EhtArray.ORDER:
 			var p := EhtArray.seen(EhtArray.geocentric(k), e, s)
-			dots.append({"at": Vector2(-p[0], -p[1]) / 6378137.0, "front": p[2] > 0.0, "on": on[k].on, "ok": on[k].ok, "name": EhtArray.STATIONS[k].name, "key": k})
+			dots.append({"at": Vector2(p[0], -p[1]) / 6378137.0, "front": p[2] > 0.0, "on": on[k].on, "ok": on[k].ok, "name": EhtArray.STATIONS[k].name, "key": k})
 		_over.queue_redraw()
 
 	## The Sun's direction in Earth-fixed axes, to a degree: it only shades the globe.

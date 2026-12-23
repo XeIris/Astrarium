@@ -63,7 +63,7 @@ centre, 09:50:45.408 UTC. Nothing the player reads comes from this list: each nu
 |---|---|---|
 | Delay by overlay | Best correlation of the band-passed, whitened traces, one turned over | noise from the slope of the traces, plus 0.29 rad of phase (below) |
 | Template | Matched filter, Allen's χ² in 8 bands, SNR marked down as in Usman et al. 2016 | |
-| Masses, spin | 195 templates on a grid, then 420 drawn where they did well, weighted by exp(SNR²/2) and a prior flat in the two masses; common spin within about ±0.5 | the weighted scatter |
+| Masses, spin | 195 templates on a grid, then 420 drawn where they did well and 420 more where those did, weighted by exp(SNR²/2), a prior flat in the two masses and the volume each could be heard in; common spin within about ±0.5 | half of the middle 68% round the median |
 | Chance | Slides of 0.1 s; pairs within 15 ms | counts: 1/(1 + n) of the time slid |
 | Sky, distance | The two sites' times, phases and SNRs against every direction, tilt and polarisation, prior ∝ distance² | 16% to 84% of the draws |
 | Source masses | Divided by 1 + z of the distance found (H₀ 67.9, Ωm 0.3065) | both added in quadrature |
@@ -72,6 +72,13 @@ centre, 09:50:45.408 UTC. Nothing the player reads comes from this list: each nu
 source they miss by 0.287 rad, and without any noise the overlay gives 7.29 ms where the true delay is 6.98 ms. Over
 sources with such a delay, weighted by how far they are seen, 69% lie within 0.29 rad: the overlay's quoted error holds that
 much. The matched filter fits each site's phase and has no such error, so its delay replaces the overlay's.
+
+**The weights.** A pair that can be heard to a distance r had r³ more room to be in, and its distance is known no
+better than its SNR ρ allows: together r³/ρ⁴. An answer that runs off the masses tried asks for another scan, on a wider grid.
+
+**One noise in thirty misleads.** With 64 s of noise and all the band, 40 seeds give 30.4 ± 0.6 M☉ with quoted
+errors of 0.66, a pull of −0.1 ± 0.9. Seed 102 of `gwcheck only=weighing` is the exception: its noise truly fits a lighter,
+spinning pair better, by a factor above e⁶, and no weighing can know.
 
 **False alarms.** T of coincident data slid in steps of 0.1 s stands for T²/0.1 of noise: 10 minutes for 42 days, an hour
 for 4 years. The published 203,000 years came from 16 days and a bank of some 250,000 templates; the player's
@@ -82,19 +89,21 @@ of the errors the run quotes, and what was put in.
 
 | | Recovered | Own error | Put in |
 |---|---|---|---|
-| Delay, matched filter (ms) | 6.99 ± 0.21 | 0.24 | 6.98 |
+| Delay, matched filter (ms) | 7.00 ± 0.21 | 0.24 | 6.98 |
 | Delay, overlay (ms) | 7.30 ± 0.13 | 0.36 | 7.29 (method) |
 | Network SNR | 23.4 ± 1.1 | 1.0 | 24.2 |
-| Chirp mass as received (M☉) | 29.8 ± 2.1 | 1.6 | 30.5 |
-| Final spin | 0.647 ± 0.055 | 0.048 | 0.681 |
-| Heavier, lighter (M☉) | 38.1 ± 2.3, 26.4 ± 3.2 | 3.4, 3.7 | 35.4, 28.8 |
-| Final mass (M☉) | 61.6 ± 2.8 | 2.8 | 61.1 |
-| Radiated (M☉c²) | 2.8 ± 0.4 | 0.3 | 3.0 |
-| Distance (Mpc) | 438 ± 59 | 116 | 470 |
+| Chirp mass as received (M☉) | 30.2 ± 2.0 | 1.5 | 30.5 |
+| Final spin | 0.664 ± 0.047 | 0.042 | 0.681 |
+| Heavier, lighter (M☉) | 38.1 ± 2.7, 27.2 ± 3.4 | 3.2, 3.6 | 35.4, 28.8 |
+| Final mass (M☉) | 62.1 ± 2.9 | 2.7 | 61.1 |
+| Radiated (M☉c²) | 3.0 ± 0.4 | 0.3 | 3.0 |
+| Distance (Mpc) | 435 ± 65 | 115 | 470 |
 
-The mean spin is 2.4 standard errors low, and the masses lean apart. These are averages over what the data allow, and
-the true mass ratio, 0.81, is near the end of its range at 1: more of the allowed range lies below it than above. The SNR is 2 to 3% low because the noise is
-measured, not known.
+The chirp mass and spin come out within 1.5 standard errors of what was put in. The masses still lean apart: the
+true ratio, 0.81, is near the end of its range at 1, so more of what the data allow lies below it than above. The SNR
+is 3% low, because the band starts at 35 Hz and the noise is measured, not known. The sky map's 90% area averages 290 deg²,
+half the 610 deg² first published. That figure allowed 10% and 10° of calibration error in the sites' strain; with the
+better calibration of the run's end it was 230 deg², and with none 150 ([arXiv:1304.0670](https://arxiv.org/abs/1304.0670)). Ours assumes none.
 
 ## The source and the mirror
 
@@ -105,14 +114,15 @@ illustrative ([lensing](lensing.md)). The merged hole's wobble is not drawn. The
 **Illustrative**: the sheet, whose height is the plus polarisation in the orbit's plane times the distance, 15 times too
 tall, each point delayed by the light's travel and faded out near the holes, where there is no wave yet.
 
-The mirror view moves Livingston's end mirror by half the arm's change, about 2 × 10¹⁵ times too large. The noise, far
+The mirror view moves one end mirror of Livingston's by its share of the difference between the arms, about 2 × 10¹⁵ times too
+large. The wave came so that 88% of the difference was in that arm and 12% in the other. The noise, far
 larger than the wave at low frequencies, is left out.
 
 ## Free play
 
 `GwInstruments` puts LIGO Hanford, LIGO Livingston and Virgo on the Observatory's desk for the first two observing runs
 (12 September 2015 to 19 January 2016; 30 November 2016 to 25 August 2017, Virgo from 1 August). GW150914 and GW170817 are
-there at their times (GW170817 without Livingston's glitch); the runs' other events are not. With *Data as recorded* a small bank
+there at their times (GW170817 without Livingston's glitch); the runs' other events are not. With *The observing runs* the strain is made for the run, not LIGO's own recording, and a small bank
 of black-hole templates closes in on the loudest, plus one neutron-star template. With *Add a test binary* the search uses the
 binary's own waveform, so it does as well as any search could. Heard means two sites past SNR 5 and 10 together: the
 desk's own rule. Both detectors are taken to be observing all the time.

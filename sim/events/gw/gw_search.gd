@@ -122,7 +122,7 @@ static func coincident(pa: Dictionary, ma: Dictionary, pb: Dictionary, mb: Dicti
 
 # MASSES
 
-## SNR of one template against prepared stretches: {mc, q, chi, net, snr: [per stretch]}; the stretches
+## SNR of one template against prepared stretches: {mc, q, chi, net, snr: [per stretch], reach (its SNR at 1 Mpc)}; the stretches
 ## must agree on the time to WINDOW.
 static func try_template(preps: Array, mc: float, q: float, chi: float, t0: float, t1: float) -> Dictionary:
 	var m := GwWaveform.masses(mc, q)
@@ -131,8 +131,10 @@ static func try_template(preps: Array, mc: float, q: float, chi: float, t0: floa
 	var h := w.tilde(p0.df, int(p0.k1) + 1, 1.0, 0.0, maxf(p0.k0 * p0.df, 15.0))
 	var e := []
 	var dt := 0.0
+	var reach := 0.0
 	for p: Dictionary in preps:
 		var r := filter_with(p, h)
+		reach += r.sigma * r.sigma
 		dt = r.dt
 		var pw := PackedFloat64Array()
 		var i0 := clampi(int((t0 - p.t0 - WINDOW) / dt), 0, r.re.size() - 1)
@@ -159,7 +161,7 @@ static func try_template(preps: Array, mc: float, q: float, chi: float, t0: floa
 			if a + b > best:
 				best = a + b
 				snr = [sqrt(a), sqrt(b)]
-	return {"mc": mc, "q": q, "chi": chi, "net": sqrt(best), "snr": snr}
+	return {"mc": mc, "q": q, "chi": chi, "net": sqrt(best), "snr": snr, "reach": sqrt(reach)}
 
 static func _argmax(x: PackedFloat64Array, a: int, b: int) -> int:
 	var at := clampi(a, 0, x.size() - 1)
@@ -174,15 +176,15 @@ static func _crest(x: PackedFloat64Array, i: int) -> float:
 
 ## Up to `count` more templates drawn where `tried` did well, so that weigh() does not hang on a
 ## grid's few good nodes: [{mc, q, chi, w}], w the inverse of the density they were drawn with. `step` is [mc, q, chi],
-## the grid's spacing. Try them with try_template() and keep their w.
-static func around(tried: Array, step: Array, count: int, seed: int) -> Array:
+## the grid's spacing. Try them with try_template() and keep their w. `sharp` is the share of ln likelihood they follow.
+static func around(tried: Array, step: Array, count: int, seed: int, sharp := 0.4) -> Array:
 	var top := 0.0
 	for t: Dictionary in tried: top = maxf(top, t.net)
 	# Flattened likelihood: the draw should be wider than the answer.
 	var nodes := []
 	var sum := 0.0
 	for t: Dictionary in tried:
-		var l: float = 0.2 * (t.net * t.net - top * top)
+		var l: float = 0.5 * sharp * (t.net * t.net - top * top)
 		if l < -9.0: continue
 		sum += exp(l)
 		nodes.append([t, exp(l), sum])
@@ -205,9 +207,10 @@ static func around(tried: Array, step: Array, count: int, seed: int) -> Array:
 		out.append(c)
 	return out
 
-## What a set of tried templates says of the source (a regular grid's, or those of around()): means and standard deviations weighted by
-## exp(SNR²/2) and a prior flat in the two masses (and in the common spin tried). {best, mc, q, m1, m2, total, final,
-## spin, share (radiated), chi: [mean, σ], edge: whether the answer runs off the chirp masses tried}.
+## What a set of tried templates says of the source (a regular grid's, or those of around()): medians, with half of the middle
+## 68 % as σ, weighted by exp(SNR²/2) and a prior flat in the two masses, in the common spin tried and in volume: a source heard
+## farther off had more room to be in, which comes to reach³/SNR⁴. {best, mc, q, m1, m2, total, final, spin, share
+## (radiated), chi: [median, σ], count (templates that carry it), edge: whether the answer runs off the chirp masses tried}.
 static func weigh(tried: Array) -> Dictionary:
 	if tried.is_empty(): return {}
 	var top: Dictionary = tried[0]
@@ -215,7 +218,7 @@ static func weigh(tried: Array) -> Dictionary:
 		if t.net > top.net: top = t
 	var keys := ["mc", "q", "m1", "m2", "total", "final", "spin", "share", "chi"]
 	var sum := {}
-	for k: String in keys: sum[k] = [0.0, 0.0]
+	for k: String in keys: sum[k] = []
 	var all := 0.0
 	var sq := 0.0
 	var lo := INF
@@ -228,7 +231,7 @@ static func weigh(tried: Array) -> Dictionary:
 		var l: float = 0.5 * (t.net * t.net - top.net * top.net)
 		if l < -20.0: continue
 		var m := GwWaveform.masses(t.mc, t.q)
-		var w: float = exp(l) * m[0] * m[0] / t.mc * t.get("w", 1.0)
+		var w: float = exp(l) * m[0] * m[0] / t.mc * t.get("w", 1.0) * pow(t.reach / top.reach, 3.0) * pow(top.net / t.net, 4.0)
 		var e: float = m[0] * m[1] / pow(m[0] + m[1], 2.0)
 		var share := GwWaveform.radiated_after(e, t.chi, t.chi)
 		var v := {"mc": t.mc, "q": t.q, "m1": m[0], "m2": m[1], "total": m[0] + m[1], "final": (m[0] + m[1]) * (1.0 - share),
@@ -236,16 +239,31 @@ static func weigh(tried: Array) -> Dictionary:
 		all += w
 		sq += w * w
 		if t.mc <= lo * 1.0001 or t.mc >= hi * 0.9999: rim += w
-		for k: String in keys:
-			sum[k][0] += w * v[k]
-			sum[k][1] += w * v[k] * v[k]
+		for k: String in keys: sum[k].append([v[k], w])
 	# How many of them carry the answer: few means the mean itself is a rough draw.
 	var out := {"best": top, "count": all * all / maxf(sq, 1e-300)}
 	for k: String in keys:
-		var mean: float = sum[k][0] / all
-		out[k] = [mean, sqrt(maxf(sum[k][1] / all - mean * mean, 0.0))]
+		var q := _quantiles(sum[k], all, [0.16, 0.5, 0.84])
+		out[k] = [q[1], 0.5 * (q[2] - q[0])]
 	# The best can sit well inside while a good part of the probability lies beyond the last column.
 	out.edge = top.mc <= lo * 1.0001 or top.mc >= hi * 0.9999 or rim > 0.03 * all
+	return out
+
+## Values of [[value, weight], …] below which these shares of `total` lie, read between neighbours.
+static func _quantiles(rows: Array, total: float, at: Array) -> Array:
+	rows.sort_custom(func(a, b): return a[0] < b[0])
+	var out := []
+	for q: float in at:
+		var s := 0.0
+		var got: float = rows[-1][0]
+		for i in rows.size():
+			var mid: float = s + 0.5 * rows[i][1]
+			if mid >= q * total:
+				var before: float = s - 0.5 * rows[i - 1][1] if i > 0 else mid
+				got = lerpf(rows[i - 1][0], rows[i][0], (q * total - before) / maxf(mid - before, 1e-300)) if i > 0 else rows[0][0]
+				break
+			s += rows[i][1]
+		out.append(got)
 	return out
 
 # SIGNIFICANCE

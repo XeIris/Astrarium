@@ -413,7 +413,7 @@ func _build_plume() -> void:
 	p.set_mode("pick")
 	p.picked.connect(func(x, y): r.read_plume(-1, Vector2(x, y)))
 	_stepper(c[0], "plume")
-	note(c[1 if wide else 0], "Click the plume's top. The program follows its edge there, takes off the telescope's blur, and turns pixels into kilometres above the clouds.")
+	note(c[1 if wide else 0], "Click the plume's top. The program follows its edge there, takes off the telescope's blur, and turns pixels into kilometres above the clouds. The frames are simulated from published plume heights, so agreement tests the measuring.")
 	var g := Hud.grid(c[1], [1.0, 1.0], 6.0, 0.0, 0.0, 8.0)
 	_shown.rest = button(g, "Toggle", "Read the rest", func(): r.read_all("plume"), "Trace the plume in every other frame of this site")
 	button(g, "Ghost", "Drop this reading", func(): r.drop_plume(r.frame), "Leave this frame out of the fit")
@@ -575,4 +575,4 @@ func _sync_ring() -> void:
 	put("r_lon", "%.1f ± %.1f°" % [r.measured.lon.value, r.measured.lon.sigma] if mine else "—")
 	var text := "Three radii at different times are needed for a speed; %d so far." % total if r.spread.is_empty() else "One speed through %d radii%s." % [r.spread.n, "" if (r.spread.dropped as Array).is_empty() else "; %d far off the line left out" % r.spread.dropped.size()]
 	if not Sl9Data.RING_SITES.has(r.site_key): text += " No ring was ever found at this site; the clear ones are A, E, G, Q1 and R."
-	put("r_note", text)
+	put("r_note", text + " The frames are simulated from the published ring, so agreement tests the measuring.")

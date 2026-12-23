@@ -190,11 +190,16 @@ func site(k: String, t: float) -> Dictionary:
 	var east := Vector3.UP.cross(n).normalized()
 	return {"p": p, "up": n, "east": east, "north": n.cross(east)}
 
+## Whether the planet stands between two points. Stretched until it is a sphere; a little is taken off its radius, so
+## that a point on the clouds does not hide itself.
 static func _hidden(p: Vector3, from: Vector3) -> bool:
-	var d := (p - from).normalized()
-	var b := from.dot(d)
-	var c := from.length_squared() - 0.97
-	return b * b - c > 0.0 and -b - sqrt(maxf(b * b - c, 0.0)) > 0.0 and -b - sqrt(maxf(b * b - c, 0.0)) < from.distance_to(p)
+	var a := Vector3(from.x, from.y / Sl9Data.FLAT_Q, from.z)
+	var to := Vector3(p.x, p.y / Sl9Data.FLAT_Q, p.z)
+	var d := (to - a).normalized()
+	var b := a.dot(d)
+	var c := a.length_squared() - 0.97
+	var near := -b - sqrt(maxf(b * b - c, 0.0))
+	return b * b - c > 0.0 and near > 0.0 and near < a.distance_to(to)
 
 static func _lit(p: Vector3, s: Vector3) -> float:
 	var b := p.dot(s)

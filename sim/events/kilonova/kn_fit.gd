@@ -38,13 +38,15 @@ static func blackbody(pts: Array, mpc: float) -> Dictionary:
 		rs.append([1e14 * pow(10.0, -0.2 * off), 0.4605 / sqrt(w)])
 		chi.append(c)
 		best = minf(best, c)
-	# Means over the likelihood, flat in log T: with two or three bands it is lopsided.
+	# Means over the likelihood, flat in log T: with two or three bands it is lopsided. Where a blackbody fits badly the
+	# errors are widened to match.
+	var k := maxf(best / maxf(pts.size() - 2.0, 1.0), 1.0)
 	var a := 0.0; var x := 0.0; var xx := 0.0; var y := 0.0; var yy := 0.0; var l := 0.0
 	for i in ts.size():
-		var w := exp(-0.5 * (chi[i] - best))
+		var w := exp(-0.5 * (chi[i] - best) / k)
 		var u := log(ts[i])
 		var v := log(rs[i][0])
-		a += w; x += w * u; xx += w * u * u; y += w * v; yy += w * (v * v + pow(rs[i][1], 2.0))
+		a += w; x += w * u; xx += w * u * u; y += w * v; yy += w * (v * v + k * pow(rs[i][1], 2.0))
 		l += w * 4.0 * PI * KnData.SB * pow(rs[i][0], 2.0) * pow(ts[i], 4.0)
 	x /= a; y /= a
 	var tk := exp(x)

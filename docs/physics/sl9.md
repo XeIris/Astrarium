@@ -65,7 +65,10 @@ points; throughputs are derived from the zero points. Hubble's own exposures of 
 in F555W to 300 s in F255W) then come out below a full well. The charge per count is an
 *estimate*, and so is the particle rate inside the South Atlantic Anomaly (150 times the usual).
 The Galileo camera's aperture, pixels and frame time are published; its throughput and noise are
-*estimates*.
+*estimates*. Jupiter at 51° of phase has 0.55 of its full light (Mallama & Hilton 2018, `Marker.planet_v`).
+At 889 nm the gas above a fireball lets a third of its light through: a factor *set* so that N's
+flash is the published 4% of Jupiter's (NASA's caption to the N frames). K, twice as bright in the
+real frames, then comes to 11%.
 
 ## Where the spacecraft were
 
@@ -89,14 +92,17 @@ orbits run on, but the place in them means nothing. The Anomaly is one ellipse *
   and points up to a pixel or two off. The measurement first finds the planet's edge in it.
 - **Plume height**: brightness squared runs straight to zero at a thin ball's edge. The blur's
   share is found on a model edge and taken off. Three heights or more are fitted by a thrown
-  stone's curve, which gives the speed and the impact time.
+  stone's curve, which gives the speed and the impact time. With four or more, one that is far off
+  the others' curve is dropped: about 3 blank frames in 500 give a false plume.
 - **Ring**: the brightness round the core, averaged over azimuth away from the ejecta, has a dip.
   Its radius goes against time with one speed for all sites and a start for each. A reading far
   off the line is dropped. ± 14 m/s a site is added for the clouds beneath, which no number of
   frames averages away.
 - **Flash**: the ratio of Galileo's 292 and 945 nm channels gives a glowing body's temperature,
-  the brightness its size. Both are read at the ultraviolet peak, by which time the model's
-  fireball has cooled to about 7,400 K; the published 8,000 K is "or more", at first light.
+  the brightness its size. The light of five samples round the ultraviolet peak is added up
+  first. The published 8,000 K is "or more", and for G alone.
+- **Impact time from the camera**: half way between the two frames where the light jumps most. What
+  shows before that is the fragment's own trail.
 
 `tools/sl9check.gd` compares these with what was put in, over seeds:
 
@@ -107,7 +113,13 @@ orbits run on, but the place in them means nothing. The Anomaly is one ellipse *
 | Impact time | −4 s | 10 s |
 | Ring speed from five frames (50 rings) | +4 m/s | 18 m/s |
 | Site latitude, longitude | −0.09°, +0.04° | 0.12°, 0.23° |
-| Flash (24 of G) | temperature +140 K, size −0.7 km | 100 K, 0.3 km |
+| Flash (60 of G), against the light it added up | temperature −16 K, size −0.4 km | 64 K, 0.2 km |
+| Impact time from the camera (G, K, N, W) | −1.2 to +0.5 s | nil between seeds |
+
+**A known bias.** The dark streak to the south-east blurs into the core and pulls every site south:
+by 0.07° at Q1 and 0.22° at G. Looking closer in did not cure it, so the latitude's error carries
+0.2° for it. Ring speeds at E come out 34 ± 11 m/s high, because the clouds behind its ring are the
+same in every run.
 
 ## Rules of the game
 
@@ -128,4 +140,7 @@ Jupiter by millions.
 
 The glow of the plume falling back, which was the brightest part in the infrared; the
 atmosphere's chemistry; the moons, and the flashes some observers looked for on them; the
-fragments' own sizes, whose published values run from 300 m to 1 km for G; Hubble's guide stars.
+fragments' own sizes, whose published values run from 300 m to 1 km for G; Hubble's guide stars. At 336 nm
+the crescents come out darker than in Hubble's pictures, and the thin arc seen at 07:51 on 18 July, outside G's ring, is
+not drawn. Jupiter's clouds and Great Red Spot are the December 2000 map's, in every filter; the contrast of its belts in the
+ultraviolet is too strong.

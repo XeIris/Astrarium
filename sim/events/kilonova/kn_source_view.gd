@@ -314,7 +314,7 @@ func _rulers(t: float) -> void:
 
 func _caption(t: float) -> String:
 	if t < 0.0:
-		return "Two neutron stars at a published size and masses, at their true distance apart. The orbit is the waveform's; the tides are computed. Their gravity bends the sky behind them, drawn weaker as they near. Real ones would be almost dark: their glow is raised." + (" At this rate they go round faster than the screen can show." if _fast else "")
+		return "Two neutron stars at a published size and masses, at their true distance apart. The orbit is the waveform's; the tides are computed. Their gravity bends the sky behind them, drawn at less than half its strength. Real ones would be almost dark: their glow is raised." + (" At this rate they go round faster than the screen can show." if _fast else "")
 	if t < 0.06: return "The collision is modelled: nobody saw it, and no telescope could. Whether the remnant fell into a black hole at once or lived for a while is not known."
 	if t < 3000.0: return "The jet's look is illustrative. That it was narrow, nearly as fast as light and pointed 15–30° away from us was measured later by radio telescopes. The view widens with the debris."
 	return "Colours are those of the published model's temperatures, deepened; brightness is evened out. Which part went where is modelled, the knots are illustrative." + (" Most of its light is now infrared, beyond the eye." if t > 4.0 * 86400.0 else "")
@@ -328,8 +328,9 @@ func lens() -> Variant:
 	if _sep <= 0.0: return {"holes": []}
 	var u := Vector3(cos(pair.angle(_was)), 0.0, sin(pair.angle(_was))) * _sep / _unit
 	var m: float = MASSES[0] + MASSES[1]
-	# The lens draws holes, and a hole's shadow grows past a star's 12 km when another is near: weakened there.
-	var k := 10.0 * lerpf(0.5, 1.0, smoothstep(2.2, 9.0, _sep / STAR))
+	# The lens draws holes. A neutron star is wider than the shadow a hole of its mass would have, but the lens lets
+	# the other star push that shadow out from behind it: at this strength it stays hidden.
+	var k := 10.0 * lerpf(0.25, 0.4, smoothstep(2.2, 9.0, _sep / STAR))
 	return {"holes": [{"pos": root.position - u * MASSES[1] / m, "rs": GwSourceView._rs(MASSES[0]) * k, "spin": 0.0}, {"pos": root.position + u * MASSES[0] / m, "rs": GwSourceView._rs(MASSES[1]) * k, "spin": 0.0}],
 		"time": _was, "disc_intensity": 0.0, "disc_temp": 6500.0, "disc_tpeak_phys": 1e5, "disc_outer": 0.0}
 

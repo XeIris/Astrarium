@@ -112,10 +112,14 @@ static func ticks(a: float, b: float, n: int, lg := false) -> Array:
 		if p * k >= raw * 0.999:
 			step = p * k
 			break
-	var i := ceili(lo / step - 1e-6)
-	while i * step <= hi + step * 1e-6:
-		out.append(i * step)
-		i += 1
+	# One label gives no scale: go finer until there are two.
+	for k in [1.0, 0.5, 0.2, 0.1]:
+		out.clear()
+		var i := ceili(lo / (step * k) - 1e-6)
+		while i * step * k <= hi + step * 1e-6:
+			out.append(i * step * k)
+			i += 1
+		if out.size() > 1: break
 	return out
 
 static func plain(v: float) -> String:

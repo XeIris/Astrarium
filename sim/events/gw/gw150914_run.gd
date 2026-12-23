@@ -33,6 +33,7 @@ var live := true
 var traces := {}           # H1, L1 → GwPicture.window(), with `tex`
 var trace_rev := 0
 var minutes := {}          # "H1:<minute>" → PackedFloat64Array for the present filter
+var _part := {}            # keys of `minutes` worked out before their minute was over
 var tail := {}             # the last, unfinished minutes: H1, L1 → {t0, e}
 var monitor_span := 600.0
 var shift := 0.0           # s Hanford's trace is moved earlier over Livingston's
@@ -156,6 +157,7 @@ func _look() -> void:
 func _set_filter(changes: Dictionary) -> void:
 	filt.merge(changes, true)
 	minutes.clear()
+	_part.clear()
 	tail.clear()
 	_tail_t = -INF
 	_look()
@@ -194,7 +196,8 @@ func _monitor() -> void:
 	var want := []
 	for m in range(floori((now - monitor_span) / 60.0), floori(now / 60.0) + 1):
 		for d: String in DETS:
-			if (m + 1) * 60.0 + 2.0 > now or not minutes.has("%s:%d" % [d, m]): want.append([d, m])
+			var k := "%s:%d" % [d, m]
+			if not minutes.has(k) or _part.has(k): want.append([d, m])
 	if want.is_empty(): return
 	var f := filt.duplicate()
 	var dat := data
@@ -202,7 +205,12 @@ func _monitor() -> void:
 		func(out: Array):
 			if f != filt: return
 			for i in out.size():
-				if out[i] != null: minutes["%s:%d" % [want[i][0], want[i][1]]] = out[i]
+				if out[i] == null: continue
+				var k := "%s:%d" % [want[i][0], want[i][1]]
+				minutes[k] = out[i]
+				# Worked out before the minute was over: it must be done again.
+				if (want[i][1] + 1) * 60.0 + 2.0 > now: _part[k] = true
+				else: _part.erase(k)
 			trace_rev += 1)
 
 ## [[t, loudness], …] of a detector's seconds in the monitor's range while it was observing; over hours, the loudest second
@@ -325,8 +333,9 @@ func scan_around() -> bool:
 	var dat := data
 	var mid := at
 	var c := template.duplicate()
-	# Steps that suit the mass: a lighter binary is pinned down more finely.
-	var step := [maxf(c.mc * 0.035, 0.05), STEP[1], STEP[2]]
+	# Steps that suit the mass: a lighter binary is pinned down more finely. An answer that ran off the last grid gets a
+	# wider one: some noise leaves a ridge of masses too long for the first.
+	var step := [maxf(c.mc * (0.055 if scan.get("edge", false) else 0.035), 0.05), STEP[1], STEP[2]]
 	var grid := []
 	for a in 13:
 		for b in 5:
@@ -343,18 +352,21 @@ func _scan_more(preps: Array, got: Array, step: Array, mid: float, dat: GwData, 
 	scanned = got
 	tried.append_array(got)
 	trace_rev += 1
-	var more := GwSearch.around(got, step, 420, seed)
-	jobs.run("scan", more.size(), func(i: int):
-		var r := GwSearch.try_template(preps, more[i].mc, more[i].q, more[i].chi, mid - 0.3, mid + 0.3)
-		r.w = more[i].w
-		return r,
-		func(fine: Array):
-			var edge: bool = GwSearch.weigh(got).edge
+	var edge: bool = GwSearch.weigh(got).edge
+	# Twice: the grid is coarse, and the second draw follows what the first one found.
+	_refine(preps, GwSearch.around(got, step, 420, seed), mid, func(first: Array):
+		_refine(preps, GwSearch.around(first, step.map(func(x): return x * 0.6), 420, seed + 1, 0.8), mid, func(fine: Array):
 			scan = GwSearch.weigh(fine)
 			scan.edge = edge
 			template = {"mc": scan.best.mc, "q": scan.best.q, "chi": scan.best.chi}
 			var t := template.duplicate()
-			jobs.run("match", 1, func(_i: int): return _match(dat, o, t, mid), func(out: Array): _scan_done(out[0])))
+			jobs.run("match", 1, func(_i: int): return _match(dat, o, t, mid), func(out: Array): _scan_done(out[0]))))
+
+func _refine(preps: Array, more: Array, mid: float, then: Callable) -> void:
+	jobs.run("scan", more.size(), func(i: int):
+		var r := GwSearch.try_template(preps, more[i].mc, more[i].q, more[i].chi, mid - 0.3, mid + 0.3)
+		r.w = more[i].w
+		return r, then)
 
 func _scan_done(m: Dictionary) -> void:
 	match_ = m
@@ -619,6 +631,7 @@ func truck() -> void:
 		t += r.randf_range(0.4, 4.0)
 	data.glitches = bangs
 	minutes.clear()
+	_part.clear()
 	note("The truck is on its way round. Livingston is out of observing for %d minutes." % int(TEST_MIN), "bad")
 
 func set_tab(k: String) -> void:

@@ -146,79 +146,100 @@ static func _cross(y: PackedFloat64Array, top: int, step: int, drop: float) -> f
 static func delay(m_ev: float, e_mev: float, kpc := 50.0) -> float:
 	return kpc * SnData.KPC_CM / (2.0 * SnData.C_CM) * pow(m_ev / (e_mev * 1e6), 2.0)
 
-const MASSES := [0.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 10.0, 12.0, 15.0, 20.0, 26.0]
+const MASS_STEP := 1.0
+const N_MASS := 27
+## Energies tried within each event's error: out to 2.8σ, in 9 steps.
+const _SPAN := 2.8
+const _N_NODES := 9
+## How the source fades: a share of the events in a fast phase, and the two phases' lengths, s.
+const _FAST := [0.0, 0.2, 0.4, 0.6]
+const _TAU_FAST := [0.3, 0.55, 1.0]
+const _TAU_SLOW := [2.8, 4.65, 7.5]
+const _N_FADE := 36
 
-## The mass above which the arrival times stop making sense, for a source that starts at once
-## and dies away exponentially: −2 ln L for each mass, every start time and decay time allowed,
-## the energies' errors included, and where it has risen by 2.71 (95 %, one-sided).
-## {limit (eV), curve ([m, −2ΔlnL])}, or {}.
-static func mass_limit(events: Dictionary) -> Dictionary:
+## The mass the arrival times allow, for a source that starts at once and fades in two phases. What is not
+## known is averaged over and not fitted, as Loredo & Lamb (2002) did: each detector's start, the fading, and
+## the energies, weighted by the spectrum at `tk` MeV. Every mass is as likely beforehand.
+## {limit: 95 % of the probability lies below it (eV), curve ([m, probability per eV])}, or {}.
+static func mass_limit(events: Dictionary, tk := 3.9) -> Dictionary:
 	var used := 0
 	for det: String in events: used += (events[det] as Array).size()
 	if used < 5: return {}
 	var lls := PackedFloat64Array()
-	for m: float in MASSES:
+	for i in N_MASS:
 		var by_tau := PackedFloat64Array()
-		by_tau.resize(14)
+		by_tau.resize(_N_FADE)
 		for det: String in events:
-			var evs: Array = events[det]
-			if evs.is_empty(): continue
-			var got := _mass_one(evs, m)
-			for j in 14: by_tau[j] += got[j]
-		var top := -INF
-		for j in 14: top = maxf(top, by_tau[j])
-		lls.append(top)
+			if (events[det] as Array).is_empty(): continue
+			var got := _mass_one(det, events[det], i * MASS_STEP, tk)
+			for j in _N_FADE: by_tau[j] += got[j]
+		lls.append(_ln_sum(by_tau))
 	var best := -INF
 	for x in lls: best = maxf(best, x)
+	var sum := PackedFloat64Array([0.0])
+	for i in range(1, N_MASS): sum.append(sum[-1] + 0.5 * MASS_STEP * (exp(lls[i] - best) + exp(lls[i - 1] - best)))
 	var curve := PackedVector2Array()
 	var limit := NAN
-	for i in MASSES.size():
-		var y := 2.0 * (best - lls[i])
-		if i > 0 and is_nan(limit) and y >= 2.71 and curve[i - 1].y < 2.71 and lls[i] < lls[i - 1]:
-			limit = lerpf(MASSES[i - 1], MASSES[i], (2.71 - curve[i - 1].y) / (y - curve[i - 1].y))
-		curve.append(Vector2(MASSES[i], y))
+	for i in N_MASS:
+		curve.append(Vector2(i * MASS_STEP, exp(lls[i] - best) / sum[-1]))
+		var want := 0.95 * sum[-1]
+		if i > 0 and is_nan(limit) and sum[i] >= want: limit = MASS_STEP * (i - 1 + (want - sum[i - 1]) / (sum[i] - sum[i - 1]))
 	return {"limit": limit, "curve": curve}
 
-const _NODES := [-1.6, -0.8, 0.0, 0.8, 1.6]
+static func _ln_sum(x: PackedFloat64Array) -> float:
+	var top := -INF
+	for v in x: top = maxf(top, v)
+	var s := 0.0
+	for v in x: s += exp(v - top)
+	return top + log(s)
 
-## ln L of one detector's times at mass `m` for each of 14 decay times, its start time free.
-static func _mass_one(evs: Array, m: float) -> PackedFloat64Array:
+## ln of the probability of one detector's times at mass `m`, for each way of fading.
+static func _mass_one(det: String, evs: Array, m: float, tk: float) -> PackedFloat64Array:
 	var w := PackedFloat64Array()
-	var wsum := 0.0
-	for q: float in _NODES:
-		w.append(exp(-0.5 * q * q))
-		wsum += w[-1]
-	# When each would have left, at each of five energies within its error.
+	# When each would have left, at each energy within its error, and the last moment at which all could have.
 	var left := PackedFloat64Array()
-	var first := INF
+	var last := INF
 	for ev: Array in evs:
-		for q: float in _NODES:
-			var en := maxf(float(ev[1]) + q * float(ev[2]), 2.0) + 1.293
-			left.append(float(ev[0]) - delay(m, en))
-		first = minf(first, float(ev[0]) - delay(m, float(ev[1]) + 1.293))
+		var wsum := 0.0
+		for k in _N_NODES:
+			var ee := maxf(float(ev[1]) + lerpf(-_SPAN, _SPAN, k / (_N_NODES - 1.0)) * float(ev[2]), 2.0)
+			left.append(float(ev[0]) - delay(m, ee + 1.293))
+			var s := float(ev[2]) * sqrt(ee / float(ev[1]))
+			w.append(spectrum(det, ee, tk) * exp(-0.5 * pow((float(ev[1]) - ee) / s, 2.0)) / s)
+			wsum += w[-1]
+		for k in _N_NODES: w[w.size() - 1 - k] /= wsum
+		last = minf(last, left[-1])
+	var sums: Array[PackedFloat64Array] = []
+	for j in _N_FADE: sums.append(PackedFloat64Array())
+	var fast := PackedFloat64Array(); fast.resize(evs.size() * 3)
+	var slow := PackedFloat64Array(); slow.resize(evs.size() * 3)
+	for s in 36:
+		var t0 := last - 0.02 * (pow(1.2, s) - 1.0)
+		for i in evs.size():
+			for q in 3:
+				var ff := 0.0
+				var ss := 0.0
+				for k in _N_NODES:
+					var x := left[i * _N_NODES + k] - t0
+					if x < 0.0: continue
+					ff += w[i * _N_NODES + k] * exp(-x / _TAU_FAST[q])
+					ss += w[i * _N_NODES + k] * exp(-x / _TAU_SLOW[q])
+				fast[i * 3 + q] = ff / _TAU_FAST[q]
+				slow[i * 3 + q] = ss / _TAU_SLOW[q]
+		for j in _N_FADE:
+			var share: float = _FAST[j / 9]
+			var l := s * log(1.2)
+			for i in evs.size(): l += log(maxf(share * fast[i * 3 + (j / 3) % 3] + (1.0 - share) * slow[i * 3 + j % 3], 1e-9))
+			sums[j].append(l)
 	var out := PackedFloat64Array()
-	out.resize(14)
-	out.fill(-INF)
-	for s in 34:
-		# Starts close below the first departure, then further and further before it.
-		var t0 := first + 0.3 - 0.02 * (pow(1.2, s) - 1.0)
-		for j in 14:
-			var tau := 0.6 * pow(1.3, j)
-			var l := 0.0
-			for i in evs.size():
-				var p := 0.0
-				for k in 5:
-					var x := left[i * 5 + k] - t0
-					if x >= 0.0: p += w[k] * exp(-x / tau)
-				l += log(maxf(p / wsum / tau, 1e-6))
-			out[j] = maxf(out[j], l)
+	for j in _N_FADE: out.append(_ln_sum(sums[j]))
 	return out
 
 # ANOTHER BURST LIKE IT
 
-## A burst drawn from the same physics in detector `det`: events [t, E, σ], in time order.
+## A burst drawn from the same physics in detector `det`: events [t, E, σ], in time order. `m_ev` gives its neutrinos a mass.
 ## Two parts of the light curve, 0.55 s and 4.65 s long (Pagliaroli et al. 2009), 40 : 60.
-static func draw(det: String, tk: float, erg: float, rng: RandomNumberGenerator, kpc := 50.0) -> Array:
+static func draw(det: String, tk: float, erg: float, rng: RandomNumberGenerator, kpc := 50.0, m_ev := 0.0) -> Array:
 	var rows := PackedFloat64Array()
 	var s := 0.0
 	for i in 400:
@@ -228,6 +249,6 @@ static func draw(det: String, tk: float, erg: float, rng: RandomNumberGenerator,
 	for i in int(Imager.poisson(rng, s * float(SnData.DETECTORS[det].live))):
 		var e := (rows.bsearch(rng.randf() * s) + rng.randf()) * 0.25
 		var seen := maxf(rng.randfn(e, sqrt(float(SnData.DETECTORS[det].k_e) * e)), 2.0)
-		out.append([-log(maxf(rng.randf(), 1e-12)) * (0.55 if rng.randf() < 0.4 else 4.65), seen, sqrt(float(SnData.DETECTORS[det].k_e) * seen)])
+		out.append([-log(maxf(rng.randf(), 1e-12)) * (0.55 if rng.randf() < 0.4 else 4.65) + delay(m_ev, e + 1.293, kpc), seen, sqrt(float(SnData.DETECTORS[det].k_e) * seen)])
 	out.sort_custom(func(a, b): return a[0] < b[0])
 	return out

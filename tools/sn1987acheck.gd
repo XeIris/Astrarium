@@ -151,7 +151,17 @@ func fits() -> void:
 	near(f.t, 3.9, 0.3, "the published events' temperature")
 	near(f.e, 4.8, 1.0, "and energy, 1e52 erg")
 	var m := NeutrinoFit.mass_limit(ev)
-	check(m.limit > 4.0 and m.limit < 8.0, "mass limit %s eV, published 5.7" % m.limit)
+	near(m.limit, 8.6, 0.5, "mass limit, eV; published 5.7 with the background weighed too")
+	# A 95 % limit that is below the truth far more often than one time in twenty is no such thing.
+	var low := 0
+	var lot := RandomNumberGenerator.new()
+	lot.seed = 5
+	for q in 60:
+		var b := {}
+		for det: String in ["kii", "imb"]:
+			b[det] = NeutrinoFit.draw(det, 3.9, 4.8e52, lot, 50.0, 9.0)
+		if NeutrinoFit.mass_limit(b).limit < 9.0: low += 1
+	check(low <= 8, "a 9 eV neutrino is ruled out in %d of 60 bursts" % low)
 	# Unbiased: the mean of many simulated bursts is the truth they were drawn from.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 11
@@ -368,4 +378,4 @@ func desk() -> void:
 				if (f.image as Image).get_pixel(inst.PX / 2 + i, inst.PX / 2 + j).r < 0.25: n += 1
 		dark[y] = n
 	check(dark[1987] >= dark[1986] + 8, "a new star on the plate of 1987: %s" % dark)
-	near(Transients.at(SnData.BURST_JD + 85.0, "V")[0].m, 2.96, 0.05, "to the naked eye in May 1987")
+	near(Transients.at(SnData.BURST_JD + 85.0)[0].m, 2.96, 0.05, "to the naked eye in May 1987")

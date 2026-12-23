@@ -17,6 +17,9 @@ const FB_D := 7.0
 const FB_T := 8000.0
 const FB_GROW := 2.55
 const LAST := 1300.0
+## What the methane above a fireball lets through at 889 nm: set so that N's flash comes to the published 4 % of
+## Jupiter's light there. K, about twice N in the published frames, then comes to 11 %.
+const METHANE := 0.33
 
 static func speed(top_km: float) -> float:
 	return sqrt(2.0 * Sl9Data.G_JUP * top_km)

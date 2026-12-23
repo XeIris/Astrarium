@@ -6,7 +6,8 @@ extends RefCounted
 # half-life and mass behind the tail, the ring's size, and from it the distance.
 # docs/physics/sn1987a.md#the-light-curve.
 
-const HUBBLE_DAY := 1276.0       # 1990 Aug 23–24
+## Hubble's picture, 1990 Aug 23–24 (JD 2448127.6, Panagia et al. 1991), in days from the burst.
+const HUBBLE_DAY := 2448127.6 - SnData.BURST_JD
 const FIRST := 1.0               # days: the first night with a photometer
 ## The ring as it is drawn from: radius in light days, tilt, distance. Panagia (2003).
 const RING_LD := 240.5
@@ -157,6 +158,8 @@ func peak() -> Dictionary:
 	var s := solve3(m)
 	if s.is_empty() or s[2] <= 0.0: return {}
 	var x := -s[1] / (2.0 * s[2]) as float
+	# A vertex beyond the points is no maximum they show.
+	if absf(x) > 1.4: return {}
 	return {"day": c0 + 10.0 * x, "day_s": 10.0 * 0.013 / (sqrt(float(n)) * s[2] * 0.7), "v": s[0] + 0.5 * s[1] * x, "v_s": 0.012 / sqrt(n / 3.0)}
 
 static func solve3(m: Array) -> Array:

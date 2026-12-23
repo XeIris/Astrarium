@@ -50,7 +50,8 @@ const BAND := {
 }
 const ORDER := ["u", "B", "g", "V", "r", "i", "z", "Y", "J", "H", "K"]
 
-## Blackbody fits others made: days, kelvin, radius (cm), its share of error, source.
+## Blackbody fits others made: days, kelvin, radius (cm), its share of error, source. The errors are widened to what
+## separates one paper's radius from another's; Smartt et al. quote 2 to 6 % on their own for days 1 to 4.
 const FITS := [
 	[0.49, 11000.0, 3.3e14, 0.17, "Shappee et al. 2017"], [0.638, 7600.0, 6.88e14, 0.3, "Smartt et al. 2017"], [1.033, 7300.0, 6.27e14, 0.25, "Smartt et al. 2017"],
 	[1.427, 5950.0, 7.43e14, 0.12, "Smartt et al. 2017"], [2.417, 3800.0, 1.225e15, 0.12, "Smartt et al. 2017"], [3.413, 3000.0, 1.678e15, 0.12, "Smartt et al. 2017"],

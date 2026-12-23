@@ -133,6 +133,7 @@ func _look(to: Node) -> void:
 		g.noise_s = v
 		g._look())
 	note(to, "", "looknote")
+	note(to, "The strain is made for this run: noise with the detectors' published spectrum, and the wave computed for the published source. Agreement tests the analysis.")
 
 func _centre(x: float) -> void:
 	g.centre(x)
@@ -214,7 +215,7 @@ func _match(to: Node) -> void:
 	s.q = slider(to, "Mass ratio", "Lighter over heavier", 0.15, 1.0, 0.01, g.template.q, func(v): g.set_template({"q": v}), "q")
 	s.chi = slider(to, "Spin", "The same spin for both, along the orbit's axis", -0.8, 0.8, 0.01, g.template.chi, func(v): g.set_template({"chi": v}), "chi")
 	facts(to, [["mh", "Hanford SNR"], ["ml", "Livingston SNR"], ["mn", "Together"], ["mx", "χ² per freedom", "About 1 when the data look like the template; a glitch gives more"], ["mf", "Noise level", "The SNR plain noise gives here: 1.2 when the noise was measured well"]])
-	b.scan = button(to, "Toggle", "Scan round this template", func(): g.scan_around(), "Try some 600 templates near this one and weigh them")
+	b.scan = button(to, "Toggle", "Scan round this template", func(): g.scan_around(), "Try some 1,000 templates near this one and weigh them")
 	p.map = EventPlot.new(0.0, 170.0).set_mode("pick").range_x(3.0, 80.0, true).range_y(0.1, 1.05)
 	p.map.x_label = "chirp mass as received (solar masses)"
 	p.map.y_label = "mass ratio"
