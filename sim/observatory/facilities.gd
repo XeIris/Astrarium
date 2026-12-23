@@ -12,7 +12,7 @@ const ARCSEC := {"jodrell": [30.9, 18.6], "maunakea": [30.7, 29.1], "paranal": [
 
 # parts: {stage, e, n, y (null = on the levelled ground), yaw (rad, about up), pose}.
 #   A part with "at": [[e, n]…] stands at each; "run": [first, step, count, scale] repeats it along its own
-#   +z, each stretched by scale. Parts that share a "follow" name point together.
+#   +z, each stretched by scale. Parts that share a "follow" name point together. "from" (decimal year): not there before.
 # cover: roads and cleared pads ("tracks"), trees ("wood"), the snow line by month ("snow") and stones [count, largest m].
 # flats: [e, n, half-width east, half-width north, yaw, height (null = the DEM there), blend].
 #   An eighth value, true, makes a straight-edged strip in the datum's tangent plane, not the Earth's curve.
@@ -35,10 +35,10 @@ const DATA := {
 	"maunakea": {
 		"telescope": "W. M. Keck Observatory", "kind": "twin 10 m optical and infrared",
 		"blurb": "Two telescopes of 36 hexagonal mirror segments each, 85 m apart, above most of the atmosphere's water vapour. Subaru and NASA's IRTF stand on the same ridge, the JCMT and the Submillimeter Array below it.",
-		"facts": [["Mirrors", "2 × 10 m, 36 segments"], ["Altitude", "4145 m"], ["Focal length", "17.5 m"], ["Band", "optical, infrared"], ["Baseline", "85 m"]],
+		"facts": [["Mirrors", "2 × 10 m, 36 segments"], ["Altitude", "4145 m"], ["Focal length", "17.5 m"], ["Band", "optical, infrared"], ["Baseline", "85 m"], ["Not drawn", "the ridge's other domes; the Caltech dish by the JCMT"]],
 		"patch_y": 0.0,
 		"ground": "cinder",
-		"flats": [[-3.0, -15.0, 95.0, 42.0, 0.64, 4145.0, 36.0], [-175.0, -92.0, 30.0, 30.0, 0.0, null, 20.0], [262.0, -31.0, 30.0, 22.0, 0.0, null, 20.0], [-270.6, -393.6, 24.0, 22.0, 0.0, null, 18.0], [-287.0, -314.0, 22.0, 15.0, 0.0, null, 16.0]],
+		"flats": [[-3.0, -15.0, 95.0, 42.0, 0.64, 4145.0, 36.0], [-175.0, -92.0, 30.0, 30.0, 0.0, null, 20.0], [262.0, -31.0, 30.0, 22.0, 0.0, null, 20.0], [-270.6, -393.6, 34.0, 32.0, 0.0, null, 26.0], [-287.0, -314.0, 22.0, 15.0, 0.0, null, 16.0]],
 		"parts": [
 			{"stage": "keck", "e": -28.8, "n": -48.8, "pose": {"dome": 150.0, "az": 150.0, "el": 62.0, "open": 1.0}},
 			{"stage": "keck", "e": 22.2, "n": 18.9, "pose": {"dome": 210.0, "az": 210.0, "el": 70.0, "open": 1.0}},
@@ -86,7 +86,7 @@ const DATA := {
 	"lascampanas": {
 		"telescope": "Las Campanas Observatory", "kind": "1 m, 2.5 m and twin 6.5 m optical and infrared",
 		"blurb": "Carnegie's observatory in the southern Atacama. Supernova 1987A was found on a plate from the small astrograph here, and the first light of a neutron-star merger with the Swope in 2017.",
-		"facts": [["Mirrors", "Swope 1 m, du Pont 2.5 m, Magellan 2 × 6.5 m"], ["Altitude", "2282 m at the Swope"], ["Band", "optical, infrared"], ["Baade to Clay", "60 m"], ["Ground", "reconstructed, not surveyed"]],
+		"facts": [["Mirrors", "Swope 1 m, du Pont 2.5 m, Magellan 2 × 6.5 m"], ["Altitude", "2282 m at the Swope"], ["Band", "optical, infrared"], ["Magellan twins", "60 m apart, there from 2000 and 2002"], ["Not drawn", "the Toronto and Warsaw domes"], ["Ground", "reconstructed, not surveyed"]],
 		"patch_y": 0.0,
 		"ground": "campanas",
 		"flats": [[0.0, 0.0, 24.0, 24.0, 0.0, 2282.0, 30.0], [-370.0, 510.0, 32.0, 28.0, 0.0, null, 30.0], [-118.0, 194.0, 22.0, 22.0, 0.0, null, 24.0], [759.0, -249.0, 66.0, 30.0, 0.7, 2400.0, 40.0]],
@@ -94,7 +94,7 @@ const DATA := {
 			{"stage": "lco_swope", "e": 0.0, "n": 0.0, "pose": {"dome": 30.0, "az": 30.0, "el": 60.0, "open": 1.0}},
 			{"stage": "lco_dupont", "e": -370.0, "n": 510.0, "pose": {"dome": 330.0, "az": 330.0, "el": 60.0, "open": 1.0}},
 			# Baade is the south-eastern of the two on Cerro Manqui.
-			{"stage": "lco_magellan", "e": 759.0, "n": -249.0, "yaw": -0.7, "pose": {"open": 1.0}},
+			{"stage": "lco_magellan", "e": 759.0, "n": -249.0, "yaw": -0.7, "from": 2000.7, "pose": {"open": 1.0}},
 			{"stage": "lco_astrograph", "e": -118.0, "n": 194.0, "pose": {"az": 170.0, "el": 45.0, "open": 1.0}},
 		],
 		"cover": {"stones": [4200, 0.32], "close": {"stones": 0.42, "size": 0.34, "a": 0x7a6250, "b": 0xb7a088}, "tracks": {"half": 1300.0, "width": 5.0, "colour": 0xb8a287, "clear": [[-133, 231, 16, 0.8], [173, -117, 22, 0.7], [390, -218, 22, 0.7]], "lines": [
@@ -104,7 +104,8 @@ const DATA := {
 		"orbit": {"e": -40.0, "n": 70.0, "radius": 165.0, "height": 42.0, "look": 3.0, "secs": 48.0},
 		# North of the Swope: the way the Magellanic Clouds stand when they are high.
 		"view": {"e": 9.0, "n": 33.0, "eye": 1.7, "az": 204.0, "alt": 14.0},
-		"places": {"astrograph": {"e": -122.5, "n": 219.5, "eye": 1.7, "az": 172.0, "alt": 14.0, "glow": 11.0}},
+		# Inside the walls beside the telescope, its roof rolled off to the north.
+		"places": {"astrograph": {"e": -119.9, "n": 196.8, "eye": 1.7, "az": 172.0, "alt": 14.0, "glow": 11.0}},
 	},
 	"chajnantor": {
 		"telescope": "ALMA and APEX", "kind": "66 antennas for millimetre and submillimetre waves",
@@ -198,7 +199,7 @@ const DATA := {
 	"southpole": {
 		"telescope": "South Pole Telescope", "kind": "10 m millimetre dish",
 		"blurb": "A dish beside the Dark Sector Laboratory, on ice nearly 3 km thick and about 1 km from the pole. The Sun rises and sets once a year here, and the sources it watches never set.",
-		"facts": [["Dish", "10 m"], ["Altitude", "2835 m"], ["Band", "1 to 3 mm"], ["Close by", "IceCube's laboratory, the station (plain blocks)"], ["Ground", "reconstructed, not surveyed"]],
+		"facts": [["Dish", "10 m"], ["Altitude", "2835 m"], ["Band", "1 to 3 mm"], ["Close by", "IceCube's laboratory, the station (plain blocks)"], ["Not drawn", "the small telescopes beside it"], ["Ground", "reconstructed, not surveyed"]],
 		"patch_y": 2790.0,
 		"ground": "antarctic",
 		"flats": [[0.0, 0.0, 60.0, 60.0, 0.0, 2835.0, 60.0]],
@@ -248,7 +249,7 @@ const DATA := {
 			{"stage": "ligo_end", "e": 1215.6, "n": -3805.1, "yaw": -2.83238},
 		],
 		"cover": {"close": {"tufts": 0.62, "tuft": 0x66733a}, "plants": [["grass", 9000, 70.0, 0.8, 1.6, 0x76803f]], "bare": [[0, 0, 78]],
-			"wood": {"kind": "pine", "half": 4500.0, "cover": 0.6, "count": 9000, "reach": 2000.0, "size": [0.7, 1.25], "colour": 0x48512f, "leaf": 0x4a5a34, "clear": 60.0, "glade": 40.0, "lane": 150.0, "clump": 420.0},
+			"wood": {"kind": "pine", "half": 4500.0, "cover": 0.93, "count": 14000, "reach": 2000.0, "size": [0.7, 1.25], "colour": 0x48512f, "leaf": 0x4a5a34, "clear": 35.0, "glade": 26.0, "lane": 105.0, "clump": 420.0},
 			"tracks": {"half": 1300.0, "width": 7.0, "colour": 0xa9a08a, "clear": [[0, 0, 125, 0.38]], "lines": [[[27, 53], [100, 196], [450, 536], [717, 1024]]]}},
 		"orbit": {"e": -40.0, "n": -80.0, "radius": 330.0, "height": 150.0, "look": 0.0, "secs": 52.0},
 		"view": {"e": 117.0, "n": -41.0, "eye": 1.7, "az": 297.0, "alt": 6.0},
@@ -256,7 +257,7 @@ const DATA := {
 	"cascina": {
 		"telescope": "Virgo", "kind": "3 km laser interferometer for gravitational waves",
 		"blurb": "Europe's detector, on farmland near Pisa below the Monte Pisano. When it joined the two in the United States in August 2017, the patch of sky a wave could have come from shrank to tens of square degrees.",
-		"facts": [["Arms", "3 km, toward N 19° E and N 71° W"], ["Altitude", "5 m"], ["Band", "about 10 to 5000 Hz"], ["Light time to Hanford", "27 ms"], ["Ground", "reconstructed, not surveyed"]],
+		"facts": [["Arms", "3 km, toward N 19° E and N 71° W"], ["Altitude", "5 m"], ["Band", "about 10 to 5000 Hz"], ["Light time to Hanford", "27 ms"], ["Not drawn", "the canal and the bridges over the arms"], ["Ground", "reconstructed, not surveyed"]],
 		"patch_y": 0.0,
 		"ground": "tuscany",
 		"flats": [[0.0, 0.0, 170.0, 170.0, 0.0, 4.7, 90.0, true], [510.7, 1447.6, 45.0, 1535.0, 0.33916, 4.7, 60.0, true], [-1447.6, 510.7, 45.0, 1535.0, 5.05155, 4.7, 60.0, true]],

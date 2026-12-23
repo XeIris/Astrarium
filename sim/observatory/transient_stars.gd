@@ -21,7 +21,7 @@ func update(stage, jd: float, dt: float) -> void:
 	_wait -= dt
 	if _wait <= 0.0:
 		_wait = 0.2
-		_fill(stage, stars, Transients.at(jd, "V").filter(func(t): return float(t.m) < FAINTEST))
+		_fill(stage, stars, Transients.at(jd).filter(func(t): return float(t.m) < FAINTEST))
 	if node != null: node.visible = count > 0 and stars.node.visible
 
 func _fill(stage, stars: BrightStars, list: Array) -> void:

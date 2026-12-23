@@ -108,11 +108,34 @@ static func _bands(body_name: String, lat: float) -> float:
 		"Uranus", "Neptune": return 0.95 + 0.05 * cos(lat * 6.0)
 	return 1.0
 
+## Polar over equatorial radius, and equatorial over the mean radius the body carries (IAU 2015).
+const SHAPE := {"Saturn": [0.90204, 1.03498], "Uranus": [0.97707, 1.00773], "Neptune": [0.98292, 1.00577]}
+
+## The globe where the frame's point (nx, ny, equatorial radii east and north) looks: [how far in front of its centre,
+## cos emission, cos incidence, latitude, longitude], or [] beside it. `a` holds the body's axes in the frame (east, north,
+## toward the observer) and the Sun, `q` its polar over equatorial radius.
+static func _globe(a: PackedFloat64Array, q: float, nx: float, ny: float) -> PackedFloat64Array:
+	var bx := nx * a[0] + ny * a[1]
+	var by := nx * a[3] + ny * a[4]
+	var bz := (nx * a[6] + ny * a[7]) / q
+	var dz := a[8] / q
+	var aa := a[2] * a[2] + a[5] * a[5] + dz * dz
+	var b := bx * a[2] + by * a[5] + bz * dz
+	var d := b * b - aa * (bx * bx + by * by + bz * bz - 1.0)
+	if d <= 0.0: return PackedFloat64Array()
+	var s := (sqrt(d) - b) / aa
+	var x := bx + s * a[2]
+	var y := by + s * a[5]
+	var z := bz + s * dz
+	var n := 1.0 / sqrt(x * x + y * y + z * z / (q * q))
+	return PackedFloat64Array([s, (x * a[2] + y * a[5] + z / q * a[8]) * n, (x * a[9] + y * a[10] + z / q * a[11]) * n, atan2(z * q, sqrt(x * x + y * y)), atan2(y, x)])
+
 ## How a surface element sends sunlight to the observer: Lommel–Seeliger for the airless
 ## regolith of the Moon and Mercury, Minnaert (k = 0.75) for the others.
 static func _law(airless: bool, mu0: float, mu: float) -> float:
 	if mu0 <= 0.0 or mu <= 0.0: return 0.0
-	return mu0 / (mu0 + mu) if airless else pow(mu0, 0.75) * pow(mu, -0.25)
+	# Minnaert climbs without end at a sunlit limb: held there.
+	return mu0 / (mu0 + mu) if airless else pow(mu0, 0.75) * pow(maxf(mu, 0.1), -0.25)
 
 ## Paint the body into `e` (w × w, electrons), centred at (cx, cy) px of `p` rad per pixel,
 ## `electrons` in all. `o` is GCRS from the body toward the observer, `to_sun` from the body
@@ -123,12 +146,11 @@ static func paint(e: PackedFloat32Array, w: int, cx: float, cy: float, p: float,
 	var map := _map(body_name)
 	var airless: bool = body_name in ["Moon", "Mercury"]
 	var ring: bool = body_name == "Saturn"
-	# Each body axis and the Sun in the frame (east, north, toward the observer).
+	var shape: Array = SHAPE.get(body_name, [1.0, 1.0])
+	var fat: float = shape[0]
 	var xa: DVec3 = ax[0]; var ya: DVec3 = ax[1]; var za: DVec3 = ax[2]
-	var xe := xa.dot(east); var xn := xa.dot(north); var xo := xa.dot(o)
-	var ye := ya.dot(east); var yn := ya.dot(north); var yo := ya.dot(o)
 	var ze := za.dot(east); var zn := za.dot(north); var zo := za.dot(o)
-	var se := to_sun.dot(east); var sn := to_sun.dot(north); var so := to_sun.dot(o)
+	var a := PackedFloat64Array([xa.dot(east), xa.dot(north), xa.dot(o), ya.dot(east), ya.dot(north), ya.dot(o), ze, zn, zo, to_sun.dot(xa), to_sun.dot(ya), to_sun.dot(za)])
 	# The whole disc's weight, coarsely, fixes the light per element.
 	var m := 96
 	var total := 0.0
@@ -136,15 +158,12 @@ static func paint(e: PackedFloat32Array, w: int, cx: float, cy: float, p: float,
 		var ny := -1.0 + (j + 0.5) * 2.0 / m
 		for i in m:
 			var nx := -1.0 + (i + 0.5) * 2.0 / m
-			var q := nx * nx + ny * ny
-			if q >= 1.0: continue
-			var nz := sqrt(1.0 - q)
-			var lat := asin(clampf(nx * ze + ny * zn + nz * zo, -1.0, 1.0))
-			var lon := atan2(nx * ye + ny * yn + nz * yo, nx * xe + ny * xn + nz * xo)
-			total += _law(airless, nx * se + ny * sn + nz * so, nz) * albedo(map, lat, lon) * _bands(body_name, lat)
+			if nx * nx + ny * ny >= 1.0: continue
+			var g := _globe(a, fat, nx, ny)
+			if not g.is_empty(): total += _law(airless, g[2], g[1]) * albedo(map, g[3], g[4]) * _bands(body_name, g[3])
 	if total <= 0.0: return
-	var per_px := electrons / total * pow((p / radius) / (2.0 / m), 2.0)
-	var xr := radius / p
+	var xr := radius * float(shape[1]) / p
+	var per_px := electrons / total * pow(m / (2.0 * xr), 2.0)
 	var reach := xr * (2.3 if ring else 1.02)
 	var j0 := clampi(int(cy - reach), 0, w)
 	var j1 := clampi(int(cy + reach) + 1, 0, w)
@@ -155,15 +174,13 @@ static func paint(e: PackedFloat32Array, w: int, cx: float, cy: float, p: float,
 		for i in range(i0, i1):
 			# East is to the left in a north-up sky.
 			var nx := (cx - (i + 0.5)) / xr
-			var q := nx * nx + ny * ny
 			var v := 0.0
 			var front := -INF
-			if q < 1.0:
-				var nz := sqrt(1.0 - q)
-				front = nz
-				var lat := asin(clampf(nx * ze + ny * zn + nz * zo, -1.0, 1.0))
-				var lon := atan2(nx * ye + ny * yn + nz * yo, nx * xe + ny * xn + nz * xo)
-				v = _law(airless, nx * se + ny * sn + nz * so, nz) * albedo(map, lat, lon) * _bands(body_name, lat) * per_px
+			if nx * nx + ny * ny < 1.0:
+				var g := _globe(a, fat, nx, ny)
+				if not g.is_empty():
+					front = g[0]
+					v = _law(airless, g[2], g[1]) * albedo(map, g[3], g[4]) * _bands(body_name, g[3]) * per_px
 			if ring and absf(zo) > 1e-3:
 				# The ring plane along this line of sight, unless the globe is in front.
 				var z := -(nx * ze + ny * zn) / zo

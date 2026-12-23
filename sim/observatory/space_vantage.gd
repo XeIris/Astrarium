@@ -29,6 +29,8 @@ const LEO := {
 ## a (AU), e, i, node, perihelion, true anomaly (°) at `epoch` (TDB).
 const GALILEO := {"a": 3.141028, "e": 0.687205, "inc": 1.574318, "node": 256.92337, "peri": 186.28016, "nu": 158.43284,
 	"epoch": 2449552.5, "from": 2448970.0, "to": 2450058.0}
+## How near the Earth's limb, sunlit and dark, and the Moon Hubble points (°; the HST Primer).
+const LIMB := {"hubble": [15.5, 7.6, 9.0]}
 ## The South Atlantic Anomaly at 600 km as an ellipse in longitude and latitude, ° (an estimate).
 const SAA := [-45.0, -26.0, 38.0, 24.0]
 
@@ -104,6 +106,22 @@ static func clearance(r: DVec3, d: DVec3) -> float:
 	var dist := r.length()
 	return rad_to_deg(acos(clampf(-r.dot(d) / dist, -1.0, 1.0)) - asin(minf((RE + AIR) / dist, 1.0)))
 
+## The Sun from the Earth, GCRS, to a hundredth of a degree: enough to say which limb is lit.
+static func sun_dir(jd: float) -> DVec3:
+	var n := jd - 2451545.0
+	var g := deg_to_rad(357.528 + 0.9856003 * n)
+	var l := deg_to_rad(280.460 + 0.9856474 * n + 1.915 * sin(g) + 0.020 * sin(2.0 * g))
+	var eps := deg_to_rad(23.439)
+	return DVec3.new(cos(l), cos(eps) * sin(l), sin(eps) * sin(l))
+
+## How far (°) `d` must clear the Earth for the craft `key` at `r` to point there: more past a sunlit limb.
+static func keep_off(key: String, r: DVec3, d: DVec3, sun: DVec3) -> float:
+	if not LIMB.has(key): return 0.0
+	var u := r.normalized()
+	var side := d.sub(u.scaled(d.dot(u))).normalized()
+	var s := RE / r.length()
+	return LIMB[key][0] if u.scaled(s).add(side.scaled(sqrt(1.0 - s * s))).dot(sun) > 0.0 else LIMB[key][1]
+
 ## Whether the Sun (unit direction) reaches a craft at `r`: the shadow is taken as a cylinder.
 static func sunlit(r: DVec3, sun: DVec3) -> bool:
 	var along := r.dot(sun)
@@ -111,10 +129,12 @@ static func sunlit(r: DVec3, sun: DVec3) -> bool:
 
 ## When a target is in sight from low orbit between civil dates `a` and `b`:
 ## [[from, to], …], to about a second.
-static func windows(key: String, d: DVec3, a: float, b: float, above := 0.0) -> Array:
+static func windows(key: String, d: DVec3, a: float, b: float) -> Array:
 	var out := []
 	var step := 90.0 / 86400.0
-	var seen := func(t: float) -> bool: return clearance(orbit(key, t)[0], d) > above
+	var seen := func(t: float) -> bool:
+		var r: DVec3 = orbit(key, t)[0]
+		return clearance(r, d) > keep_off(key, r, d, sun_dir(t))
 	var was: bool = seen.call(a)
 	var from := a
 	var t := a
@@ -194,11 +214,15 @@ static func earth_basis(tt: float) -> Basis:
 	return Basis(EarthFrame.to_scene(x.up).to_v3(), EarthFrame.to_scene(x.north).to_v3(), EarthFrame.to_scene(x.east).scaled(-1.0).to_v3())
 
 ## Whether an instrument in orbit may take a target: ObservatoryInstruments.reachable's answer.
-static func reach(key: String, row: Dictionary, jd: float, d: DVec3, sun_angle: float) -> Dictionary:
+static func reach(key: String, row: Dictionary, jd: float, d: DVec3, sun_angle: float, moon_angle := 180.0) -> Dictionary:
 	if sun_angle < float(row.get("sun_limit", 30.0)):
 		return {"ok": false, "why": "Within %d° of the Sun: the aperture door must stay away from it." % int(row.get("sun_limit", 30.0))}
 	if LEO.has(key):
-		if clearance(orbit(key, jd)[0], d) < 0.0: return {"ok": false, "why": "Behind the Earth for this part of the orbit."}
+		var r: DVec3 = orbit(key, jd)[0]
+		var up := clearance(r, d)
+		if up < 0.0: return {"ok": false, "why": "Behind the Earth for this part of the orbit."}
+		if up < keep_off(key, r, d, sun_dir(jd)): return {"ok": false, "why": "%d° from the Earth's edge: too near its light to point there." % int(up)}
+		if moon_angle < float(LIMB.get(key, [0.0, 0.0, 0.0])[2]): return {"ok": false, "why": "Within %d° of the Moon: too bright to point there." % int(LIMB[key][2])}
 	return {"ok": true, "why": ""}
 
 ## The next times the target comes out from behind the Earth and goes back, in hours:

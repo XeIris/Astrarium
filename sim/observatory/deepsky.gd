@@ -107,13 +107,24 @@ static func mag(g: Dictionary, band: String) -> float:
 		"z", "Y": return vg - 1.8 * gr
 	return g.v
 
+## Quasars, points to every telescope here: J2000 degrees, V and B − V, rounded. 3C 279 and OJ 287 vary by magnitudes.
+const QUASARS := [[187.27792, 2.05239, 12.9, 0.21], [194.04653, -5.78931, 16.0, 0.3], [133.70365, 20.10851, 14.8, 0.45], [263.26127, -13.08043, 18.0, 0.5], [291.21273, -29.24170, 17.5, 0.4]]
+
+static func quasars(c: DVec3, radius: float) -> Array:
+	return QUASARS.map(func(q): return [EarthFrame.radec_vec(deg_to_rad(q[0]), deg_to_rad(q[1])), q[2], q[3]]).filter(func(q): return (q[0] as DVec3).dot(c) > cos(radius))
+
+## Magnitude in an instrument's own filter: the Swope's are mag()'s, the others' by a star of the galaxy's colour.
+static func through(g: Dictionary, row: Dictionary) -> float:
+	if not row.has("filter"): return g.v
+	return mag(g, String(row.band_name)) if row.get("ab", false) else BandColour.through(BandColour.star(g.v, g.b - g.v), row)
+
 ## Those whose light may reach a circle of `radius` (rad) about `c`.
 static func near(c: DVec3, radius: float) -> Array:
 	return rows().filter(func(g): return (g.dir as DVec3).dot(c) >= cos(minf(radius + reach(g) * AS, PI)))
 
 ## How far out a galaxy is drawn, ″: the profile goes on for ever, its light does not.
 static func reach(g: Dictionary) -> float:
-	return g.re * (12.0 if g.n > 2.5 else 6.0)
+	return g.re * (12.0 if g.n > 2.5 else 10.0 if g.n > 1.2 else 6.0)
 
 # THE PROFILE
 
@@ -172,9 +183,9 @@ static func _re_from_d25(m: float, a: float, q: float, n: float) -> float:
 		else: hi = mid
 	return sqrt(lo * hi)
 
-## Add the galaxies near `c` to a frame of w² pixels of `p` rad, `rate` giving electrons for a magnitude in `band`.
+## Add the galaxies near `c` to a frame of w² pixels of `p` rad, `rate` giving electrons for a magnitude in `row`'s filter.
 ## Returns how many were drawn.
-static func paint(e: PackedFloat32Array, w: int, c: DVec3, east: DVec3, north: DVec3, p: float, band: String, rate: Callable) -> int:
+static func paint(e: PackedFloat32Array, w: int, c: DVec3, east: DVec3, north: DVec3, p: float, row: Dictionary, rate: Callable) -> int:
 	var half := w * 0.5
 	var drawn := 0
 	for g: Dictionary in near(c, half * p * 1.4143):
@@ -184,8 +195,10 @@ static func paint(e: PackedFloat32Array, w: int, c: DVec3, east: DVec3, north: D
 		var cy: float = half - (g.dir as DVec3).dot(north) / k / p
 		var re: float = g.re * AS / p
 		var s := shape(g.n)
-		var unit: float = rate.call(mag(g, band)) / (re * re * g.q)
+		var unit: float = rate.call(through(g, row)) / (re * re * g.q)
 		var far: float = reach(g) * AS / p
+		# Its light there, taken off everywhere, so that it ends in nothing and not in an edge.
+		var rim := value(s, reach(g) / float(g.re))
 		# Long axis at the position angle: north is up, east is left.
 		var ux := -sin(g.pa)
 		var uy := -cos(g.pa)
@@ -205,6 +218,6 @@ static func paint(e: PackedFloat32Array, w: int, c: DVec3, east: DVec3, north: D
 						var x := dx + (a + 0.5) / ss - 0.5
 						var l := x * ux + y * uy
 						var m := x * uy - y * ux
-						sum += value(s, sqrt(l * l + m * m / (g.q * g.q)) / re)
+						sum += maxf(value(s, sqrt(l * l + m * m / (g.q * g.q)) / re) - rim, 0.0)
 				e[j * w + i] += unit * sum / (ss * ss)
 	return drawn

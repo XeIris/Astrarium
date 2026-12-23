@@ -21,6 +21,23 @@ func check(ok: bool, what: String) -> void:
 func near(a: float, b: float, tol: float, what: String) -> void:
 	check(absf(a - b) <= tol, "%s: %s against %s ± %s" % [what, a, b, tol])
 
+## A star's colour, a galaxy's and a planet's through a filter.
+func bands() -> void:
+	var pc: Dictionary = Telescopes.INSTRUMENTS.wfpc2_pc
+	var sw: Dictionary = Telescopes.INSTRUMENTS.swope
+	near(BandColour.offset(0.65, Telescopes.with_filter(sw, "V")), 0.0, 0.03, "V is V")
+	near(BandColour.offset(0.0, Telescopes.with_filter(pc, "F336W")), 0.0, 0.05, "Vega's colours are nothing in Vega magnitudes")
+	near(BandColour.offset(1.5, Telescopes.with_filter(pc, "F675W")) - BandColour.offset(1.5, Telescopes.with_filter(pc, "F439W")), -2.6, 0.25, "a red star is brighter in red than in blue")
+	near(BandColour.offset(0.65, Telescopes.with_filter(pc, "F255W")), 2.9, 0.2, "the Sun fades in the ultraviolet")
+	near(BandColour.offset(0.65, Telescopes.with_filter(sw, "g")) - BandColour.offset(0.65, Telescopes.with_filter(sw, "r")), 0.45, 0.1, "the Sun's g − r is 0.44 in AB")
+	near(BodyColour.offset("Mars", Telescopes.with_filter(sw, "V")), 0.0, 0.02, "a planet's V through a V filter is its V")
+	# The published star before the supernova through Hubble's blue filter, and the kilonova from AB to Vega.
+	var jd := SnData.BURST_JD
+	near(float(Sn1987aLight.transients(jd - 9.0, Telescopes.with_filter(pc, "F439W"))[0].m), 12.24, 0.06, "Sk −69 202 in blue")
+	var i_ab := float(KilonovaLight.transients(2457984.0, Telescopes.with_filter(sw, "i"))[0].m)
+	var i_vega := float(KilonovaLight.transients(2457984.0, {"filter": "x", "lambda": 763e-9, "band_name": "i"})[0].m)
+	near(i_ab - i_vega, 0.37, 0.02, "AB magnitudes against Vega's")
+
 func _init() -> void:
 	bessel()
 	otf()
@@ -359,6 +376,11 @@ func air() -> void:
 	near(zero_mag * pow(10.0, -0.4 * 22.0), 1.71e-4, 1e-6, "Crumey's zenith at 22 mag/arcsec²")
 	near(SkyConditions.nl_of_v(22.0), zero_mag * pow(10.0, -0.4 * 22.0) / (1e-5 / PI), 0.3, "the nL scale at 22 mag/arcsec²")
 	var c: Dictionary = SkyConditions.SITES.paranal
+	near(SkyConditions.moonlit(c, -40.0, 0.0, -5.0), 1.0, 1e-9, "no moonlight from a Moon that has set")
+	check(SkyConditions.moonlit(c, -40.0, 5.0, 60.0) > 8.0 and SkyConditions.moonlit(c, -40.0, 90.0, 60.0) < 4.0, "a full Moon outshines the night, a half Moon far less")
+	check(SkyConditions.moonlit(c, 10.0, 5.0, 60.0) < 1.01, "and by day it adds nothing")
+	check(Telescopes.service_note("fors2", 1987.0).contains("1999") and Telescopes.service_note("wfpc2_pc", 2020.0).contains("2009") and Telescopes.service_note("wfpc2_pc", 1994.5) == "", "a telescope out of its time says so")
+	for k: String in Telescopes.SERVED: check(Telescopes.INSTRUMENTS.has(k), "%s is on the desk" % k)
 	var dark := SkyConditions.sky_v(c, 90.0, -40.0, 0.0, 90.0, -30.0)
 	near(dark, 21.61, 1e-3, "Paranal's dark zenith")
 	check(SkyConditions.sky_v(c, 30.0, -40.0, 0.0, 90.0, -30.0) < dark, "the sky brightens toward the horizon")
@@ -542,6 +564,17 @@ func discs() -> void:
 			var r := sqrt(pow(i + 0.5 - 128.0, 2.0) + pow(j + 0.5 - 128.0, 2.0)) / 40.0
 			if r > 1.3 and r < 2.2: beyond += se[j * w + i]
 	check(beyond > 0.0, "Saturn's rings show past its globe")
+	# Edge on, so that the globe stands alone: flattened by a tenth along its axis.
+	var sx := PlanetDisc.axes("Saturn", tdb)
+	se.fill(0.0)
+	PlanetDisc.paint(se, w, 128.0, 128.0, sp, "Saturn", sr, 1e6, sx[0], sx[0], sx[1], sx[2], tdb)
+	var wide := 0
+	var tall := 0
+	for i in w:
+		if se[128 * w + i] > 0.0: wide += 1
+		if se[i * w + 128] > 0.0: tall += 1
+	near(float(tall) / wide, 0.902, 0.03, "Saturn is flattened")
+	bands()
 
 func radio() -> void:
 	var y := 2026.0

@@ -14,7 +14,7 @@ const PATH := "res://sim/events/vlbi/mm_instruments.gd"
 static func _dish(key: String, site: String, part: int, name: String, short: String, d: float, rate: float, note: String) -> Dictionary:
 	var beam := 1.22 * MmSky.LAMBDA / d / MmSky.AS
 	return {"kind": "radio", "backend": PATH, "mode": "dish", "station": key, "site": site, "part": part, "name": name, "telescope": short, "d": d, "freq": MmSky.FREQ,
-		"bandwidth": BAND, "sefd": EhtArray.STATIONS[key].sefd, "pixel": beam / 3.0, "min_alt": EhtArray.STATIONS[key].min_el, "az_rate": rate, "el_rate": rate * 0.5,
+		"bandwidth": BAND, "sefd": EhtArray.STATIONS[key].sefd, "pixel": beam / 3.0, "min_alt": EhtArray.STATIONS[key].min_el, "az_rate": rate, "el_rate": rate * 0.5, "start": 60.0,
 		"note": "%s A %.0f″ beam at 1.3 mm, mapping one point at a time." % [note, beam]}
 
 static func _array(key: String, site: String, part: int, name: String, follow: String, d: float, phased: float, pixel: float, note: String) -> Dictionary:
@@ -24,7 +24,7 @@ static func _array(key: String, site: String, part: int, name: String, follow: S
 
 static func _eht() -> Dictionary:
 	var out := _dish("alma", "chajnantor", 0, "EHT array", "array", 12.0, 3.0, "")
-	out.merge({"mode": "eht", "pixel": 2e-6, "min_alt": 0.0, "note": "The Event Horizon Telescope: eight stations as one, in April 2017's air: a scan every 20 minutes for the next 24 hours, each as long as the exposure. It sees only what is brighter than about a billion kelvin."}, true)
+	out.merge({"mode": "eht", "pixel": 2e-6, "min_alt": 0.0, "start": 240.0, "note": "The Event Horizon Telescope: eight stations as one, in April 2017's air: a scan every 20 minutes for the next 24 hours, each as long as the exposure. It sees only what is brighter than about a billion kelvin."}, true)
 	return out
 
 static var INSTRUMENTS := {
@@ -155,14 +155,15 @@ static func _expose_eht(req: Dictionary) -> Dictionary:
 		for p: Dictionary in req.parts:
 			jy += float(p.jy)
 			size = maxf(size, 2.0 * float(p.r) if p.has("r") else float(p.fwhm))
-		if o.far > 0: lines.append("Too few baselines for an image.")
+		if req.core != "": lines.append("Too few baselines clear of the noise for an image." if o.far > 0 else "Too short: no baseline stands clear of its noise. Give each scan minutes.")
+		elif o.far > 0: lines.append("Too few baselines for an image.")
 		elif jy < 0.002: lines.append("Too faint: a baseline needs several mJy from a spot the size of a black hole's shadow.")
 		else: lines.append("%s in all, but spread over %s: resolved out. No image." % [ObservatoryInstruments._jy(jy), "%.0f″" % size if size >= 1.0 else "%.1f mas" % (size * 1e3)])
 		if not o.near.is_empty(): lines.append("Only stations on the same mountain see it together.")
 	else:
 		lines.append("Longest %.1f Gλ · beam 20 µas" % (o.longest / 1e9))
 		var g: Dictionary = o.ring
-		lines.append("A ring %.0f µas across" % g.d if g.get("ok", false) else "No ring: a bright core and no hole")
+		lines.append("A ring %.0f µas across" % g.d if g.get("ok", false) else "No ring shows: too few clean baselines for one" if MmSky.COMPACT[req.core].has("ring") else "No ring: a bright core and no hole")
 		if req.core == "Sgr A*": lines.append("It changes in minutes, so this is an average of a moving source.")
 		elif not MmSky.COMPACT[req.core].has("ring"): lines.append("Only the core's published size is modelled, not its jet.")
 	return {"image": VlbiMap.to_image(map, n, 0.0, NAN if not o.map.is_empty() else 1.0), "field": n * VlbiClean.PIXEL * 1e-6, "map": map, "n": n, "ring": o.ring, "far": o.far, "near": o.near, "pairs": o.pairs, "chi": [o.get("chi30", 0.0), o.get("chi12", 0.0), o.get("chi42", 0.0)], "lines": lines}

@@ -261,6 +261,16 @@ which are lit is a guess. No other site has any, as an observatory keeps its mou
 new sites, and at the SMA's standing place, the sky's own glow is drawn 11 to 17 times brighter than in flight, without colour, and
 the ground returns its albedo's share, so that a telescope is a silhouette on a moonless night.
 That is by eye and for the picture only: a telescope's frame uses the published sky brightness.
+**Moonlight** lights the ground, the buildings and the sky and hides the faint stars, from the Moon's
+real phase and altitude (Krisciunas & Schaefer 1991). It is drawn far weaker than it measures, as an
+eye that adapts sees it; the level is by eye.
+**Buildings of their time.** The Magellan telescopes do not stand on Las Campanas before 2000 (first
+light 15 September 2000 and 7 September 2002). Every other structure is drawn on any date, and an
+instrument chosen before its first light, or after its end, says so (`Telescopes.SERVED`).
+**Not drawn**, and said on each site's card: the other domes on Mauna Kea's ridge and the Caltech
+Submillimeter Observatory beside the JCMT, the Toronto and Warsaw domes at Las Campanas, the small
+telescopes at the South Pole, the canal and bridges at Virgo.
+**From orbit** the Earth's air is an 80 km shell; the clouds and seas are the orrery's.
 The first three sites keep their darker night from their own viewpoints
 (`observatorylookcheck` holds Paranal's).
 

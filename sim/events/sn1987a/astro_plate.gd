@@ -9,6 +9,7 @@ extends RefCounted
 
 const SITE := {"lat": -29.01025, "lon": -70.70142, "h": 2275.0}
 const AIR := {"sky_v": 21.8, "k_v": 0.13, "seeing": 1.0}
+const BLUE := {"filter": "B", "lambda": 440e-9}
 const K_B := 0.25               # B extinction, magnitudes per airmass
 ## The telescope: which 10-inch it was is not published in what we read, so f/4.5 is an
 ## estimate; Shelton (1993) gives about 181″ to the millimetre, which agrees with it.
@@ -95,7 +96,7 @@ func expose(jd: float, dt: float, where := SITE, air := AIR) -> void:
 		var s := sky_at(at_jd, c, where, air)
 		light += float(s.trans) * h
 		sky += pow(10.0, -0.4 * float(s.sky_b)) * h
-		for t: Dictionary in Transients.at(at_jd, "B"):
+		for t: Dictionary in Transients.at(at_jd, BLUE):
 			var p := project(t.dir)
 			if not on_plate(p): continue
 			if not extra.has(t.name): extra[t.name] = [p.x, p.y, 0.0]

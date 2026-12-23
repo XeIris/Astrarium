@@ -191,6 +191,14 @@ func layouts() -> void:
 		for k in 60: clear = minf(clear, lerpf(eye, top, k / 60.0) - kea.height_at(lerpf(at.e, q[0], k / 60.0), lerpf(at.n, q[1], k / 60.0)))
 		check(clear > 0.2, "the SMA's antenna at (%.0f, %.0f) is in sight (%.1f m clear)" % [q[0], q[1], clear])
 	kea.group.free()
+	# A mountain has the telescopes of its date.
+	var lco := SiteScene.new(null)
+	lco.build("lascampanas")
+	for x: Array in [[1987.15, false], [2017.63, true]]:
+		lco.season(EarthFrame.J2000 + (float(x[0]) - 2000.0) * 365.25)
+		for p: Dictionary in lco.parts:
+			for node: Node3D in p.nodes: check(node.visible == (bool(x[1]) or p.stage != "lco_magellan"), "%s in %.0f" % [p.stage, x[0]])
+	lco.group.free()
 	# A site opens on its telescope, in what the panels at both sides leave clear.
 	for key: String in SiteRelief.DATA:
 		var v: Dictionary = Facilities.DATA[key].view

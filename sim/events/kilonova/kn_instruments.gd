@@ -18,7 +18,7 @@ static func _filters() -> Dictionary:
 	for k: String in WHEEL:
 		var f: Array = WHEEL[k]
 		# AB magnitudes: 3631 Jy is 5.48 million photons/s/cm²/Å over the wavelength in Å.
-		out[k] = {"name": k, "lambda": f[0] * 1e-9, "band": f[1], "tau": f[2], "photons": 5.4796e6 / (f[0] * 10.0), "sky_dv": f[3], "k_dv": f[4], "band_name": k, "note": f[5]}
+		out[k] = {"name": k, "lambda": f[0] * 1e-9, "band": f[1], "tau": f[2], "photons": 5.4796e6 / (f[0] * 10.0), "ab": true, "sky_dv": f[3], "k_dv": f[4], "band_name": k, "note": f[5]}
 	return out
 
 static var INSTRUMENTS := {

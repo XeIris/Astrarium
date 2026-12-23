@@ -27,7 +27,7 @@ func _init() -> void:
 	var d := (a.o as DVec3).scaled(-1.0)
 	var t0 := Sl9Data.epoch_jd()
 	var n := 0
-	for w: Array in SpaceVantage.windows("hubble", d, t0 + FROM / 86400.0, t0 + TO / 86400.0, 1.0):
+	for w: Array in SpaceVantage.windows("hubble", d, t0 + FROM / 86400.0, t0 + TO / 86400.0):
 		if float(w[1]) - float(w[0]) < 0.005: continue
 		n += 1
 		var saa := []

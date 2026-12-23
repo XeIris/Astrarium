@@ -61,6 +61,7 @@ static func _kernel(psf: Dictionary, p: float) -> Dictionary:
 	var tab: PackedFloat64Array = psf.p
 	var dr: float = psf.dr
 	var reach: float = dr * (tab.size() - 1)
+	var air: bool = psf.get("air", false)
 	var kr := clampi(ceili(reach / p) + 1, 1, MAX_KERNEL)
 	var dim := 2 * kr + 1
 	var out: Array[PackedFloat32Array] = []
@@ -93,6 +94,7 @@ static func _kernel(psf: Dictionary, p: float) -> Dictionary:
 							var f := sqrt(dx * dx + dy * dy) / dr
 							var ix := int(f)
 							if ix < tab.size() - 1: s += lerpf(tab[ix], tab[ix + 1], f - ix)
+							elif air: s += tab[-1] * pow(reach / (f * dr), 11.0 / 3.0)
 					s *= area
 					k[j * dim + i] = s
 					total += s
@@ -135,8 +137,8 @@ static func _wings(e: PackedFloat32Array, w: int, psf: Dictionary, p: float, kr:
 			var dx := i + 0.5 - cx
 			var r := sqrt(dx * dx + dy * dy) * p
 			if r >= far: continue
-			# The kernel already holds what the table reaches inside its box.
-			if r < reach and absi(i - ix) <= kr and absi(j - iy) <= kr: continue
+			# The kernel already holds its own box.
+			if (r < reach or seeing_limited) and absi(i - ix) <= kr and absi(j - iy) <= kr: continue
 			if r < reach:
 				var f := r / dr
 				var k := int(f)
@@ -303,9 +305,9 @@ static func expose(req: Dictionary) -> Dictionary:
 			resolved = true
 			gamma = JupiterDisc.DISPLAY_GAMMA
 		else:
-			PlanetDisc.paint(e, w, cx, cy, p, b.name, r, light, b.o, b.to_sun, east, north, float(req.tdb))
+			PlanetDisc.paint(e, w, cx, cy, p, b.name, r, light, b.o, b.to_sun, east, north, float(req.tdb) - float(b.get("lag", 0.0)) / 86400.0)
 			resolved = true
-	var galaxies := DeepSky.paint(e, w, c, east, north, p, String(row.get("band_name", "V")), rate) if req.get("galaxies", true) else 0
+	var galaxies := DeepSky.paint(e, w, c, east, north, p, row, rate) if req.get("galaxies", true) else 0
 	_blur(e, w, fwhm / 2.3548 / p)
 	for q: Array in points:
 		_stamp(e, w, kern, q[0], q[1], q[2])
@@ -317,8 +319,9 @@ static func expose(req: Dictionary) -> Dictionary:
 		var radius: float = (half + float(kern.r)) * p * 1.4143
 		stars = SkyField.catalogue(c, radius, float(req.year))
 		stars.append_array(SkyField.faint(c, radius, lim + 1.5 if is_finite(lim) else 16.0))
+		stars.append_array(DeepSky.quasars(c, radius))
 		if req.has("jd"):
-			for q: Dictionary in Transients.near(c, radius, float(req.jd), String(row.get("band_name", "V"))): stars.append([q.dir, float(q.m)])
+			for q: Dictionary in Transients.near(c, radius, float(req.jd), row): stars.append([q.dir, float(q.m)])
 	var drawn := 0
 	for s: Array in stars:
 		var d: DVec3 = s[0]
@@ -332,7 +335,8 @@ static func expose(req: Dictionary) -> Dictionary:
 		if behind: continue
 		var sx: float = half - d.dot(east) / k / p
 		var sy: float = half - d.dot(north) / k / p
-		var sn: float = rate.call(float(s[1]))
+		# The catalogue's magnitudes are V, with a colour; a transient's is the filter's own.
+		var sn: float = rate.call(float(s[1]) + (BandColour.offset(float(s[2]), row) if s.size() > 2 else 0.0))
 		_stamp(e, w, kern, sx, sy, sn)
 		_wings(e, w, psf, p, kern.r, sx, sy, sn)
 		drawn += 1
@@ -361,7 +365,7 @@ static func expose(req: Dictionary) -> Dictionary:
 	}
 	var tv: float = req.get("target_v", NAN)
 	if is_finite(tv):
-		var n: float = rate.call(tv)
+		var n: float = rate.call(tv + float(req.get("target_dm", 0.0)))
 		out.target_v = tv
 		out.target_e = n * ee
 		out.snr = snr(n * ee, npix, sky_e, dark_e, read)
@@ -401,7 +405,7 @@ static func _expose_radio(req: Dictionary) -> Dictionary:
 		var i := floori(cx); var j := floori(cy)
 		if i >= 0 and j >= 0 and i < w and j < w: map[j * w + i] += jy
 	var flux_at_centre := 0.0
-	for s: Dictionary in Telescopes.RADIO.values():
+	for s: Dictionary in Telescopes.RADIO.values() + Telescopes.RADIO_FAINTER.values():
 		var d := EarthFrame.radec_vec(deg_to_rad(float(s.ra)), deg_to_rad(float(s.dec)))
 		var jy := Telescopes.radio_jy(s, float(row.freq), float(req.year))
 		add.call(d, jy)

@@ -32,6 +32,9 @@ const PLUME_TAU := 3.0
 ## How a frame of Jupiter is shown: its belts differ by a few parts in ten, so stretch them apart.
 const DISPLAY_GAMMA := 1.45
 
+## Minnaert's law climbs without end at a sunlit limb where k < 1: held from here out.
+const LIMB := 0.15
+
 static var _rgb := PackedByteArray()
 static var _lin := PackedFloat32Array()
 
@@ -157,7 +160,7 @@ static func paint(e: PackedFloat32Array, w: int, cx: float, cy: float, p: float,
 						var tr := exp(-tau * depth * 0.5 * (1.0 / maxf(mu, 0.12) + 1.0 / maxf(mu0, 0.12)))
 						f = f * tr + haze * (1.0 - tr)
 				v += f
-			e[j * w + i] += v / subs * pow(mu0, k) * pow(mu, k - 1.0) * per
+			e[j * w + i] += v / subs * pow(mu0, k) * pow(maxf(mu, LIMB), k - 1.0) * per
 	if t0 > -30.0 and t0 < 7.0 * 86400.0: _plumes(e, w, g, l, per, t0, texp, row, p)
 
 ## The disc's summed I/F on a grid of 100 pixels to the radius.
@@ -173,7 +176,7 @@ static func _disc_total(l: Dictionary, g: JupiterGeom) -> float:
 			var mu0 := nn.dot(c.s)
 			if mu <= 0.0 or mu0 <= 0.0: continue
 			var ll := JupiterGeom.lat_lon(h)
-			sum += clouds(l, ll[0], ll[1]) * pow(mu0, l.k) * pow(mu, l.k - 1.0) * 16.0
+			sum += clouds(l, ll[0], ll[1]) * pow(mu0, l.k) * pow(maxf(mu, LIMB), l.k - 1.0) * 16.0
 	return maxf(sum, 1e-9)
 
 static func _plumes(e: PackedFloat32Array, w: int, g: JupiterGeom, l: Dictionary, per: float, t0: float, texp: float, row: Dictionary, p: float) -> void:
@@ -239,4 +242,4 @@ static func _glow(e: PackedFloat32Array, w: int, g: JupiterGeom, f: Dictionary, 
 		var x := floori(px.x)
 		var y := floori(px.y)
 		if x < 0 or y < 0 or x >= w or y >= w: continue
-		e[y * w + x] += Sl9Plume.photon_flux(h.temp, h.d, au_px, float(row.lambda)) * float(row.band) * area * float(row.tau) * texp / steps
+		e[y * w + x] += (Sl9Plume.METHANE if row.get("methane", false) else 1.0) * Sl9Plume.photon_flux(h.temp, h.d, au_px, float(row.lambda)) * float(row.band) * area * float(row.tau) * texp / steps

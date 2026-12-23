@@ -42,6 +42,7 @@ var _tree_mats: Array = []
 var _lamps := SiteLamps.new()
 var _snow: Array = []            # the snow line by month, m
 var _snow_line := 1.0e9
+var _moon: DirectionalLight3D = null
 
 ## `view` may be null: a check stands a site up with nothing to draw it.
 func _init(view: LocalView) -> void:
@@ -55,12 +56,14 @@ func _init(view: LocalView) -> void:
 	_mat.shader = SHADER
 
 func dispose() -> void:
+	if _moon != null: _moon.queue_free()
 	if local != null: local.unplace(group)
 	if is_instance_valid(group): group.queue_free()
 
 ## Stand up site `site_key`, or clear to the bare planet for "" (a custom site).
 func build(site_key: String) -> void:
 	if site_key == key: return
+	moonlight(Vector3.UP, 0.0)
 	_lamps = SiteLamps.new()
 	key = site_key
 	for c in group.get_children():
@@ -92,7 +95,7 @@ func build(site_key: String) -> void:
 		for node in nodes:
 			_pose(node, stage, p.get("pose", {}))
 			_lamps.add(node, stage)
-		parts.append({"node": nodes[0], "nodes": nodes, "stage": stage, "pose": p.get("pose", {}), "follow": String(p.get("follow", ""))})
+		parts.append({"node": nodes[0], "nodes": nodes, "stage": stage, "pose": p.get("pose", {}), "follow": String(p.get("follow", "")), "from": float(p.get("from", -INF))})
 	SiteModels.close(_open)
 	if d.ground == "cheshire": group.add_child(_trees(d))
 	_cover(d)
@@ -416,8 +419,10 @@ func animate(dt: float) -> void:
 		if pose.has("dome"): live.dome = live.az
 		for node: Node3D in p.nodes: _pose(node, p.stage, live)
 
-## The snow line follows the civil date through a site's twelve monthly heights.
+## What the civil date decides: which telescopes stand yet, and the snow line, through a site's twelve monthly heights.
 func season(jd: float) -> void:
+	for p: Dictionary in parts:
+		if is_finite(p.from): for node: Node3D in p.nodes: node.visible = jd > EarthFrame.J2000 + (float(p.from) - 2000.0) * 365.25
 	var line := 1.0e9
 	if not _snow.is_empty():
 		var m := fposmod((jd - 2451544.5) / 365.2425, 1.0) * 12.0 - 0.5
@@ -712,6 +717,25 @@ func light(sun_l: Vector3, eye: float, night := 0.0) -> void:
 		t.set_shader_parameter("uSkyI", gm.get_shader_parameter("uSkyI"))
 		t.set_shader_parameter("uSunY", sun_l.y)
 		t.set_shader_parameter("uNightSky", glow)
+
+## Moonlight on the buildings and the ground: `to_moon` in the site's axes, `level` its energy, none at 0.
+func moonlight(to_moon: Vector3, level: float) -> void:
+	if level < 1e-4 or to_moon.y < 0.02:
+		if _moon != null: _moon.visible = false
+		return
+	if _moon == null:
+		_moon = DirectionalLight3D.new()
+		_moon.light_color = Color(0.86, 0.91, 1.0)
+		_moon.light_specular = 0.3
+		_moon.shadow_enabled = true
+		_moon.directional_shadow_max_distance = 600.0
+		_moon.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY
+		_moon.light_cull_mask = local.sun.light_cull_mask
+		_moon.layers = local.sun.layers
+		local.root.add_child(_moon)
+	_moon.visible = true
+	_moon.light_energy = level
+	_moon.basis = Basis.looking_at(-to_moon, Vector3.UP if absf(to_moon.y) < 0.99 else Vector3.RIGHT)
 
 ## Hedgerow oaks and the conifers round the Lovell, as one instanced mesh each.
 func _trees(d: Dictionary) -> Node3D:

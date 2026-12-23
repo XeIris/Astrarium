@@ -37,10 +37,12 @@ static func dir_of(s: Dictionary) -> DVec3:
 static func thermal(kelvin: float, r: float) -> float:
 	return 2.0 * 1.380649e-23 * kelvin * PI * pow(r * AS, 2.0) / (LAMBDA * LAMBDA) * 1e26
 
-## A star of magnitude `v` taken for a Sun further off: [Jy, radius ″].
-static func star(v: float) -> Array:
-	var r := 959.6 * pow(10.0, -0.2 * (v + 26.74))
-	return [thermal(6000.0, r), r]
+## A star's photosphere from its V and B − V: as wide as a black disc of its temperature must be to shine so
+## (550 nm, against the Sun's 959.6″, V −26.74 and 5772 K). [Jy, radius ″].
+static func star(v: float, bv := 0.65) -> Array:
+	var t := BrightStars.bv_teff(bv)
+	var r := 959.6 * pow(10.0, -0.2 * (v + 26.74)) * sqrt((exp(26160.0 / t) - 1.0) / (exp(26160.0 / 5772.0) - 1.0))
+	return [thermal(t, r), r]
 
 ## [east, north] of `d` from `c` in ″, or [] on the sky's other half.
 static func offset(c: DVec3, d: DVec3) -> Array:
@@ -82,7 +84,7 @@ static func parts(c: DVec3, reach: float, year: float, bodies: Array, target: Di
 		var r: float = float(b.radius) / AS
 		out.append({"jy": thermal(KELVIN[b.name], r), "e": at[0], "n": at[1], "r": r, "name": b.name})
 	if target.get("kind") == "star" and is_finite(float(target.get("v", NAN))) and core == "":
-		var s := star(float(target.v))
+		var s := star(float(target.v), float(target.get("bv", 0.65)))
 		out.append({"jy": s[0], "e": 0.0, "n": 0.0, "r": s[1], "name": "star"})
 	return {"parts": out, "core": core}
 

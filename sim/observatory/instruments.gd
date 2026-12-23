@@ -93,6 +93,7 @@ func site_seeing() -> float:
 	return float(conditions().seeing)
 
 func seeing_now() -> float:
+	if obs.in_space(): return 0.0
 	return site_seeing() if is_nan(seeing) else seeing
 
 # TARGET
@@ -152,7 +153,7 @@ static func _star_at(label: String, d: DVec3, year: float, tol := deg_to_rad(0.1
 		if float(h[1]) < best_v:
 			best = h
 			best_v = float(h[1])
-	if best != null: return {"name": label, "kind": "star", "dir": best[0], "v": best_v}
+	if best != null: return {"name": label, "kind": "star", "dir": best[0], "v": best_v, "bv": best[2]}
 	return {"name": label, "kind": "sky", "dir": d, "v": NAN}
 
 ## Take a sky click: `d` is the J2000 direction, `tol` the click's slack (rad).
@@ -182,7 +183,7 @@ func pick(d: DVec3, tol: float) -> void:
 			_set_target({"name": n, "kind": "radio", "dir": EarthFrame.radec_vec(deg_to_rad(float(s.ra)), deg_to_rad(float(s.dec))), "v": NAN}, false)
 			return
 	if hit != null:
-		_set_target({"name": _name_star(hit[0]), "kind": "star", "dir": hit[0], "v": hit_v}, false)
+		_set_target({"name": _name_star(hit[0]), "kind": "star", "dir": hit[0], "v": hit_v, "bv": hit[2]}, false)
 	else:
 		_set_target({"name": _radec_text(d), "kind": "sky", "dir": d, "v": NAN}, false)
 
@@ -274,7 +275,8 @@ func status() -> Dictionary:
 	var la := deg_to_rad(float(obs.lat))
 	var back := backend()
 	var out: Dictionary = back.reach(r, alt, sun_alt, sun_angle) if back != null and back.has_method("reach") else reachable(r, alt, sun_alt, sun_angle)
-	if obs.in_space() and back == null: out = SpaceVantage.reach(obs.site_key, r, obs.civil(), d, sun_angle)
+	if obs.in_space() and back == null: out = SpaceVantage.reach(obs.site_key, r, obs.civil(), d, sun_angle,
+		rad_to_deg(acos(clampf((d as DVec3).dot(body_dir(obs.stage.state.body_named("Moon"))), -1.0, 1.0))))
 	out.alt = alt
 	out.az = az
 	out.x = SkyConditions.airmass(alt) if not obs.in_space() else 1.0
@@ -297,6 +299,11 @@ func binning() -> int:
 	var full := maxi(ceili(float(r.fov) / (float(r.pixel) * w)), 1)
 	return maxi(full / 4, 2) if field == "wide" else full
 
+## Pixels across the frame: never past the edge of the detector.
+func _width(r: Dictionary) -> int:
+	if r.kind == "radio": return W_RADIO
+	return clampi(int(float(r.fov) / (float(r.pixel) * binning()) + 0.01), 16, W_OPTICAL)
+
 ## The bodies near `c`, with what the imager wants of each.
 func _bodies(c: DVec3, r: Dictionary) -> Array:
 	var out := []
@@ -315,7 +322,7 @@ func _bodies(c: DVec3, r: Dictionary) -> Array:
 		var radius := asin(clampf(b.radius / dist, 0.0, 1.0))
 		if d.dot(c) < cos(field_r + radius): continue
 		if n == "Sun" and r.kind != "radio": continue
-		var e := {"name": n, "dir": d, "radius": radius, "o": d.scaled(-1.0), "to_sun": EarthFrame.from_scene(sun.pos.sub(b.pos)).normalized(),
+		var e := {"name": n, "dir": d, "radius": radius, "o": d.scaled(-1.0), "lag": dist * 499.004784, "to_sun": EarthFrame.from_scene(sun.pos.sub(b.pos)).normalized(),
 			"jy": Telescopes.body_jy(n, radius, dist, float(r.get("freq", 1.5e9)))}
 		if n != "Sun":
 			var alpha := rad_to_deg(acos(clampf(float((e.to_sun as DVec3).dot(e.o)), -1.0, 1.0)))
@@ -364,17 +371,20 @@ func expose() -> String:
 	SkyField.prepare()
 	Transients.prepare()
 	var tv := float(target.get("v", NAN))
+	var dm: float = BandColour.offset(float(target.bv), r) if target.has("bv") else 0.0
 	# A resolved disc over the frame's centre has no star's aperture to report.
 	var ext := false
 	for b: Dictionary in bodies:
 		if not b.has("v"): continue
 		var resolved: bool = float(b.radius) / (float(r.get("pixel", 1.0)) * binning() * Imager.AS) >= 2.0
 		if resolved and (b.dir as DVec3).dot(c) > cos(float(b.radius)): ext = true
-		if target.kind == "body" and b.name == target.name: tv = float(b.v)
+		if target.kind == "body" and b.name == target.name:
+			tv = float(b.v)
+			dm = BodyColour.offset(b.name, r)
 	var c_stamp := "%s UTC" % TimeScales.stamp(obs.civil())
 	var req := {"row": r, "centre": c, "x": st.x, "k_v": float(c_site.k_v), "sky_v": sky_now(st), "seeing": seeing_now(), "exposure": exposure, "nd": nd,
-		"bin": binning(), "w": W_RADIO if r.kind == "radio" else W_OPTICAL, "seed": _seed, "year": EarthFrame.year_of(obs.tt()), "tdb": obs.tdb(), "jd": obs.civil(), "bodies": bodies,
-		"target_v": NAN if ext else tv, "extended": ext, "target_name": String(target.name), "stamp": c_stamp, "alt": st.alt,
+		"bin": binning(), "w": _width(r), "seed": _seed, "year": EarthFrame.year_of(obs.tt()), "tdb": obs.tdb(), "jd": obs.civil(), "bodies": bodies,
+		"target_v": NAN if ext else tv, "target_dm": dm, "extended": ext, "target_name": String(target.name), "stamp": c_stamp, "alt": st.alt,
 		"radiation": SpaceVantage.SAA_RATE if SpaceVantage.in_saa(obs.site_key, obs.civil()) else 1.0}
 	_pending = {"req": req}
 	_task = WorkerThreadPool.add_task(_work.bind(_pending), false, "Imager frame")
@@ -531,11 +541,10 @@ func sync() -> void:
 	if here.is_empty() and key != "":
 		key = ""
 		r = {}
-	hud.set_text("obsInstNote", String(r.get("note", "No instrument at this site. Choose one from the list to go to it." if here.is_empty() else "")))
 	hud.set_slider("obsExposure", U.log10(exposure), _time_text(exposure))
 	var see := seeing_now()
 	hud.set_slider("obsSeeing", see, "no air" if see <= 0.0 else "%.2f″%s" % [see, " median" if is_nan(seeing) else ""])
-	hud.set_shown("obsSeeingRow", r.get("kind", "optical") == "optical")
+	hud.set_shown("obsSeeingRow", r.get("kind", "optical") == "optical" and not r.get("space", false))
 	hud.set_button_text("obsExpose", "Exposing…" if _task >= 0 else ("Integrate" if r.get("kind") == "radio" else "Read out" if r.get("kind") in ["gw", "gamma"] else "Expose"))
 	hud.show_plates(frame, frame_tex, held, held_tex)
 	hud.set_text("obsFrameStats", _frame_text(frame))
@@ -544,6 +553,9 @@ func sync() -> void:
 
 func sync_status() -> void:
 	var hud = obs.stage.hud
+	var inst := row()
+	hud.set_text("obsInstNote", (String(inst.note) + Telescopes.service_note(key, EarthFrame.year_of(obs.tt()))) if not inst.is_empty() else
+		"No instrument at this site. Choose one from the list to go to it." if Telescopes.at_site(obs.site_key).is_empty() else "")
 	var st := status()
 	if st.is_empty():
 		for id in ["obsTAlt", "obsTAz", "obsTAir", "obsTRise", "obsTSet", "obsTSlew"]: hud.set_text(id, "—")

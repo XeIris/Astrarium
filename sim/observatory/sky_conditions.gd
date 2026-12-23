@@ -111,6 +111,12 @@ static func star_gain(c: Dictionary, sun_alt: float) -> float:
 	var tw := twilight_v(sun_alt)
 	return maxf(sqrt(dark / (dark + (nl_of_v(tw) if is_finite(tw) else 0.0))), DAY_STAR_GAIN)
 
+## How many times brighter the Moon makes the zenith than the night, or twilight, does alone.
+static func moonlit(c: Dictionary, sun_alt: float, alpha: float, alt_moon: float) -> float:
+	var tw := twilight_v(sun_alt)
+	var alone := nl_of_v(float(c.sky_v)) + (nl_of_v(tw) if is_finite(tw) else 0.0)
+	return 1.0 + moon_nl(float(c.k_v), alpha, 90.0 - alt_moon, alt_moon, 90.0) / alone
+
 ## V mag/arcsec² at a target: the dark sky brightened along the slant (airglow's van
 ## Rhijn law, mostly), then twilight and moonlight added. `c` is a SITES row.
 static func sky_v(c: Dictionary, alt_target: float, sun_alt: float, moon_alpha: float, moon_rho: float, alt_moon: float) -> float:

@@ -28,7 +28,7 @@ static func _at(tab: Array, nm: float) -> float:
 
 ## Magnitudes to add to a body's V for `row`'s band: 0 for an instrument with no filters.
 static func offset(body_name: String, row: Dictionary) -> float:
-	if not row.has("filter"): return 0.0
+	if not row.has("filter") or row.get("band_name", "") == "V": return 0.0
 	var nm: float = float(row.lambda) * 1e9
 	var sun: float = _at(SUN, nm) * nm / float(row.get("photons", Telescopes.V_PHOTONS))
 	var sun_v: float = _at(SUN, 550.0) * 550.0 / Telescopes.V_PHOTONS

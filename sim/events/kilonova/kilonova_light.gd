@@ -4,18 +4,15 @@ extends RefCounted
 # The kilonova of 17 August 2017 for any telescope on any date (Transients): the published
 # magnitudes where there are any, so a frame taken then finds it at its brightness.
 
-## Hubble's and other wheels' names for bands near the table's.
-const LIKE := {"U": "u", "R": "r", "I": "i", "Ks": "K", "y": "Y"}
-
-static func transients(jd: float, band: String) -> Array:
+## Its magnitudes are AB; a filter that counts from Vega gets them so.
+static func transients(jd: float, row: Dictionary) -> Array:
 	var t := KnData.days(jd)
 	if t <= 0.0 or t > 60.0: return []
-	var b := String(LIKE.get(band, band))
-	if not KnData.LIGHT.has(b):
-		# "F555W" is 555 nm.
-		var nm := band.trim_prefix("F").to_int()
-		b = KnData.nearest(nm if nm > 200 else 550.0)
-	return [{"name": "AT 2017gfo", "dir": KnData.dir(), "m": KnData.mag(b, t), "teff": temperature(t)}]
+	var nm: float = float(row["lambda"]) * 1e9 if row.has("filter") else 550.0
+	var b := String(row.get("band_name", ""))
+	if not KnData.LIGHT.has(b): b = KnData.nearest(nm)
+	var m := KnData.mag(b, t) - (0.0 if row.get("ab", false) else BandColour.ab_offset(nm))
+	return [{"name": "AT 2017gfo", "dir": KnData.dir(), "m": m, "teff": temperature(t)}]
 
 ## The colour it has: its published blackbody fits, joined up.
 static func temperature(t: float) -> float:

@@ -26,6 +26,10 @@ const MOON_NIGHT_MAX := 10.0
 const NIGHT_BOUNCE := 0.012
 ## What a unit of the sky's emission gain draws overhead, linear: read from a frame.
 const NIGHT_LEVEL := 3.0e-8
+## The full Moon's light on a site after dark, against 1 for the Sun at noon: by eye.
+const MOONLIGHT := 0.2
+## From orbit the air is a thin line: the shell drawn for a distant globe (3.5% of its radius), brought down to 80 km.
+const THIN_AIR := 1.0125 / 1.035
 
 var stage   # main.gd
 var active := false
@@ -329,6 +333,11 @@ func _set_craft(key: String) -> void:
 	if craft != null and craft.key == key: return
 	if craft != null: craft.dispose()
 	craft = SpaceCraft.new(stage.flight.local, key) if key != "" else null
+	if craft != null: return
+	var earth: Body = stage.state.body_named("Earth")
+	var viz = earth.viz if earth != null else null
+	if viz is Bodies.AccretionWrap: viz = viz.inner
+	if viz is RockyVisual.RockyViz and viz.atmo != null: viz.atmo.scale = Vector3.ONE
 
 ## A custom site; NaN keeps that coordinate.
 func set_custom(la: float, lo: float, he: float) -> void:
@@ -516,7 +525,9 @@ func _drive_craft(dt: float) -> void:
 	if aim == null: aim = desk.body_dir(stage.state.body_named("Jupiter"))
 	craft.update(dt, _to_local(aim), sun_local, Vector3.UP, stage.cam_fov)
 	var viz = earth.viz.inner if earth.viz is Bodies.AccretionWrap else earth.viz
-	if viz is RockyVisual.RockyViz: viz.hold_surface(SpaceVantage.earth_basis(tt()))
+	if viz is RockyVisual.RockyViz:
+		viz.hold_surface(SpaceVantage.earth_basis(tt()))
+		if viz.atmo != null: viz.atmo.scale = Vector3.ONE * THIN_AIR
 	var moon: Body = stage.state.body_named("Moon")
 	if moon != null: _expose_moon(moon, moon.scene_pos.distance_to(stage.cam_pos))
 
@@ -561,7 +572,19 @@ func _drive_local(dt: float) -> void:
 	# The stars dim against the sky as a camera's exposure closes.
 	var row: Dictionary = SkyConditions.SITES.get(site_key, SkyConditions.SITES.custom)
 	var here: Dictionary = Facilities.DATA.get(site_key, {}).get("places", {}).get(standing, {})
-	var lift := SkyConditions.night_glow(row, here)
+	var moon: Body = stage.state.body_named("Moon")
+	# The eye follows moonlight only partly, as it does twilight: a moonlit site is drawn a few times brighter, not
+	# the thousand it measures.
+	var moonlit := 1.0
+	site_scene.moonlight(Vector3.UP, 0.0)
+	if moon != null:
+		var seen_from := EarthFrame.from_scene(moon.scene_pos.sub(stage.cam_pos)).normalized()
+		var alpha: float = rad_to_deg(acos(clampf(EarthFrame.from_scene(sun_b.pos.sub(moon.pos)).normalized().dot(seen_from.scaled(-1.0)), -1.0, 1.0)))
+		var up_deg := rad_to_deg(EarthFrame.altitude(frame, seen_from))
+		moonlit = SkyConditions.moonlit(row, sun_alt, alpha, up_deg)
+		var at := to_flight.call(seen_from) as DVec3
+		site_scene.moonlight(Vector3(at.dot(fr.east), at.dot(fr.up), at.dot(fr.north)), MOONLIGHT * pow(10.0, -0.4 * 0.62 * (0.026 * alpha + 4e-9 * pow(alpha, 4.0))) * smoothstep(-6.0, -14.0, sun_alt))
+	var lift := SkyConditions.night_glow(row, here) * pow(moonlit, 0.25)
 	var glow: float = float(local.sky_mat.get_shader_parameter("uEmitGain")) * lift
 	local.sky_mat.set_shader_parameter("uEmitGain", glow)
 	local.sky_mat.set_shader_parameter("uEmitGrey", 1.0 if lift > 1.0 else 0.0)
@@ -569,8 +592,7 @@ func _drive_local(dt: float) -> void:
 	site_scene.light(fr.sun_local, maxf(_local_pos.y - site_scene.patch_y, 1.0), glow * NIGHT_LEVEL if lift > 1.0 else 0.0)
 	var want := SkyConditions.star_gain(row, sun_alt)
 	_sky_gain += (want - _sky_gain) * (1.0 - exp(-maxf(dt, 0.0) / 0.8))
-	SkyModel.apply_day_gain(stage.pipe.sky_materials, _sky_gain)
-	var moon: Body = stage.state.body_named("Moon")
+	SkyModel.apply_day_gain(stage.pipe.sky_materials, maxf(_sky_gain / sqrt(moonlit), SkyConditions.DAY_STAR_GAIN))
 	if moon == null: return
 	var seen: DVec3 = moon.scene_pos.sub(stage.cam_pos)
 	var dist := seen.length()
