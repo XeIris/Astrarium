@@ -60,6 +60,9 @@ func begin() -> void:
 func finish() -> void:
 	settle()
 
+func idle() -> bool:
+	return _task < 0 and _jobs.is_empty()
+
 func _toast(msg: String) -> void:
 	if events != null and events.deck != null: events.toast(msg)
 

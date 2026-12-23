@@ -43,6 +43,10 @@ func begin() -> void:
 func finish() -> void:
 	pass
 
+## Whether no worker has a job of this run's.
+func idle() -> bool:
+	return true
+
 ## The clock went from `t0` to `t1` seconds, maybe across the whole event in one step.
 func advance(_t0: float, _t1: float) -> void:
 	pass

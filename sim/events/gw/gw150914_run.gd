@@ -80,6 +80,9 @@ func begin() -> void:
 func finish() -> void:
 	jobs.stop()
 
+func idle() -> bool:
+	return not jobs.any()
+
 # THE CLOCK
 
 func advance(t0: float, t1: float) -> void:

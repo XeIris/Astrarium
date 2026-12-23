@@ -73,6 +73,9 @@ func begin() -> void:
 func finish() -> void:
 	_settle()
 
+func idle() -> bool:
+	return _task < 0
+
 # A check may fly the run with no stage and no deck.
 func _toast(msg: String) -> void:
 	if events.deck != null: events.toast(msg)

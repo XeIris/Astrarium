@@ -478,8 +478,12 @@ func _soak_check() -> void:
 						ev.select_station(k)
 						ev.set_view(view)
 						for i in 4: stage.animate(1.0 / 60.0)
-						# A view left before its workers finish keeps nothing of theirs until a later round.
-						for i in 20: await stage.get_tree().process_frame
+						# A view left before its workers finish keeps nothing of theirs until a later round, and on a
+						# busy machine that would make the first round the smaller one.
+						for i in 1200:
+							if i >= 20 and ev.run.idle(): break
+							await stage.get_tree().process_frame
+							stage.animate(0.0)
 						await _drawn_frame()
 			ev.open_archive()
 			for i in 4: stage.animate(1.0 / 60.0)

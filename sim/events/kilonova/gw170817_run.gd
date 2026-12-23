@@ -102,6 +102,9 @@ func finish() -> void:
 	_wait.clear()
 	_settle()
 
+func idle() -> bool:
+	return _task < 0 and _wait.is_empty()
+
 # A check may fly the run with no stage and no deck.
 func toast(msg: String) -> void:
 	if events != null and events.deck != null: events.toast(msg)

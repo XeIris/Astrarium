@@ -89,6 +89,9 @@ func finish() -> void:
 	_stop = true
 	wait()
 
+func idle() -> bool:
+	return _task < 0
+
 # TIME
 
 func advance(t0: float, t1: float) -> void:
