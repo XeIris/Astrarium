@@ -104,8 +104,8 @@ const DATA := {
 		"orbit": {"e": -40.0, "n": 70.0, "radius": 165.0, "height": 42.0, "look": 3.0, "secs": 48.0},
 		# North of the Swope: the way the Magellanic Clouds stand when they are high.
 		"view": {"e": 9.0, "n": 33.0, "eye": 1.7, "az": 204.0, "alt": 14.0},
-		# Inside the walls beside the telescope, its roof rolled off to the north.
-		"places": {"astrograph": {"e": -119.9, "n": 196.8, "eye": 1.7, "az": 172.0, "alt": 14.0, "glow": 11.0}},
+		# By the north wall, so that the telescope stands before the southern sky and no wall hides it.
+		"places": {"astrograph": {"e": -117.7, "n": 196.55, "eye": 1.7, "az": 172.0, "alt": 14.0, "glow": 11.0}},
 	},
 	"chajnantor": {
 		"telescope": "ALMA and APEX", "kind": "66 antennas for millimetre and submillimetre waves",
