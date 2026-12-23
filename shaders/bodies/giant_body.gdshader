@@ -7,6 +7,7 @@ render_mode unshaded, cull_back, depth_draw_opaque;
 #include "res://shaders/common/suns.gdshaderinc"
 #include "res://shaders/common/temp_pass.gdshaderinc"
 #include "res://shaders/bodies/terrain_noise.gdshaderinc"
+#include "res://shaders/events/sl9_scars.gdshaderinc"
 
 uniform float uTime = 0.0;
 uniform float uSeed = 0.0;
@@ -215,6 +216,7 @@ void fragment() {
 	col = mix(col, vortexCol, vortexMask);
 	}
 	col = mix(col, mc, mapK);
+	col = sl9_darken(col, p);
 
 	// --- lighting: no specular (no surface), strong limb darkening.
 	vec3 N = normalize(vWN);
@@ -251,6 +253,7 @@ void fragment() {
 		}
 		lit += col * uSunColor[i] * uSunInt[i] * diff * minn * sh * eclipse(i, N);
 	}
+	lit += col * sl9_flash(p);
 	// Starlight only: the night side must stay as black as the sky it hides.
 	lit += col * vec3(0.0015, 0.0017, 0.0022);
 

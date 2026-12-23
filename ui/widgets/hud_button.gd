@@ -8,6 +8,11 @@ extends Button
 
 var kind := "Toggle"
 var active := false
+## Keep the label's own case, whatever the kind: 64 ms is not 64 MS, nor the g filter the G.
+var as_written := false:
+	set(on):
+		as_written = on
+		set_label(_label)
 var _label := ""
 
 func _init(k := "Toggle", t := "", tip := "") -> void:
@@ -28,7 +33,7 @@ func set_kind(k: String) -> void:
 
 func set_label(t: String) -> void:
 	_label = t
-	text = t.to_upper() if HudTheme.kind_up(kind) else t
+	text = t.to_upper() if HudTheme.kind_up(kind) and not as_written else t
 
 func get_label() -> String:
 	return _label

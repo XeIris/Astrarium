@@ -1333,12 +1333,14 @@ func _build_galaxy(b: Node) -> void:
 func _build_observatory(b: Node) -> void:
 	var clock := L(null, "", {"fs": 10.0, "c": T.ACCENT_2, "ls": 0.5}, "obsClock")
 	var s := _section(b, "Observatory", [clock])
-	var sg := grid(s, [1.0, 1.0], 6.0, 6.0, 0.0, 8.0)
-	for site in [["jodrell", "Jodrell Bank", "53.2° N, the Lovell Telescope's site: a circumpolar sky and short summer nights."],
-			["maunakea", "Mauna Kea", "19.8° N, 4145 m, Keck: near the equator, so most of both hemispheres' sky rises."],
-			["paranal", "Cerro Paranal", "24.6° S, 2635 m, the VLT: the southern sky, the Magellanic Clouds and the galactic centre overhead."],
-			["custom", "Custom", "Any latitude, longitude and height on the WGS-84 ellipsoid."]]:
-		B(sg, "Toggle", site[1], "[data-obs-site=%s]" % site[0], site[2]).pressed.connect(func(): obs_site.emit(site[0]))
+	var sites := HudSelect.new("FdSelect")
+	var opts := []
+	for k: String in ObservatorySites.ORDER: opts.append([k, "%s, %s" % [ObservatorySites.SITES[k].name, ObservatorySites.SITES[k].where]])
+	sites.set_options(opts + [["custom", "Custom: any latitude, longitude and height"]])
+	sites.tooltip_text = "Where to observe from."
+	sites.chosen.connect(func(k: String): obs_site.emit(k))
+	s.add_child(m(sites, 0.0, 8.0))
+	reg("obsSiteList", sites)
 	m(L(s, "", {"fs": 9.5, "c": T.TEXT_DIM, "lh": 1.5}, "obsSite", true), 0.0, 8.0)
 	_row(s, "obsLat", "Latitude", "Geodetic latitude on WGS-84. Changing it makes this a custom site.", -90, 90, 0, 0.01, "0°")
 	_row(s, "obsLon", "Longitude", "East longitude. Changing it makes this a custom site.", -180, 180, 0, 0.01, "0°")
@@ -1398,7 +1400,22 @@ func _build_instrument_panel() -> void:
 	for k: String in Telescopes.ORDER:
 		var row: Dictionary = Telescopes.INSTRUMENTS[k]
 		B(ig, "Toggle", String(row.name), "[data-obs-inst=%s]" % k, String(row.note)).pressed.connect(func(): obs_action.emit("inst", k))
+	var elsewhere := HudSelect.new("FdSelect")
+	elsewhere.tooltip_text = "Instruments at the other sites. Choosing one goes there."
+	elsewhere.chosen.connect(func(k: String):
+		if k != "": obs_action.emit("inst", k))
+	p.body.add_child(m(elsewhere, 0.0, 6.0))
+	reg("obsElsewhere", elsewhere)
 	m(L(p.body, "", NOTE, "obsInstNote", true), 0.0, 8.0)
+	var wheel := HudStack.new(false)
+	p.body.add_child(m(wheel, 0.0, 8.0))
+	reg("obsFilterRow", wheel)
+	var filt := HudSelect.new("FdSelect")
+	filt.tooltip_text = "The filter in front of the detector"
+	filt.chosen.connect(func(k: String): obs_action.emit("filter", k))
+	wheel.add_child(filt)
+	reg("obsFilter", filt)
+	m(L(wheel, "", NOTE, "obsFilterNote", true), 4.0, 0.0)
 	var target := LineEdit.new()
 	target.placeholder_text = "Moon, Sirius, Cyg A or RA Dec"
 	target.tooltip_text = "A planet, the Moon, a bright star, a radio source, or coordinates: 05 34 31.9 +22 00 52, or decimal degrees. Enter applies; or click the sky."
@@ -1430,7 +1447,14 @@ func _build_instrument_panel() -> void:
 	(cols[1] as Control).visible = false
 	_row(p.body, "obsExposure", "Exposure", "One frame's length; for the radio map, the integration at each pointing.", -3.0, 3.56, 1.5, 0.01, "30 s")
 	_row(p.body, "obsSeeing", "Seeing", "FWHM at 500 nm at the zenith. The site's median until you move it; 0 removes the air's blur.", 0.0, 3.0, 0.7, 0.01, "0.70″", "obsSeeingRow")
+	var pair := HudStack.new(false)
+	p.body.add_child(pair)
+	reg("obsBinaryRow", pair)
+	_row(pair, "obsM1", "First mass", "At the source, in solar masses. Below 3 it is a neutron star.", 1.0, 100.0, 36.0, 0.1, "36.0 M☉")
+	_row(pair, "obsM2", "Second mass", "At the source, in solar masses. Below 3 it is a neutron star.", 1.0, 100.0, 29.0, 0.1, "29.0 M☉")
+	_row(pair, "obsMpc", "Distance", "A megaparsec is 3.26 million light years.", 1.0, 4.0, 2.6, 0.01, "400 Mpc")
 	var fg := grid(p.body, [1.0, 1.0, 1.0], 4.0, 4.0, 0.0, 6.0)
+	reg("obsFieldRow", fg)
 	for f: String in ObservatoryInstruments.FIELDS:
 		B(fg, "TimeBtn", String(ObservatoryInstruments.FIELDS[f]), "[data-obs-field=%s]" % f, "Display the detector's own pixels, or bin them to cover more sky").pressed.connect(func(): obs_action.emit("field", f))
 	var ng := grid(p.body, [1.0, 1.0, 1.0], 4.0, 4.0, 0.0, 10.0)
@@ -1654,7 +1678,7 @@ func _build_start() -> void:
 ## The title's menus. An id with a colon starts or loads that kind of game; a bare id
 ## that names a menu opens it.
 const TITLE_MENUS := {
-	"root": [["sandbox", "Sandbox"], ["explore", "Explore"], ["learn", "Learn"], ["observatory", "Observatory"], ["settings", "Settings"]],
+	"root": [["sandbox", "Sandbox"], ["explore", "Explore"], ["learn", "Learn"], ["observatory", "Observatory"], ["events", "Cosmic events"], ["settings", "Settings"]],
 	"sandbox": [["sandbox:new", "New game"], ["sandbox:load", "Load game"], ["back", "Back"]],
 	"explore": [["flight", "Spaceflight"], ["planetary", "Planetary exploration"], ["back", "Back"]],
 	"flight": [["flight:new", "New game"], ["flight:load", "Load game"], ["back", "Back"]],
@@ -1794,17 +1818,20 @@ func _apply_body_classes() -> void:
 	var mo := body.has("model-open")
 	var hh := body.has("hud-hidden")
 	var ob := body.has("observatory-mode")
+	# An event brings its own controls (ui/events/event_deck.gd).
+	var ev := body.has("events-mode")
 	var at_desk := ob and not body.has("obs-picking")
 	for r in [scenario_panel, course_panel, lesson_card, control_panel, model_panel, xsec_panel, flight_panel, instrument_panel, tab_col, tab_right, readout, flight_console_host,
 			drive_console_host, drive_reticle_host]:
 		_hide(r, "hud", hh)
 	_hide(flight_console_host, "cls", not fl or mo)
 	# The console takes the bottom of the frame in flight.
-	_hide(readout, "cls", fl or body.has("obs-picking"))
+	_hide(readout, "cls", fl or ev or body.has("obs-picking"))
 	# In flight mode the orrery's own instruments are gone, not folded: the
 	# scenario list, its tab and the cross-section.
-	_hide(scenario_panel, "cls", fl or le or ob)
-	_hide(xsec_panel, "cls", fl)
+	_hide(scenario_panel, "cls", fl or le or ob or ev)
+	_hide(xsec_panel, "cls", fl or ev)
+	_hide(control_panel, "cls", ev)
 	_hide(tabs.scenarioPanel, "cls", fl or le or ob)
 	# ...and the flight panel's tab has nothing to reopen in the sandbox.
 	_hide(tabs.flightPanel, "cls", not fl)
@@ -1813,8 +1840,8 @@ func _apply_body_classes() -> void:
 	_hide(instrument_panel, "cls", not at_desk)
 	_hide(tabs.instrumentPanel, "cls", not at_desk)
 	# The model viewer takes the frame, tabs included.
-	_hide(tab_col, "cls", mo)
-	_hide(tab_right, "cls", mo)
+	_hide(tab_col, "cls", mo or ev)
+	_hide(tab_right, "cls", mo or ev)
 
 func _set_body(cls: String, on: bool) -> void:
 	if on: body[cls] = true
@@ -1853,6 +1880,7 @@ func set_app_mode(mode: String) -> void:
 	_set_body("flight-mode", mode == "flight")
 	_set_body("learn-mode", mode == "learn")
 	_set_body("observatory-mode", mode == "observatory")
+	_set_body("events-mode", mode == "events")
 	_apply_body_classes()
 
 func set_galaxy_scene(on: bool) -> void:

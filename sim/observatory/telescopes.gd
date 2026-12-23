@@ -11,7 +11,7 @@ const V_PHOTONS := 1004.0
 const V_WIDTH := 890.0
 const V_LAMBDA := 550e-9
 
-const INSTRUMENTS := {
+const BASE := {
 	"fors2": {
 		"kind": "optical", "site": "paranal", "part": 1, "name": "VLT FORS2", "telescope": "UT1 Antu",
 		"d": 8.2, "eps": 0.14, "pixel": 0.25, "fov": 408.0, "read": 2.7, "dark": 3.0 / 3600.0,
@@ -40,7 +40,31 @@ const INSTRUMENTS := {
 		"min_alt": 8.0, "az_rate": 15.0 / 60.0, "el_rate": 10.0 / 60.0,
 	},
 }
-const ORDER := ["lovell_l", "deimos", "fors2", "omegacam"]
+const BASE_ORDER := ["lovell_l", "deimos", "fors2", "omegacam"]
+## Further tables, each a script with INSTRUMENTS and ORDER. Beyond "optical" and "radio", a
+## row's `backend` names the script that takes its frames (docs/events.md).
+const TABLES := ["res://sim/events/sl9/space_instruments.gd", "res://sim/events/sn1987a/sn_instruments.gd",
+	"res://sim/events/kilonova/kn_instruments.gd", "res://sim/events/vlbi/mm_instruments.gd", "res://sim/events/gw/gw_instruments.gd"]
+## A row with a filter wheel has `filters`, {key: {name (the button), note, photons (the band's
+## zero point, photons/s/cm²/Å), band (Å), lambda (m), tau, band_name (Transients' band)}}, and
+## `filter0`, the one it starts on; `start` (s), if given, is the exposure the desk begins with. `with_filter` lays the chosen one over the row, so everything
+## that reads a row sees that band; the desk's `filter` and the command line's `filter=` pick it.
+static var INSTRUMENTS: Dictionary = _merge()
+static var ORDER: Array = _order()
+
+static func _tables() -> Array:
+	return TABLES.filter(func(p): return ResourceLoader.exists(p)).map(func(p): return load(p))
+
+static func _merge() -> Dictionary:
+	var out := BASE.duplicate()
+	for t in _tables(): out.merge(t.INSTRUMENTS)
+	return out
+
+static func _order() -> Array:
+	var out := BASE_ORDER.duplicate()
+	for t in _tables(): out.append_array(t.ORDER)
+	return out
+
 ## Optional neutral density, magnitudes. None of these instruments carries one; the Moon and
 ## bright planets otherwise saturate them in under the shortest exposure offered.
 const ND := [0.0, 5.0, 10.0]
@@ -52,11 +76,23 @@ static func at_site(site: String) -> Array:
 		if INSTRUMENTS[k].site == site: out.append(k)
 	return out
 
-## Electrons per second (before the air) from a star of magnitude `v`.
+## The row with filter `key` in the beam (or its first when `key` is not one of its own).
+static func with_filter(row: Dictionary, key: String) -> Dictionary:
+	if not row.has("filters"): return row
+	var k: String = key if (row.filters as Dictionary).has(key) else String(row.filter0)
+	var out := row.duplicate()
+	out.merge(row.filters[k], true)
+	out.name = row.name
+	out.note = row.note
+	out.filter = k
+	return out
+
+## Electrons per second (before the air) from a star of magnitude `v` in the row's band (`photons`
+## is that band's zero point where it is not V).
 static func electrons_per_s(row: Dictionary, v: float) -> float:
 	var r: float = float(row.d) * 50.0   # cm
 	var area := PI * r * r * (1.0 - float(row.eps) * float(row.eps))
-	return V_PHOTONS * pow(10.0, -0.4 * v) * float(row.band) * area * float(row.tau)
+	return float(row.get("photons", V_PHOTONS)) * pow(10.0, -0.4 * v) * float(row.band) * area * float(row.tau)
 
 ## The magnitude that gives one electron per second before the air.
 static func zero_point(row: Dictionary) -> float:
