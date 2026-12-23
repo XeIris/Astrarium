@@ -25,6 +25,10 @@ var seeing := NAN
 var field := "pixels"
 ## Neutral density, magnitudes (Telescopes.ND).
 var nd := 0.0
+## The filter in the beam, for an instrument with a wheel (Telescopes' `filters`).
+var filter := ""
+## The gravitational-wave desk's test binary: masses at the source (M☉) and distance (Mpc).
+var binary := {"m1": 36.0, "m2": 29.0, "mpc": 400.0}
 var frame := {}
 var held := {}
 var frame_image: Image = null
@@ -53,10 +57,26 @@ func set_instrument(k: String) -> void:
 	var site: String = Telescopes.INSTRUMENTS[k].site
 	if obs.site_key != site: obs.set_site(site)
 	seeing = NAN
+	_start()
 	sync()
 
+## An exposure that suits the instrument's filter, where its row states one.
+func _start() -> void:
+	exposure = float(row().get("start", exposure))
+
 func row() -> Dictionary:
-	return Telescopes.INSTRUMENTS.get(key, {})
+	return Telescopes.with_filter(Telescopes.INSTRUMENTS.get(key, {}), filter)
+
+func set_filter(k: String) -> void:
+	filter = k
+	_start()
+	sync()
+
+## No air and no twilight over a spacecraft, only the zodiacal light (an estimate for its darker part).
+const SPACE_SKY := {"sky_v": 22.5, "k_v": 0.0, "seeing": 0.0}
+
+func conditions() -> Dictionary:
+	return SPACE_SKY if obs.in_space() else SkyConditions.SITES.get(obs.site_key, SkyConditions.SITES.custom)
 
 ## The site's instrument, when the current one is elsewhere.
 func follow_site() -> void:
@@ -66,12 +86,14 @@ func follow_site() -> void:
 	var here := Telescopes.at_site(obs.site_key)
 	key = here[0] if not here.is_empty() else ""
 	seeing = NAN
+	_start()
 	sync()
 
 func site_seeing() -> float:
-	return float(SkyConditions.SITES.get(obs.site_key, SkyConditions.SITES.custom).seeing)
+	return float(conditions().seeing)
 
 func seeing_now() -> float:
+	if obs.in_space(): return 0.0
 	return site_seeing() if is_nan(seeing) else seeing
 
 # TARGET
@@ -114,6 +136,10 @@ func set_target_text(text: String) -> bool:
 			var s: Dictionary = Telescopes.RADIO[n]
 			_set_target({"name": n, "kind": "radio", "dir": EarthFrame.radec_vec(deg_to_rad(float(s.ra)), deg_to_rad(float(s.dec))), "v": NAN})
 			return true
+	var place := SkyPlaces.find(t)
+	if not place.is_empty():
+		_set_target({"name": place.name, "kind": place.kind, "dir": place.dir, "v": NAN})
+		return true
 	var rd := parse_radec(t)
 	if rd.is_empty(): return false
 	_set_target(_star_at(t, EarthFrame.radec_vec(deg_to_rad(float(rd[0])), deg_to_rad(float(rd[1]))), year, 5.0 * Imager.AS))
@@ -127,7 +153,7 @@ static func _star_at(label: String, d: DVec3, year: float, tol := deg_to_rad(0.1
 		if float(h[1]) < best_v:
 			best = h
 			best_v = float(h[1])
-	if best != null: return {"name": label, "kind": "star", "dir": best[0], "v": best_v}
+	if best != null: return {"name": label, "kind": "star", "dir": best[0], "v": best_v, "bv": best[2]}
 	return {"name": label, "kind": "sky", "dir": d, "v": NAN}
 
 ## Take a sky click: `d` is the J2000 direction, `tol` the click's slack (rad).
@@ -157,7 +183,7 @@ func pick(d: DVec3, tol: float) -> void:
 			_set_target({"name": n, "kind": "radio", "dir": EarthFrame.radec_vec(deg_to_rad(float(s.ra)), deg_to_rad(float(s.dec))), "v": NAN}, false)
 			return
 	if hit != null:
-		_set_target({"name": _name_star(hit[0]), "kind": "star", "dir": hit[0], "v": hit_v}, false)
+		_set_target({"name": _name_star(hit[0]), "kind": "star", "dir": hit[0], "v": hit_v, "bv": hit[2]}, false)
 	else:
 		_set_target({"name": _radec_text(d), "kind": "sky", "dir": d, "v": NAN}, false)
 
@@ -247,13 +273,16 @@ func status() -> Dictionary:
 	var sun_angle: float = rad_to_deg(acos(clampf((d as DVec3).dot(sun), -1.0, 1.0)))
 	var r := row()
 	var la := deg_to_rad(float(obs.lat))
-	var out := reachable(r, alt, sun_alt, sun_angle)
+	var back := backend()
+	var out: Dictionary = back.reach(r, alt, sun_alt, sun_angle) if back != null and back.has_method("reach") else reachable(r, alt, sun_alt, sun_angle)
+	if obs.in_space() and back == null: out = SpaceVantage.reach(obs.site_key, r, obs.civil(), d, sun_angle,
+		rad_to_deg(acos(clampf((d as DVec3).dot(body_dir(obs.stage.state.body_named("Moon"))), -1.0, 1.0))))
 	out.alt = alt
 	out.az = az
-	out.x = SkyConditions.airmass(alt)
+	out.x = SkyConditions.airmass(alt) if not obs.in_space() else 1.0
 	out.sun_alt = sun_alt
 	out.sun_angle = sun_angle
-	out.rs = rise_set(f, d, la, float(r.min_alt))
+	out.rs = rise_set(f, d, la, float(r.min_alt)) if not obs.in_space() else SpaceVantage.rise_set(obs.site_key, obs.civil(), d)
 	var a: Dictionary = _aim.get(key, {"az": az, "el": alt})
 	out.slew = slew_seconds(r, float(a.az), float(a.el), az, alt)
 	return out
@@ -270,32 +299,40 @@ func binning() -> int:
 	var full := maxi(ceili(float(r.fov) / (float(r.pixel) * w)), 1)
 	return maxi(full / 4, 2) if field == "wide" else full
 
+## Pixels across the frame: never past the edge of the detector.
+func _width(r: Dictionary) -> int:
+	if r.kind == "radio": return W_RADIO
+	return clampi(int(float(r.fov) / (float(r.pixel) * binning()) + 0.01), 16, W_OPTICAL)
+
 ## The bodies near `c`, with what the imager wants of each.
 func _bodies(c: DVec3, r: Dictionary) -> Array:
 	var out := []
 	var st = obs.stage.state
 	var earth: Body = st.body_named("Earth")
 	var sun: Body = st.body_named("Sun")
+	# From the Earth's centre, or from the spacecraft, which may be nowhere near it.
+	var eye := earth.pos if not obs.in_space() else earth.pos.add(EarthFrame.to_scene(obs.frame.offset).scaled(1.0 / Rocketry.AU_M))
 	var w: int = W_RADIO if r.kind == "radio" else W_OPTICAL
 	var field_r: float = float(r.pixel) * binning() * w * Imager.AS
 	for n: String in ["Sun", "Moon", "Mercury", "Venus", "Mars", "Jupiter", "Saturn", "Uranus", "Neptune"]:
 		var b: Body = st.body_named(n)
 		if b == null: continue
 		var d := body_dir(b)
-		var dist := EarthFrame.from_scene(b.pos.sub(earth.pos)).length()
+		var dist := EarthFrame.from_scene(b.pos.sub(eye)).length()
 		var radius := asin(clampf(b.radius / dist, 0.0, 1.0))
 		if d.dot(c) < cos(field_r + radius): continue
 		if n == "Sun" and r.kind != "radio": continue
-		var e := {"name": n, "dir": d, "radius": radius, "o": d.scaled(-1.0), "to_sun": EarthFrame.from_scene(sun.pos.sub(b.pos)).normalized(),
+		var e := {"name": n, "dir": d, "radius": radius, "o": d.scaled(-1.0), "lag": dist * 499.004784, "to_sun": EarthFrame.from_scene(sun.pos.sub(b.pos)).normalized(),
 			"jy": Telescopes.body_jy(n, radius, dist, float(r.get("freq", 1.5e9)))}
 		if n != "Sun":
 			var alpha := rad_to_deg(acos(clampf(float((e.to_sun as DVec3).dot(e.o)), -1.0, 1.0)))
-			e.v = SkyConditions.moon_v(alpha, dist) if n == "Moon" else float(Marker.apparent_magnitude(b, earth.pos, sun))
+			e.v = SkyConditions.moon_v(alpha, dist) if n == "Moon" else float(Marker.apparent_magnitude(b, eye, sun))
 		out.append(e)
 	return out
 
 ## The sky's V at the target, with today's Sun and Moon.
 func sky_now(st: Dictionary) -> float:
+	if obs.in_space(): return float(SPACE_SKY.sky_v)
 	var f: Dictionary = obs.frame
 	var d: DVec3 = target_dir()
 	var moon: Body = obs.stage.state.body_named("Moon")
@@ -304,7 +341,7 @@ func sky_now(st: Dictionary) -> float:
 	var moon_alt := rad_to_deg(EarthFrame.altitude(f, md))
 	var rho: float = rad_to_deg(acos(clampf(d.dot(md), -1.0, 1.0)))
 	var alpha: float = rad_to_deg(acos(clampf(EarthFrame.from_scene(sun.pos.sub(moon.pos)).normalized().dot(md.scaled(-1.0)), -1.0, 1.0)))
-	var c: Dictionary = SkyConditions.SITES.get(obs.site_key, SkyConditions.SITES.custom)
+	var c := conditions()
 	return SkyConditions.sky_v(c, float(st.alt), float(st.sun_alt), alpha, rho, moon_alt)
 
 ## Take a frame. Returns the reason if it can't.
@@ -316,28 +353,55 @@ func expose() -> String:
 	if not st.ok: return String(st.why)
 	var r := row()
 	var c: DVec3 = target_dir()
-	var c_site: Dictionary = SkyConditions.SITES.get(obs.site_key, SkyConditions.SITES.custom)
+	var back := backend()
+	if back != null:
+		_seed += 1
+		var job = back.request(self, st, _seed)
+		if job is String: return job
+		_pending = {"req": job, "back": back}
+		_task = WorkerThreadPool.add_task(_work_backend.bind(_pending), false, "Instrument frame")
+		sync()
+		return ""
+	var c_site := conditions()
 	_seed += 1
 	var bodies := _bodies(c, r)
 	# The worker only reads these once they are loaded here.
 	PlanetDisc.prepare(bodies.map(func(b): return String(b.name)))
+	JupiterDisc.prepare()
 	SkyField.prepare()
+	Transients.prepare()
 	var tv := float(target.get("v", NAN))
+	var dm: float = BandColour.offset(float(target.bv), r) if target.has("bv") else 0.0
 	# A resolved disc over the frame's centre has no star's aperture to report.
 	var ext := false
 	for b: Dictionary in bodies:
 		if not b.has("v"): continue
 		var resolved: bool = float(b.radius) / (float(r.get("pixel", 1.0)) * binning() * Imager.AS) >= 2.0
 		if resolved and (b.dir as DVec3).dot(c) > cos(float(b.radius)): ext = true
-		if target.kind == "body" and b.name == target.name: tv = float(b.v)
+		if target.kind == "body" and b.name == target.name:
+			tv = float(b.v)
+			dm = BodyColour.offset(b.name, r)
 	var c_stamp := "%s UTC" % TimeScales.stamp(obs.civil())
 	var req := {"row": r, "centre": c, "x": st.x, "k_v": float(c_site.k_v), "sky_v": sky_now(st), "seeing": seeing_now(), "exposure": exposure, "nd": nd,
-		"bin": binning(), "w": W_RADIO if r.kind == "radio" else W_OPTICAL, "seed": _seed, "year": EarthFrame.year_of(obs.tt()), "tdb": obs.tdb(), "bodies": bodies,
-		"target_v": NAN if ext else tv, "extended": ext, "target_name": String(target.name), "stamp": c_stamp, "alt": st.alt}
+		"bin": binning(), "w": _width(r), "seed": _seed, "year": EarthFrame.year_of(obs.tt()), "tdb": obs.tdb(), "jd": obs.civil(), "bodies": bodies,
+		"target_v": NAN if ext else tv, "target_dm": dm, "extended": ext, "target_name": String(target.name), "stamp": c_stamp, "alt": st.alt,
+		"radiation": SpaceVantage.SAA_RATE if SpaceVantage.in_saa(obs.site_key, obs.civil()) else 1.0}
 	_pending = {"req": req}
 	_task = WorkerThreadPool.add_task(_work.bind(_pending), false, "Imager frame")
 	sync()
 	return ""
+
+## The script that takes this instrument's frames, or null for the Imager's own kinds:
+## request(desk, status, seed) -> Dictionary on the main thread, or a String saying why not;
+## expose(req) -> Dictionary on a worker, with image, field (″), kind, instrument, target,
+## exposure, stamp and text (the readouts, one per line); optionally reach(row, alt, sun_alt, sun_angle)
+## and about(desk) -> String, the line under the target.
+func backend() -> GDScript:
+	var path := String(row().get("backend", ""))
+	return load(path) as GDScript if path != "" else null
+
+static func _work_backend(job: Dictionary) -> void:
+	job.out = job.back.expose(job.req)
 
 static func _work(job: Dictionary) -> void:
 	var out := Imager.expose(job.req)
@@ -385,6 +449,7 @@ func release_hold() -> void:
 ## seeing, field, nd and expose.
 func apply_cli(o: Dictionary) -> void:
 	if o.has("inst"): set_instrument(String(o.inst))
+	if o.has("filter"): set_filter(String(o.filter))
 	if o.has("exposure"): exposure = float(o.exposure)
 	if o.has("seeing"): seeing = float(o.seeing)
 	if o.has("field"): field = String(o.field)
@@ -427,28 +492,60 @@ func _aim_step(dt: float) -> void:
 
 # THE PANEL
 
+## The other sites' instruments, in one list: two dozen toggles would fill the panel.
+func _sync_elsewhere(hud, here: Array) -> void:
+	var opts := [["", "Instruments elsewhere…"]]
+	for k: String in Telescopes.ORDER:
+		if here.has(k): continue
+		var row_: Dictionary = Telescopes.INSTRUMENTS[k]
+		opts.append([k, "%s · %s" % [ObservatorySites.SITES.get(row_.site, {}).get("name", String(row_.site).capitalize()), row_.name]])
+	var pick: HudSelect = hud.get_el("obsElsewhere")
+	if pick == null: return
+	if pick.options != opts: pick.set_options(opts)
+	pick.set_value("")
+
+## The wheel's filters, for an instrument that has one.
+func _sync_filters(hud) -> void:
+	var pick: HudSelect = hud.get_el("obsFilter")
+	if pick == null: return
+	var r := row()
+	hud.set_shown("obsFilterRow", r.has("filters"))
+	if not r.has("filters"): return
+	var opts := []
+	for k: String in r.filters: opts.append([k, String(r.filters[k].name)])
+	if pick.options != opts: pick.set_options(opts)
+	pick.set_value(r.filter)
+	hud.set_text("obsFilterNote", String(r.filters[r.filter].get("note", "")))
+
 ## The controls and frames; the per-frame readouts are in sync_status.
 func sync() -> void:
 	var hud = obs.stage.hud
 	var here := Telescopes.at_site(obs.site_key)
 	for k: String in Telescopes.ORDER:
 		hud.set_active("[data-obs-inst=%s]" % k, k == key)
+		hud.set_shown("[data-obs-inst=%s]" % k, here.has(k))
+	_sync_elsewhere(hud, here)
 	for f: String in FIELDS:
 		hud.set_active("[data-obs-field=%s]" % f, f == field)
 	for v: float in Telescopes.ND:
 		hud.set_active("[data-obs-nd=%d]" % int(v), v == nd)
-	hud.set_shown("obsNdRow", row().get("kind", "optical") != "radio")
+	_sync_filters(hud)
+	hud.set_shown("obsNdRow", row().get("kind", "optical") == "optical")
+	hud.set_shown("obsFieldRow", not row().get("kind", "") in ["gw", "gamma"])
+	hud.set_shown("obsBinaryRow", row().get("kind", "") == "gw" and row().get("filter", "") == "add")
+	hud.set_slider("obsM1", binary.m1, "%.1f M☉" % binary.m1)
+	hud.set_slider("obsM2", binary.m2, "%.1f M☉" % binary.m2)
+	hud.set_slider("obsMpc", U.log10(binary.mpc), "%d Mpc" % roundi(binary.mpc))
 	hud.set_button_text("obsHold", "Release" if not held.is_empty() else "Hold")
 	var r := row()
 	if here.is_empty() and key != "":
 		key = ""
 		r = {}
-	hud.set_text("obsInstNote", String(r.get("note", "No instrument at this site yet: the desk needs Jodrell Bank, Mauna Kea or Paranal." if here.is_empty() else "")))
 	hud.set_slider("obsExposure", U.log10(exposure), _time_text(exposure))
 	var see := seeing_now()
 	hud.set_slider("obsSeeing", see, "no air" if see <= 0.0 else "%.2f″%s" % [see, " median" if is_nan(seeing) else ""])
-	hud.set_shown("obsSeeingRow", r.get("kind", "optical") != "radio")
-	hud.set_button_text("obsExpose", "Exposing…" if _task >= 0 else ("Integrate" if r.get("kind") == "radio" else "Expose"))
+	hud.set_shown("obsSeeingRow", r.get("kind", "optical") == "optical" and not r.get("space", false))
+	hud.set_button_text("obsExpose", "Exposing…" if _task >= 0 else ("Integrate" if r.get("kind") == "radio" else "Read out" if r.get("kind") in ["gw", "gamma"] else "Expose"))
 	hud.show_plates(frame, frame_tex, held, held_tex)
 	hud.set_text("obsFrameStats", _frame_text(frame))
 	hud.set_text("obsHeldStats", _frame_text(held))
@@ -456,6 +553,9 @@ func sync() -> void:
 
 func sync_status() -> void:
 	var hud = obs.stage.hud
+	var inst := row()
+	hud.set_text("obsInstNote", (String(inst.note) + Telescopes.service_note(key, EarthFrame.year_of(obs.tt()))) if not inst.is_empty() else
+		"No instrument at this site. Choose one from the list to go to it." if Telescopes.at_site(obs.site_key).is_empty() else "")
 	var st := status()
 	if st.is_empty():
 		for id in ["obsTAlt", "obsTAz", "obsTAir", "obsTRise", "obsTSet", "obsTSlew"]: hud.set_text(id, "—")
@@ -478,10 +578,16 @@ func sync_status() -> void:
 			hud.set_text("obsTSet", _clock(float(rs.set_h)))
 	hud.set_text("obsTSlew", _time_text(float(st.slew)))
 	var note := "Rises and sets past the mount's %d°; times in UTC." % int(r.min_alt)
+	if obs.in_space():
+		hud.set_text("obsTAir", "none")
+		note = "In sight now. The Earth hides it for part of each orbit; times in UTC." if rs.state == "both" else "In sight all the way round."
+		if SpaceVantage.in_saa(obs.site_key, obs.civil()): note = "Inside the South Atlantic Anomaly: the frame will be full of particle tracks."
 	if not st.ok:
 		note = String(st.why)
-	elif r.kind == "radio" and target.get("kind") in ["star", "sky"]:
+	elif r.kind == "radio" and not r.has("backend") and target.get("kind") in ["star", "sky"]:
 		note = "A star is far below this receiver: expect confusion and noise, no source."
+	var back := backend()
+	if st.ok and back != null and back.has_method("about"): note = back.about(self)
 	hud.set_text("obsReach", note)
 	hud.set_warn("obsReach", not st.ok)
 
@@ -499,6 +605,7 @@ static func _time_text(s: float) -> String:
 ## A frame's readouts, one line each.
 static func _frame_text(f: Dictionary) -> String:
 	if f.is_empty(): return ""
+	if f.has("text"): return String(f.text)
 	var lines := ["%s · %s" % [f.instrument, f.target], "%s · %s" % [_time_text(float(f.exposure)), f.stamp]]
 	if f.kind == "radio":
 		lines.append("Beam %.1f′ · σ %s" % [float(f.fwhm) / 60.0, _jy(float(f.sigma))])
@@ -506,7 +613,7 @@ static func _frame_text(f: Dictionary) -> String:
 		lines.append("Source %s · SNR %s" % [_jy(float(f.centre_jy)), _num(float(f.snr))] if float(f.centre_jy) > 0.0 else "No source at the centre")
 		return "\n".join(lines)
 	lines.append("FWHM %.2f″ · %.3f″/px · airmass %.2f" % [f.fwhm, f.pixel, f.x])
-	lines.append("The sky alone fills the wells: shorten it" if f.get("sky_full", false) else "V limit %.1f at SNR 5 · sky %.1f mag/″²" % [f.limit, f.sky_v])
+	lines.append("The sky alone fills the wells: shorten it" if f.get("sky_full", false) else "%s limit %.1f at SNR 5 · sky %.1f mag/″²" % [f.get("band", "V"), f.limit, f.sky_v])
 	lines.append("Peak %s e⁻ · sky %s e⁻/px · %s" % [_num(float(f.peak)), _num(float(f.sky_e)), "none saturated" if int(f.saturated) == 0 else "%s px saturated" % _num_int(int(f.saturated))])
 	if f.has("snr"):
 		var what := "SNR %s per pixel at the centre" % _num(float(f.snr)) if f.get("extended", false) else "V %.1f: SNR %s" % [f.get("target_v", 0.0), _num(float(f.snr))]

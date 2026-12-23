@@ -35,7 +35,7 @@ ALONE = {"perf", "m5-budget", "m5-medium", "stability", "stability-study", "clea
 # The soak's features in runtime_checks.gd's order, one process each.
 SOAK_FEATURES = ("spawn_remove", "edit_mass", "true_scale", "editor", "paint", "xsec", "cam_modes", "quality",
                  "lessons", "voyager", "model_viewer", "eva_pod", "ranger", "discovery", "docking", "kerr",
-                 "flight_stage", "flight_catch", "scenario", "showcase", "surface", "observatory", "galaxy", "encounter", "join", "start_screen")
+                 "flight_stage", "flight_catch", "scenario", "showcase", "surface", "observatory", "events", "galaxy", "encounter", "join", "start_screen")
 # The full launches sharedflightcheck flies, one process each.
 SHARED_FLIGHTS = ("saturnv", "falcon9", "shuttle", "starship")
 # The descent gates, one flightcheck process each.
@@ -176,6 +176,16 @@ CHANGED_RULES = (
       "tools/build_starcat.py", "tools/build_gaia.py", "tools/build_constellations.py", "tools/build_deltat.py",
       "tools/build_nutation.py", "tools/build_site_terrain.py"),
      ("observatorycheck", "observatorycheck-assets", "observatorystagecheck", "observatorylookcheck", "imagingcheck", "hud*", "_soak_check-observatory")),
+    (("sim/observatory/site_*.gd", "sim/observatory/sites.gd", "sim/observatory/facilities.gd", "sim/planet_elevation.gd",
+      "assets/planet-relief/earth.elev", "assets/sites/*"), ("sitereliefcheck",)),
+    (("sim/events/*", "ui/events/*", "shaders/events/*", "sim/observatory/observatory.gd", "sim/observatory/instruments.gd"), ("eventscheck", "_soak_check-events")),
+    (("sim/events/vlbi/*", "sim/observatory/earthframe.gd", "sim/observatory/facilities.gd", "sim/observatory/telescopes.gd"), ("vlbicheck-*",)),
+    (("sim/events/gw/*", "ui/events/gw*", "sim/observatory/earthframe.gd", "sim/observatory/instruments.gd"), ("gwcheck-*",)),
+    (("sim/events/sn1987a/*", "sim/observatory/earthframe.gd", "sim/observatory/sky_conditions.gd", "sim/observatory/transients.gd"), ("sn1987acheck",)),
+    (("sim/events/sl9/*", "sim/observatory/space_vantage.gd", "sim/observatory/jupiter_disc.gd", "sim/observatory/body_colour.gd",
+      "sim/observatory/imager.gd", "sim/observatory/telescopes.gd", "sim/observatory/earthframe.gd"), ("sl9check-*",)),
+    (("sim/events/kilonova/*", "sim/events/gw/*", "sim/observatory/deepsky.gd", "sim/observatory/space_vantage.gd", "sim/observatory/imager.gd",
+      "sim/observatory/telescopes.gd", "sim/observatory/transients.gd"), ("kilonovacheck-*",)),
     # The Observatory's sky as drawn: the dome it shares with flight and surface, its LUT, and the markers.
     (("shaders/flight/sky_dome.gdshader", "shaders/flight/sky_lut.glsl*", "render/sky_lut_pass.gd",
       "render/pipeline.gd", "sim/marker.gd", "shaders/bodies/marker_point.gdshader", "sim/rocky_visual.gd",
@@ -388,8 +398,21 @@ def checks(suite, godot, output, repeat, export_preset):
         yield script("flightphysicscheck", r"^flightphysicscheck: PASS$", timeout=420)
         yield script("spinframecheck", r"^SPINFRAMECHECK DONE checks=[1-9]\d* failures=0$")
         yield script("observatorycheck", r"^OBSERVATORYCHECK DONE checks=[1-9]\d* failures=0$")
+        yield script("sitereliefcheck", r"^SITERELIEFCHECK DONE checks=[1-9]\d* failures=0$")
         yield script("imagingcheck", r"^IMAGINGCHECK DONE checks=[1-9]\d* failures=0$")
         yield script("observatorystagecheck", r"^OBSERVATORYSTAGECHECK DONE checks=[1-9]\d* failures=0$")
+        # Cosmic events: the shell, and every event run to its end through it.
+        for part in ("physics", "pipeline", "campaign", "desk"):
+            yield Check(f"vlbicheck-{part}", base + ["--headless", "--script", "res://tools/vlbicheck.gd", "--", f"part={part}"], r"^VLBICHECK DONE checks=[1-9]\d* failures=0$", 180)
+        # Up to 160 s of processor time in a part, which a three-core CI runner shares with other checks.
+        for part in ("library", "weighing", "campaign", "repeat", "rest"):
+            yield script("gwcheck", r"^GWCHECK DONE checks=[1-9]\d* failures=0$", f"only={part}", timeout=600)._replace(name=f"gwcheck-{part}")
+        yield script("sn1987acheck", r"^SN1987ACHECK DONE checks=[1-9]\d* failures=0$", timeout=300)
+        for part in ("model", "plumes", "rings", "play"):
+            yield script("sl9check", r"^SL9CHECK DONE checks=[1-9]\d* failures=0$", f"part={part}")._replace(name=f"sl9check-{part}")
+        for part in ("light,gamma,hunt", "wave", "campaign"):
+            yield script("kilonovacheck", r"^KILONOVACHECK DONE checks=[1-9]\d* failures=0$", f"only={part}", timeout=300)._replace(name=f"kilonovacheck-{part.split(',')[0]}")
+        yield script("eventscheck", r"^EVENTSCHECK DONE checks=[1-9]\d* failures=0$", timeout=300)
         yield script("cloudcheck", r"^CLOUDCHECK DONE checks=[1-9]\d* failures=0$")
         yield script("plasmacheck", r"^PLASMACHECK DONE checks=[1-9]\d* failures=0$")
         # ~30 s: a Gyr of 6000 tracers in MWPotential2014.
@@ -546,7 +569,7 @@ def checks(suite, godot, output, repeat, export_preset):
     elif suite == "clean":
         yield ("cleancheck", [sys.executable, str(ROOT / "tools/cleancheck.py"), "--godot", godot,
                              "--log-dir", str(output / "clean"), "--export-preset", export_preset],
-               r"^CLEANCHECK DONE failures=0$", 1800)
+               r"^CLEANCHECK DONE failures=0$", 4500)
     elif suite == "lifecycle":
         # Windowed: the dummy renderer creates the visual nodes but none of the RenderingDevice
         # or render-thread resources a leak could hide in. One soak feature per process, so
@@ -876,12 +899,12 @@ def run_child(check, output, index, options, guard, live):
     start = time.monotonic()
     with log.open("w") as stream:
         process = subprocess.Popen(command, cwd=ROOT, stdout=stream, stderr=subprocess.STDOUT,
-                                   env={**os.environ, "GODOT": options.godot}, start_new_session=os.name == "posix")
+                                   env={**os.environ, "GODOT": options.godot, "ASTRARIUM_SLACK": str(slack(options))}, start_new_session=os.name == "posix")
         live[index] = process
         guarded = guard is not None and "--headless" not in command
         if guarded: guard.add(process.pid)
         cpu = None
-        limit = options.timeout or timeout
+        limit = options.timeout or timeout * slack(options)
         deadline = getattr(options, "deadline", None)
         budget = deadline is not None and deadline - time.monotonic() < limit
         if budget:
@@ -1161,7 +1184,7 @@ class Progress:
 
     def __init__(self, plan, output, options):
         self.plan, self.output, self.jobs = plan, output, options.jobs
-        self.timeouts = [options.timeout or check.timeout for check in plan]
+        self.timeouts = [options.timeout or check.timeout * slack(options) for check in plan]
         self.tty = sys.stdout.isatty()
         self.started = time.monotonic()
         self.started_utc = datetime.datetime.now(datetime.timezone.utc).isoformat()
@@ -1580,6 +1603,10 @@ def run_plan(plan, output, options, guard, report, keys=None):
         progress.close(complete, budget=budget)
 
 
+def slack(options):
+    return getattr(options, "slack", 1.0)
+
+
 def default_jobs():
     # Efficiency cores fly a mission at a fraction of a performance core's speed.
     try:
@@ -1656,6 +1683,8 @@ def main():
     parser.add_argument("--godot", default=os.environ.get("GODOT"))
     parser.add_argument("--log-dir", type=Path)
     parser.add_argument("--timeout", type=float, help=f"override each child timeout in seconds (--run: default {RUN_TIMEOUT})")
+    parser.add_argument("--slack", type=float, default=1.0, metavar="FACTOR",
+                        help="multiply every check's own time limit, for a machine slower than the desktops they are set on (default 1)")
     parser.add_argument("--budget", type=float, metavar="SECONDS",
                         help="the whole run's limit: when it runs out, running checks are stopped, the rest are not started "
                              "and the report is still written (exit 3 unless a check failed). Set it under the caller's own limit")
@@ -1707,6 +1736,8 @@ def main():
         parser.error("unknown suite; choose from " + ", ".join(SUITES))
     if options.repeat < 1 or options.jobs < 1 or any(value is not None and value <= 0 for value in (options.timeout, options.budget)):
         parser.error("repeat, jobs, timeout and budget must be positive")
+    if options.slack < 1:
+        parser.error("--slack takes a factor of 1 or more")
     if options.stall < 0 or options.error_grace < 0:
         parser.error("stall and error grace must not be negative")
     if options.background and (platform.system() != "Darwin" or any(s.startswith("m5-") for s in options.suites)):

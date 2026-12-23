@@ -12,6 +12,7 @@ const STOP := 25.0
 
 static var _unit := PackedFloat32Array()
 static var _v := PackedFloat32Array()
+static var _bv := PackedFloat32Array()
 static var _rows: PackedFloat64Array = PackedFloat64Array()
 
 ## Load the catalogues on the main thread, before a worker or a click on the sky reads them.
@@ -29,22 +30,24 @@ static func _load() -> void:
 			var ra := deg_to_rad(f.get_float())
 			var dec := deg_to_rad(f.get_float())
 			var v := f.get_float()
-			f.get_float()
+			var bv := f.get_float()
 			var pa := f.get_float()
 			var pd := f.get_float()
-			rows.append([ra, dec, v, pa, pd, ep])
+			rows.append([ra, dec, v, pa, pd, ep, bv])
 	_unit.resize(rows.size() * 3)
 	_v.resize(rows.size())
+	_bv.resize(rows.size())
 	_rows.resize(rows.size() * 5)
 	for i in rows.size():
 		var r: Array = rows[i]
 		var cd := cos(r[1])
 		_unit[i * 3] = cd * cos(r[0]); _unit[i * 3 + 1] = cd * sin(r[0]); _unit[i * 3 + 2] = sin(r[1])
 		_v[i] = r[2]
+		_bv[i] = r[6]
 		_rows[i * 5] = r[0]; _rows[i * 5 + 1] = r[1]; _rows[i * 5 + 2] = r[3]; _rows[i * 5 + 3] = r[4]; _rows[i * 5 + 4] = r[5]
 
 ## Catalogue stars within `radius` (rad) of unit vector `c` at Julian year `year`:
-## [[DVec3, V]], carried by their proper motion.
+## [[DVec3, V, B − V]], carried by their proper motion.
 static func catalogue(c: DVec3, radius: float, year: float) -> Array:
 	_load()
 	var out := []
@@ -53,7 +56,7 @@ static func catalogue(c: DVec3, radius: float, year: float) -> Array:
 	for i in _v.size():
 		if _unit[i * 3] * c.x + _unit[i * 3 + 1] * c.y + _unit[i * 3 + 2] * c.z < cm: continue
 		var d := EarthFrame.proper_motion(_rows[i * 5], _rows[i * 5 + 1], _rows[i * 5 + 2], _rows[i * 5 + 3], _rows[i * 5 + 4], year)
-		if d.dot(c) >= cos(radius): out.append([d, float(_v[i])])
+		if d.dot(c) >= cos(radius): out.append([d, float(_v[i]), float(_bv[i])])
 	return out
 
 ## Galactic latitude (rad) of J2000 unit vector `d`, from the north galactic pole.
@@ -76,7 +79,7 @@ static func density(v: float, b: float) -> float:
 static func _lat_gain(b: float) -> float:
 	return 3.0 * exp(-absf(rad_to_deg(b)) / 12.0) + 0.35
 
-## Modelled stars between V ≈ 8 and `v_max` within `radius` (rad) of `c`: [[DVec3, V]],
+## Modelled stars between V ≈ 8 and `v_max` within `radius` (rad) of `c`: [[DVec3, V, B − V]],
 ## brightest kept if more than `cap`. Patches are fixed to the sky, so they repeat.
 static func faint(c: DVec3, radius: float, v_max: float, cap := 30000) -> Array:
 	var out := []
@@ -116,7 +119,9 @@ static func faint(c: DVec3, radius: float, v_max: float, cap := 30000) -> Array:
 				# Invert the cumulative count, each star at its rank.
 				var v := _rank_mag((k + rng.randf()) / area, b)
 				if v < 8.0 or v > vm or s.dot(c) < cos_r: continue
-				out.append([s, v])
+				# Mostly yellow and orange, as faint stars are: an estimate, drawn apart so that the places stay put.
+				var h := absi(hash([row, cm, k, "bv"]))
+				out.append([s, v, clampf(0.8 + 0.35 * ((h % 1000 + (h / 1000) % 1000 + (h / 1000000) % 1000) / 500.0 - 3.0), -0.1, 1.6)])
 	if out.size() > cap:
 		out.sort_custom(func(p, q): return p[1] < q[1])
 		out.resize(cap)

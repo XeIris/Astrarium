@@ -37,6 +37,7 @@ tools/         harness.gd, per-module harness scenes, checks
 | `smoothstep(a, b, x)` argument order | `U.smooth(x, a, b)` |
 | number formatting | `U.fixed(x, n)`, `U.expo(x, n)` |
 | `log10`, `cbrt` | `U.log10`, `U.cbrt` |
+| several workers entering new code at once can crash: an untyped operator caches its function on first use without a barrier (4.7) | `U.share` runs the first part alone |
 | extreme decimal literals can parse as zero | binary powers such as `pow(2.0, -1030.0)` and runtime assertions for boundary fixtures |
 
 ## Double precision and the floating origin

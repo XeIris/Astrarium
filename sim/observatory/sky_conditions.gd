@@ -9,6 +9,15 @@ const SITES := {
 	"paranal": {"sky_v": 21.61, "k_v": 0.12, "seeing": 0.72},
 	"maunakea": {"sky_v": 21.9, "k_v": 0.11, "seeing": 0.6},
 	"jodrell": {"sky_v": 20.5, "k_v": 0.25, "seeing": 1.5},
+	"lascampanas": {"sky_v": 21.8, "k_v": 0.14, "seeing": 0.63, "glow": 11.0},
+	"chajnantor": {"sky_v": 21.9, "k_v": 0.1, "seeing": 1.1, "glow": 12.0},
+	"picoveleta": {"sky_v": 21.4, "k_v": 0.14, "seeing": 1.0, "glow": 13.0},
+	"sierranegra": {"sky_v": 21.5, "k_v": 0.11, "seeing": 0.73, "glow": 13.0},
+	"mtgraham": {"sky_v": 21.5, "k_v": 0.13, "seeing": 0.95, "glow": 13.0},
+	"southpole": {"sky_v": 21.8, "k_v": 0.11, "seeing": 1.86, "glow": 11.0},
+	"hanford": {"sky_v": 20.9, "k_v": 0.22, "seeing": 2.0, "glow": 14.0},
+	"livingston": {"sky_v": 20.3, "k_v": 0.3, "seeing": 2.0, "glow": 15.0},
+	"cascina": {"sky_v": 19.9, "k_v": 0.3, "seeing": 2.0, "glow": 17.0},
 	"custom": {"sky_v": 21.0, "k_v": 0.2, "seeing": 1.0},
 }
 
@@ -87,6 +96,13 @@ static func sunlight(extinction: Vector3, exposure: float) -> Color:
 	var c := extinction * exposure
 	return Color(c.x, c.y, c.z) / maxf(maxf(c.x, maxf(c.y, c.z)), 1.0)
 
+## How many times LocalView's night glow, which is set for a launch, a place is drawn with ("glow"):
+## by eye, so a telescope stands dark against a moonless sky, as it does to a dark-adapted eye. For
+## the picture only; an exposure's sky is `sky_v`. 1 where a row states none. `c` is a SITES row,
+## `spot` one of Facilities' "places".
+static func night_glow(c: Dictionary, spot := {}) -> float:
+	return float(spot.get("glow", c.get("glow", 1.0)))
+
 ## How far a star's drawn flux falls with the sky's brightness: a threshold under the
 ## square root of the background (de Vries–Rose) puts the limit near V 1–2 at the Sun's −6°,
 ## down to the flight view's daylight exposure. `c` is a SITES row.
@@ -94,6 +110,12 @@ static func star_gain(c: Dictionary, sun_alt: float) -> float:
 	var dark := nl_of_v(float(c.sky_v))
 	var tw := twilight_v(sun_alt)
 	return maxf(sqrt(dark / (dark + (nl_of_v(tw) if is_finite(tw) else 0.0))), DAY_STAR_GAIN)
+
+## How many times brighter the Moon makes the zenith than the night, or twilight, does alone.
+static func moonlit(c: Dictionary, sun_alt: float, alpha: float, alt_moon: float) -> float:
+	var tw := twilight_v(sun_alt)
+	var alone := nl_of_v(float(c.sky_v)) + (nl_of_v(tw) if is_finite(tw) else 0.0)
+	return 1.0 + moon_nl(float(c.k_v), alpha, 90.0 - alt_moon, alt_moon, 90.0) / alone
 
 ## V mag/arcsec² at a target: the dark sky brightened along the slant (airglow's van
 ## Rhijn law, mostly), then twilight and moonlight added. `c` is a SITES row.

@@ -210,11 +210,77 @@ perimeter are not modelled. Photographs were references only: nothing from them 
 repository. Without `build.sh observatories` the same datums and pivots come from
 `SiteFallback`'s blocks.
 
+### Reconstructed ground
+
+Nine sites have no surveyed tile: Las Campanas, Chajnantor, Pico Veleta, Sierra Negra, Mount
+Graham, the South Pole, LIGO Hanford, LIGO Livingston and Virgo. Their ground is **a
+reconstruction, not a survey** (`SiteRelief`), and each site's card says so. Published heights are
+met; everything between them is modelled. Do not read a slope or a gully off it.
+
+1. A typed table per site gives summits, crest lines, valley floors, plains and volcanoes, each
+   with a position and a height. Each point is placed by azimuthal equidistant projection on
+   WGS-84, which has no trouble at the pole.
+2. The height at a place is a weighted mean of every line and point, with weight (1/d − 1/reach)
+   and one weight per crest or valley, whatever its number of pieces. ETOPO 2022's quarter-degree
+   mean, the one measured height for all of it, enters with a constant weight of 1/6000 m⁻¹. A
+   volcano is a cone or shield profile joined by a smooth maximum.
+3. Crests are rounded, which lowers them. Their listed heights are then shifted until the
+   skeleton passes through all of them.
+4. Noise is added in proportion to slope, no finer than the grid holds, and never so high that
+   the ground round a summit rises over it. A few steps of stream-power erosion cut the gullies.
+5. Up to three grids are built: near (±2.5 to 4.5 km at 20 to 30 m), far (±40 km at 320 m) and,
+   where the horizon needs it, outer (±160 km at 2 km). Each blends into the next at its rim. Last,
+   each published point and the site's datum are pinned to their heights.
+
+The result is the same on every run and any number of threads. It takes 0.15 to 0.7 s on an M5,
+and the picker prepares the next site on a worker.
+
+| from | what |
+|---|---|
+| OpenStreetMap (© OpenStreetMap contributors, ODbL) | most summits and spot heights near a site, building offsets, ALMA's pads, the roads at ALMA, Las Campanas and Mount Graham |
+| checked against a second source | Sairecabur, Láscar, Aguas Calientes, Miñiques, Putana, Zapaleri |
+| **from memory** | Acamarachi, Uturuncu, Colachi, Miscanti, Quimal, El Toro, El Potro, La Silla, the other Mexican volcanoes, the far Arizona ranges, the Apuan peaks, Rattlesnake Mountain's neighbours |
+| a compromise | Cerro Manqui at 2400 m: sources give 2380 to 2450 m |
+| **estimates** | every valley floor, saddle and plain, the feet of the volcanoes, unnamed crest heights, the roads at Pico Veleta, Sierra Negra, the pole, LIGO and Virgo, snow lines by month, tree cover |
+
+Compared by eye with photographs: ALMA's plain with Cerro Chajnantor and Cerro Toco, and Las
+Campanas' ridge. The other horizons were checked only against the geometry of their peaks.
+
+**Layouts.** ALMA is drawn as in April 2017, 47 antennas of 12 m and 12 of 7 m on real pads within
+463 m; which pads were occupied is an estimate. LIGO's and Virgo's arms have their published
+azimuths and lengths, and their tubes run straight in the tangent plane while the ground curves
+away. The SMA's eight pads are a plausible choice of its 24. The VATT, the LBT, IceCube's
+laboratory and the pole station are plain blocks sized by eye.
+
+**Close ground.** Stones, tufts, crop rows and wind-cut snow near the camera are drawn by
+`site_terrain.gdshader` with a few thousand instanced stones and plants round the viewpoint. They
+are illustrative.
+
+**Night.** LIGO and Virgo have lamps over doors and car parks and some lit windows (`SiteLamps`);
+which are lit is a guess. No other site has any, as an observatory keeps its mountain dark. At the
+new sites, and at the SMA's standing place, the sky's own glow is drawn 11 to 17 times brighter than in flight, without colour, and
+the ground returns its albedo's share, so that a telescope is a silhouette on a moonless night.
+That is by eye and for the picture only: a telescope's frame uses the published sky brightness.
+**Moonlight** lights the ground, the buildings and the sky and hides the faint stars, from the Moon's
+real phase and altitude (Krisciunas & Schaefer 1991). It is drawn far weaker than it measures, as an
+eye that adapts sees it; the level is by eye.
+**Buildings of their time.** The Magellan telescopes do not stand on Las Campanas before 2000 (first
+light 15 September 2000 and 7 September 2002). Every other structure is drawn on any date, and an
+instrument chosen before its first light, or after its end, says so (`Telescopes.SERVED`).
+**Not drawn**, and said on each site's card: the other domes on Mauna Kea's ridge and the Caltech
+Submillimeter Observatory beside the JCMT, the Toronto and Warsaw domes at Las Campanas, the small
+telescopes at the South Pole, the canal and bridges at Virgo.
+**From orbit** the Earth's air is an 80 km shell; the clouds and seas are the orrery's.
+The first three sites keep their darker night from their own viewpoints
+(`observatorylookcheck` holds Paranal's).
+
 **The picker** is the mode's front door. It films one facility on a 40 s turn at a height
 and radius from `facilities.gd`, starting this evening with the Sun at +17° and running
 the clock at 1 min/s, so the light falls through the turn; the arrows or ←/→ change
 facility behind a fade. **Observe the sky** goes to the ground at the present moment, at
-the facility's viewpoint.
+the facility's viewpoint. The film starts on 21 December where the Sun stays below 3° all day.
+A site can have further standing places (`"places"`, `Observatory.stand`): the SMA has one, since a
+rise hides it from Mauna Kea's viewpoint.
 
 ## Sites
 
@@ -224,9 +290,36 @@ the facility's viewpoint.
 | Mauna Kea (Keck) | 19°49′35″ N, 155°28′28″ W, 4145 m | Wikidata Q210997 (Keck's telescope page was unreachable) |
 | Cerro Paranal (VLT UT1) | 24°37′39.44″ S, 70°24′18.27″ W, 2635.43 m | ESO, Paranal astroclimate site page |
 
+### The sites
+
+Reconstructed ones. Heights are above sea level.
+
+| site | latitude, longitude, height | source |
+|---|---|---|
+| Las Campanas (Swope) | 2282 m | position from OpenStreetMap; the height is **from memory** (the observatory is quoted at 2380 m) |
+| Chajnantor (ALMA), APEX | 5030 m, 5062 m | EHT Collaboration 2019, ApJL 875 L2, table 2, less a geoid height of 42 m **from memory** |
+| Pico Veleta (IRAM 30 m) | 2850 m | the same table for the position; IRAM's altitude |
+| Sierra Negra (LMT) | 4580 m | the same table; OpenStreetMap has 4640 m |
+| Mount Graham (SMT) | 3185 m | the same table; the telescope's published altitude |
+| South Pole (SPT) | 2835 m | the same table; NSF's height for the station |
+| LIGO Hanford, Livingston | 162.7 m, 19.4 m | [LAL's constants](https://gwosc.org/static/param/position.txt); heights from LIGO-T970117 |
+| Virgo | 5 m | LAL's constants |
+
+The positions are in `sites.gd`. JCMT and SMA on Mauna Kea come from the same EHT table.
+
 A custom site takes any latitude, longitude and height on WGS-84.
 
+The Hubble, Fermi and Galileo spacecraft are sites too (`SpaceVantage`): no air, no twilight, and the
+Earth in the way instead of a horizon. Their orbits are reconstructions, each meant for its own
+event's dates: [sl9.md](sl9.md#where-the-spacecraft-were).
+
 ## Checks
+
+`tools/sitereliefcheck.gd` (headless, in the fast suite) holds the reconstructed sites: every listed
+summit and datum met to 1 m, the same ground on one thread as on many, no slope over 63° near a
+site, no open seam between grids, eight landmarks at the altitude their height and distance give,
+LIGO's and Virgo's arms, ALMA's spacing, every mount pointing where it is told, each site opening
+on its telescope, and the app quitting cleanly while a site is being prepared.
 
 `tools/observatorycheck.gd` (headless, in the fast suite):
 
@@ -238,7 +331,7 @@ A custom site takes any latitude, longitude and height on WGS-84.
 - Polaris: the middle of its daily altitude range equals each site's latitude to
   0.01° in 1926, 2026 and 2126;
 - the noon Sun at the 2026 solstices (USNO "Earth's Seasons"): 90° − |φ ∓ ε| to
-  0.02° at all three sites;
+  0.02° at every site on the ground;
 - Sirius's rise, transit and set at all three sites: 1926 Jan 1 and 2050 Dec 31
   against the USNO's rise/set/transit service (printed to the minute; worst 0.68 min,
   in 2050, where the USNO's own ΔT forecast enters), and 2126 Jan 1 against IAU SOFA

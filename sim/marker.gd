@@ -37,16 +37,23 @@ const AU_PER_PC := 206264.806247
 # Mallama & Hilton (2018), Astron. Comput. 25, 10: V(1,0) and the phase law in α
 # (degrees) as polynomial coefficients from α¹ up. Saturn is its globe alone, Mercury
 # to 170°, Venus below 163.7°. The Moon is Allen's Astrophysical Quantities (2000).
+# PLANET_V_FAR has the laws those give way to past an angle: [from (°), V(1,0), coefficients].
 const PLANET_V := {
 	"Mercury": [-0.613, [6.3280e-2, -1.6336e-3, 3.3644e-5, -3.4265e-7, 1.6893e-9, -3.0334e-12]],
 	"Venus":   [-4.384, [-1.044e-3, 3.687e-4, -2.814e-6, 8.938e-9]],
 	"Earth":   [-3.99, [-1.060e-3, 2.054e-4]],
 	"Mars":    [-1.601, [2.267e-2, -1.302e-4]],
 	"Jupiter": [-9.395, [-3.7e-4, 6.16e-4]],
-	"Saturn":  [-8.914, [1.825e-3, 1.0e-4]],
+	"Saturn":  [-8.950, [-3.7e-4, 6.16e-4]],
 	"Uranus":  [-7.110, [6.587e-3, 1.045e-4]],
 	"Neptune": [-7.00, [7.944e-3, 9.617e-5]],
 	"Moon":    [0.21, [2.6e-2, 0.0, 0.0, 4.0e-9]],
+}
+const PLANET_V_FAR := {
+	"Mars":    [50.0, -0.367, [-2.573e-2, 3.445e-4]],
+	"Saturn":  [6.5, -8.940, [2.446e-4, 2.672e-4, -1.505e-6, 4.767e-9]],
+	# Jupiter's is in magnitudes of 1 + Σ c (α/180°)ⁿ.
+	"Jupiter": [12.0, -9.428, [-1.507, -0.363, -0.062, 2.809, -1.876]],
 }
 # The marker's core and halo integrate to this many pixels² of radiance at gain 1.
 const MARKER_FLUX_PX2 := 18.6
@@ -139,18 +146,25 @@ static func apparent_magnitude(b: Body, obs: DVec3, star: Body) -> float:
 	var alpha := acos(clampf(to_star.dot(to_obs), -1.0, 1.0))
 	var lum := maxf(float(U.nz(star.luminosity, 1.0)), 1e-12)
 	if PLANET_V.has(b.name):
-		var row: Array = PLANET_V[b.name]
-		var a_deg := rad_to_deg(alpha)
-		var phase := 0.0
-		var p := a_deg
-		for c in row[1]:
-			phase += float(c) * p
-			p *= a_deg
-		return float(row[0]) + 5.0 * U.log10(r * delta) + phase - 2.5 * U.log10(lum)
+		return planet_v(b.name, rad_to_deg(alpha)) + 5.0 * U.log10(r * delta) - 2.5 * U.log10(lum)
 	var albedo := float(U.nz(b.spec.get("albedo"), 0.3))
 	var lambert := (sin(alpha) + (PI - alpha) * cos(alpha)) / PI
 	var f := albedo * pow(b.radius / delta, 2.0) * maxf(lambert, 1e-9) * lum / (r * r)
 	return M_SUN_V - 2.5 * U.log10(f)
+
+## V of a planet in PLANET_V at 1 AU from the Sun and from the eye, `a_deg` of phase between them.
+static func planet_v(name: String, a_deg: float) -> float:
+	var far: Array = PLANET_V_FAR.get(name, [INF])
+	var beyond: bool = a_deg > float(far[0])
+	var v0: float = far[1] if beyond else PLANET_V[name][0]
+	var log_law: bool = beyond and name == "Jupiter"
+	var x := a_deg / 180.0 if log_law else a_deg
+	var s := 0.0
+	var p := x
+	for c: float in (far[2] if beyond else PLANET_V[name][1]):
+		s += c * p
+		p *= x
+	return v0 - 2.5 * U.log10(maxf(1.0 + s, 1e-6)) if log_law else v0 + s
 
 func dispose() -> void:
 	if is_instance_valid(mesh):

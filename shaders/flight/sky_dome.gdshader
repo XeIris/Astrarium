@@ -45,6 +45,7 @@ uniform vec3 uMagPole = vec3(0.0, 1.0, 0.0);
 uniform float uKp = 0.0;
 uniform float uAurora = 0.0;
 uniform float uEmitGain = 0.0;
+uniform float uEmitGrey = 0.0;   // 1: as a dark-adapted eye sees it, without colour
 // The ecliptic's pole in this dome's frame (either sign), for the zodiacal light, and
 // noctilucent clouds' occurrence at the site and season (0–1).
 uniform vec3 uEclPole = vec3(0.0, 1.0, 0.0);
@@ -150,6 +151,10 @@ vec3 sun_depth(vec3 p, vec3 s) {
 	float top = R + uTop;
 	bool shadowed;
 	return sun_depth_fast(dot(p, p), dot(p, s), R, R * R, top * top, 1.0 / uHR, 1.0 / uHM, shadowed);
+}
+
+vec3 seen_dark(vec3 e) {
+	return mix(e, vec3(0.9, 0.98, 1.12) * dot(e, vec3(0.25, 0.6, 0.15)), uEmitGrey);
 }
 
 // Volume emission (sky units per metre, per unit solar irradiance in the band) at p.
@@ -354,7 +359,7 @@ vec4 physical_sky(vec3 d, vec3 s) {
 	if (uEmitGain > 0.0) {
 		vec3 night = emission(d);
 		if (uZodiac > 0.5 && !hit_ground) night += zodiacal(d, s);
-		L += night * tv_end * uEmitGain;
+		L += seen_dark(night * tv_end) * uEmitGain;
 	}
 	return vec4(L * uGain, 1.0 - exp(-dot(tau_v, vec3(0.333))));
 }
@@ -407,7 +412,7 @@ vec4 physical_sky_lut(vec3 d, vec3 s) {
 		if (uEmitGain > 0.0) {
 			vec3 night = emission(d);
 			if (uZodiac > 0.5 && !hit_ground) night += zodiacal(d, s);
-			L += night * tv_end * uEmitGain;
+			L += seen_dark(night * tv_end) * uEmitGain;
 		}
 	} else {
 		L *= uSkyFlux * uSkyExposure;

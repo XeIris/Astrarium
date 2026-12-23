@@ -143,6 +143,16 @@ nothing back: not to `Climate`, not to any body. Its scales come from the world,
 On Earth, Mars and the Moon the height at a pin and under its far grid is measured (`PlanetElevation`,
 built by `tools/build_planet_relief.py`); the map's coast still decides land or sea.
 
+## Cosmic events
+
+`sim/events/` replays observed events on a UTC clock ([docs/events.md](docs/events.md)). The event is
+physics on that clock and never waits for the player; what a run measures is computed from the
+frames and traces it took, and the published value stands only in `results()` for comparison. A
+published number carries its source in the event's physics page, and what is modelled or
+illustrative says so on screen. `advance(t0, t1)` may span the whole campaign, so nothing there may
+count frames. Random draws come from the run's seed. An instrument that belongs to an event is a row
+in the Observatory's desk and works on any date; its light reaches other telescopes through `Transients`.
+
 ## Body visuals
 
 A factory returns an object with `group: Node3D` and `update(dt, ctx)`, stored
@@ -303,9 +313,14 @@ frozen numeric reference must be explained, never hidden by wider tolerances.
 - how a world's look follows its climate: `tools/lookcheck.tscn`, and with `pixels=1` the frames
 - tidal disruption, natal kicks, the disc model, the climate or its draw: `tools/realismcheck.tscn`
 - the per-frame neighbour searches (tidal primary, eclipses, planetshine): `tools/neighbourcheck.gd`
-- the Observatory's sky, dates or sites: `tools/observatorycheck.gd`; how the mode meets the
+- the Observatory's sky, dates or sites: `tools/observatorycheck.gd`; a site's reconstructed ground, layout or
+  moving parts (`SiteRelief`, `Facilities`, `SiteScene`): `tools/sitereliefcheck.gd`; how the mode meets the
   stage: `tools/observatorystagecheck.gd`; a telescope's frames: `tools/imagingcheck.gd`;
   how the sky looks: `tools/observatorylookcheck.tscn`
+- Cosmic events, their clock, deck or archive: `tools/eventscheck.gd`, and each event's own check
+  for what it measures (`tools/sn1987acheck.gd`, `tools/vlbicheck.gd`, `tools/gwcheck.gd`,
+  `tools/kilonovacheck.gd`, and `tools/sl9check.gd`, which also
+  holds the space observatories' orbits, `SpaceVantage`, and Jupiter as a telescope sees it, `JupiterDisc`)
 - the galactic scene (`sim/galaxy/`): `tools/galaxycheck.gd` for its physics,
   `tools/galaxylookcheck.tscn` for how it draws; encounters and the live tree
   (`native/` too): `tools/encountercheck.gd`, and `tools/encounterlivecheck.gd` against

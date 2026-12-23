@@ -11,7 +11,7 @@ const V_PHOTONS := 1004.0
 const V_WIDTH := 890.0
 const V_LAMBDA := 550e-9
 
-const INSTRUMENTS := {
+const BASE := {
 	"fors2": {
 		"kind": "optical", "site": "paranal", "part": 1, "name": "VLT FORS2", "telescope": "UT1 Antu",
 		"d": 8.2, "eps": 0.14, "pixel": 0.25, "fov": 408.0, "read": 2.7, "dark": 3.0 / 3600.0,
@@ -40,7 +40,31 @@ const INSTRUMENTS := {
 		"min_alt": 8.0, "az_rate": 15.0 / 60.0, "el_rate": 10.0 / 60.0,
 	},
 }
-const ORDER := ["lovell_l", "deimos", "fors2", "omegacam"]
+const BASE_ORDER := ["lovell_l", "deimos", "fors2", "omegacam"]
+## Further tables, each a script with INSTRUMENTS and ORDER. Beyond "optical" and "radio", a
+## row's `backend` names the script that takes its frames (docs/events.md).
+const TABLES := ["res://sim/events/sl9/space_instruments.gd", "res://sim/events/sn1987a/sn_instruments.gd",
+	"res://sim/events/kilonova/kn_instruments.gd", "res://sim/events/vlbi/mm_instruments.gd", "res://sim/events/gw/gw_instruments.gd"]
+## A row with a filter wheel has `filters`, {key: {name (the button), note, photons (the band's
+## zero point, photons/s/cm²/Å), band (Å), lambda (m), tau, band_name (Transients' band)}}, and
+## `filter0`, the one it starts on; `start` (s), if given, is the exposure the desk begins with. `with_filter` lays the chosen one over the row, so everything
+## that reads a row sees that band; the desk's `filter` and the command line's `filter=` pick it.
+static var INSTRUMENTS: Dictionary = _merge()
+static var ORDER: Array = _order()
+
+static func _tables() -> Array:
+	return TABLES.filter(func(p): return ResourceLoader.exists(p)).map(func(p): return load(p))
+
+static func _merge() -> Dictionary:
+	var out := BASE.duplicate()
+	for t in _tables(): out.merge(t.INSTRUMENTS)
+	return out
+
+static func _order() -> Array:
+	var out := BASE_ORDER.duplicate()
+	for t in _tables(): out.append_array(t.ORDER)
+	return out
+
 ## Optional neutral density, magnitudes. None of these instruments carries one; the Moon and
 ## bright planets otherwise saturate them in under the shortest exposure offered.
 const ND := [0.0, 5.0, 10.0]
@@ -52,11 +76,47 @@ static func at_site(site: String) -> Array:
 		if INSTRUMENTS[k].site == site: out.append(k)
 	return out
 
-## Electrons per second (before the air) from a star of magnitude `v`.
+## When each was at work, as decimal years [from, to] and the words for its beginning. Outside them the
+## desk still takes frames, and says what it is doing.
+const SERVED := {
+	"lovell_l": [1957.6, INF, "the dish was finished in 1957"], "deimos": [2002.4, INF, "it saw first light in 2002"],
+	"fors2": [1999.8, INF, "it saw first light in 1999"], "omegacam": [2011.4, INF, "it saw first light in 2011"],
+	"wfpc2_pc": [1993.93, 2009.37, "astronauts fitted it in December 1993", "it came home in May 2009"],
+	"wfpc2_wf": [1993.93, 2009.37, "astronauts fitted it in December 1993", "it came home in May 2009"],
+	"ssi": [1989.8, 2003.0, "Galileo was launched in October 1989", "Galileo's last pictures were in 2002"],
+	"lco_plate": [1969.0, INF, "the observatory was founded in 1969"],
+	"swope": [2013.5, INF, "this camera was fitted in 2013"], "fermi_gbm": [2008.45, INF, "Fermi was launched in June 2008"],
+	"alma": [2011.75, INF, "ALMA began observing in 2011"], "apex": [2005.5, INF, "APEX began observing in 2005"],
+	"iram30": [1985.0, INF, "the dish began work in 1985"], "lmt": [2011.4, INF, "it saw first light in 2011"],
+	"smt": [1993.8, INF, "it was dedicated in 1993"], "jcmt": [1987.3, INF, "it opened in 1987"],
+	"sma": [2003.9, INF, "it was dedicated in 2003"], "spt": [2007.1, INF, "it saw first light in 2007"],
+	"eht": [2017.25, INF, "these eight stations first observed together in April 2017"],
+}
+
+## What to add to an instrument's note when `year` is outside its working life, or "".
+static func service_note(key: String, year: float) -> String:
+	var s: Array = SERVED.get(key, [-INF, INF])
+	if year < s[0]: return " On this date it did not exist yet (%s): it works here as if it did." % s[2]
+	if year > s[1]: return " On this date it was gone (%s): it works here as if it were not." % s[3]
+	return ""
+
+## The row with filter `key` in the beam (or its first when `key` is not one of its own).
+static func with_filter(row: Dictionary, key: String) -> Dictionary:
+	if not row.has("filters"): return row
+	var k: String = key if (row.filters as Dictionary).has(key) else String(row.filter0)
+	var out := row.duplicate()
+	out.merge(row.filters[k], true)
+	out.name = row.name
+	out.note = row.note
+	out.filter = k
+	return out
+
+## Electrons per second (before the air) from a star of magnitude `v` in the row's band (`photons`
+## is that band's zero point where it is not V).
 static func electrons_per_s(row: Dictionary, v: float) -> float:
 	var r: float = float(row.d) * 50.0   # cm
 	var area := PI * r * r * (1.0 - float(row.eps) * float(row.eps))
-	return V_PHOTONS * pow(10.0, -0.4 * v) * float(row.band) * area * float(row.tau)
+	return float(row.get("photons", V_PHOTONS)) * pow(10.0, -0.4 * v) * float(row.band) * area * float(row.tau)
 
 ## The magnitude that gives one electron per second before the air.
 static func zero_point(row: Dictionary) -> float:
@@ -83,8 +143,17 @@ const RADIO := {
 	"Vir A": {"ra": 187.7059, "dec": 12.3911, "a": 5.023, "b": -0.856, "c": 0.0},
 }
 
+## Compact sources strong at 1.4 GHz: Jy there and spectral index. Rounded from the NVSS and the VLA
+## calibrator list, from memory; the quasars vary by tens of per cent. Orion is the whole nebula.
+const RADIO_FAINTER := {
+	"3C 273": {"ra": 187.27792, "dec": 2.05239, "jy": 50.0, "index": -0.2}, "3C 279": {"ra": 194.04653, "dec": -5.78931, "jy": 10.0, "index": 0.1},
+	"OJ 287": {"ra": 133.70365, "dec": 20.10851, "jy": 1.5, "index": 0.3}, "NGC 1052": {"ra": 40.27000, "dec": -8.25576, "jy": 0.9, "index": 0.2},
+	"NRAO 530": {"ra": 263.26127, "dec": -13.08043, "jy": 6.0, "index": 0.0}, "Orion": {"ra": 83.8187, "dec": -5.3897, "jy": 400.0, "index": 0.1},
+}
+
 ## A source's flux density (Jy) at `freq` (Hz) in Julian year `year`.
 static func radio_jy(src: Dictionary, freq: float, year: float) -> float:
+	if src.has("jy"): return float(src.jy) * pow(freq / 1.4e9, float(src.index))
 	var l := U.log10(freq / 1e6)
 	var s := pow(10.0, float(src.a) + float(src.b) * l + float(src.c) * l * l)
 	if src.has("fade"): s *= pow(1.0 - float(src.fade), year - float(src.from))

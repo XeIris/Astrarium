@@ -30,6 +30,7 @@ uniform float uSunI = 3.0;
 // What the air leaves of it at this Sun height, as on the vehicle's light.
 uniform vec3 uSunTint = vec3(1.0);
 uniform float uSkyI = 0.35;
+uniform float uDarkNight = 0.0;     // 1: no skylight or lit haze after dusk (the Observatory)
 uniform float uTemp = 288.0;
 uniform float uGeoReady = 0.0;
 uniform mat3 uGeoFrame;
@@ -333,7 +334,9 @@ void fragment() {
 	}
 	float fog = 1.0 - exp(-tau);
 	vec3 haze = uHaze * (0.35 + 0.75 * max(ndl, 0.0)) * mix(1.0, 0.4, up_high * smoothstep(0.1, 0.6, cosz));
-	col = mix(col, haze, clamp(fog, 0.0, 1.0));
+	// A dark-adapted eye on the ground sees the haze go out with the Sun.
+	float dusk = mix(1.0, smoothstep(-0.18, 0.05, uSunDir.y), uDarkNight);
+	col = mix(col, haze, clamp(fog, 0.0, 1.0)) * dusk;
 
 	// The patch has to end somewhere; fade it out rather than showing an edge —
 	// DITHERED, not blended, because this surface is OPAQUE.
