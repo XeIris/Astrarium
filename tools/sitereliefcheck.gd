@@ -7,8 +7,9 @@ extends SceneTree
 # landmarks where they stand on the horizon, and the arrays, arms and mounts as published.
 
 const DEG := 180.0 / PI
-## A site must be ready in under a second; a loaded or slower machine gets this long.
+## A site must be ready in under a second; a loaded machine gets this long, times the runner's --slack.
 const SLOW_MS := 3000
+var _slow := SLOW_MS * maxf(OS.get_environment("ASTRARIUM_SLACK").to_float(), 1.0)
 
 var checks := 0
 var failures := 0
@@ -59,7 +60,7 @@ func ground(key: String) -> void:
 	var t0 := Time.get_ticks_msec()
 	var g := SiteRelief.grids(key)
 	var ms := Time.get_ticks_msec() - t0
-	check(ms < SLOW_MS, "%s took %d ms" % [key, ms])
+	check(ms < _slow, "%s took %d ms" % [key, ms])
 	check(g.size() >= 2 and g[0].half < g[1].half, "%s has a near and a far grid" % key)
 	check(absf(SiteScene.sample(g, 0.0, 0.0) - float(s.h)) < 0.5, "%s: datum %.2f m, published %.2f m" % [key, SiteScene.sample(g, 0.0, 0.0), s.h])
 	var worst := 0.0

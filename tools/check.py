@@ -569,7 +569,7 @@ def checks(suite, godot, output, repeat, export_preset):
     elif suite == "clean":
         yield ("cleancheck", [sys.executable, str(ROOT / "tools/cleancheck.py"), "--godot", godot,
                              "--log-dir", str(output / "clean"), "--export-preset", export_preset],
-               r"^CLEANCHECK DONE failures=0$", 1800)
+               r"^CLEANCHECK DONE failures=0$", 4500)
     elif suite == "lifecycle":
         # Windowed: the dummy renderer creates the visual nodes but none of the RenderingDevice
         # or render-thread resources a leak could hide in. One soak feature per process, so
@@ -899,12 +899,12 @@ def run_child(check, output, index, options, guard, live):
     start = time.monotonic()
     with log.open("w") as stream:
         process = subprocess.Popen(command, cwd=ROOT, stdout=stream, stderr=subprocess.STDOUT,
-                                   env={**os.environ, "GODOT": options.godot}, start_new_session=os.name == "posix")
+                                   env={**os.environ, "GODOT": options.godot, "ASTRARIUM_SLACK": str(slack(options))}, start_new_session=os.name == "posix")
         live[index] = process
         guarded = guard is not None and "--headless" not in command
         if guarded: guard.add(process.pid)
         cpu = None
-        limit = options.timeout or timeout
+        limit = options.timeout or timeout * slack(options)
         deadline = getattr(options, "deadline", None)
         budget = deadline is not None and deadline - time.monotonic() < limit
         if budget:
@@ -1184,7 +1184,7 @@ class Progress:
 
     def __init__(self, plan, output, options):
         self.plan, self.output, self.jobs = plan, output, options.jobs
-        self.timeouts = [options.timeout or check.timeout for check in plan]
+        self.timeouts = [options.timeout or check.timeout * slack(options) for check in plan]
         self.tty = sys.stdout.isatty()
         self.started = time.monotonic()
         self.started_utc = datetime.datetime.now(datetime.timezone.utc).isoformat()
@@ -1603,6 +1603,10 @@ def run_plan(plan, output, options, guard, report, keys=None):
         progress.close(complete, budget=budget)
 
 
+def slack(options):
+    return getattr(options, "slack", 1.0)
+
+
 def default_jobs():
     # Efficiency cores fly a mission at a fraction of a performance core's speed.
     try:
@@ -1679,6 +1683,8 @@ def main():
     parser.add_argument("--godot", default=os.environ.get("GODOT"))
     parser.add_argument("--log-dir", type=Path)
     parser.add_argument("--timeout", type=float, help=f"override each child timeout in seconds (--run: default {RUN_TIMEOUT})")
+    parser.add_argument("--slack", type=float, default=1.0, metavar="FACTOR",
+                        help="multiply every check's own time limit, for a machine slower than the desktops they are set on (default 1)")
     parser.add_argument("--budget", type=float, metavar="SECONDS",
                         help="the whole run's limit: when it runs out, running checks are stopped, the rest are not started "
                              "and the report is still written (exit 3 unless a check failed). Set it under the caller's own limit")
@@ -1730,6 +1736,8 @@ def main():
         parser.error("unknown suite; choose from " + ", ".join(SUITES))
     if options.repeat < 1 or options.jobs < 1 or any(value is not None and value <= 0 for value in (options.timeout, options.budget)):
         parser.error("repeat, jobs, timeout and budget must be positive")
+    if options.slack < 1:
+        parser.error("--slack takes a factor of 1 or more")
     if options.stall < 0 or options.error_grace < 0:
         parser.error("stall and error grace must not be negative")
     if options.background and (platform.system() != "Darwin" or any(s.startswith("m5-") for s in options.suites)):

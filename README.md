@@ -337,7 +337,9 @@ own; it reads a few small status files once a second.
 The runner stops a check that can no longer pass instead of waiting out its timeout:
 one still running 10 s after its output stops following an engine error (a GDScript
 error ends the function holding `quit()`, and Godot then idles), or one with no
-output, no new processes and under 3% of a core for 90 s (`--stall`). A timeout or
+output, no new processes and under 3% of a core for 90 s (`--stall`). Each check's time
+limit is set for a desktop; `--slack 3`, which `clean` uses for CI's slower machines,
+multiplies them all. A timeout or
 a stop ends the child's whole process tree (SIGTERM, then SIGKILL after 5 s, so a
 child that tidies up on a signal can), and SIGTERM or SIGHUP to the runner (an
 agent's tool timeout, a closed terminal) stops its children and still writes the

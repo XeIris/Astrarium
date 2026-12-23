@@ -21,7 +21,7 @@ jobs:
             preset: Windows
             sha256: 731980f9608d61333e5baf54a2ef17210acc7a538446c0cb9969f002aca1e953
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 80
     env:
       GODOT_VERSION: 4.7.2
     steps:
