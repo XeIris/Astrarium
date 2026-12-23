@@ -404,9 +404,9 @@ def checks(suite, godot, output, repeat, export_preset):
         # Cosmic events: the shell, and every event run to its end through it.
         for part in ("physics", "pipeline", "campaign", "desk"):
             yield Check(f"vlbicheck-{part}", base + ["--headless", "--script", "res://tools/vlbicheck.gd", "--", f"part={part}"], r"^VLBICHECK DONE checks=[1-9]\d* failures=0$", 180)
-        # About 30 s: the fits over 120 simulated bursts and four campaigns.
+        # Up to 160 s of processor time in a part, which a three-core CI runner shares with other checks.
         for part in ("library", "weighing", "campaign", "repeat", "rest"):
-            yield script("gwcheck", r"^GWCHECK DONE checks=[1-9]\d* failures=0$", f"only={part}")._replace(name=f"gwcheck-{part}")
+            yield script("gwcheck", r"^GWCHECK DONE checks=[1-9]\d* failures=0$", f"only={part}", timeout=600)._replace(name=f"gwcheck-{part}")
         yield script("sn1987acheck", r"^SN1987ACHECK DONE checks=[1-9]\d* failures=0$", timeout=300)
         for part in ("model", "plumes", "rings", "play"):
             yield script("sl9check", r"^SL9CHECK DONE checks=[1-9]\d* failures=0$", f"part={part}")._replace(name=f"sl9check-{part}")
