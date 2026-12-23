@@ -261,7 +261,7 @@ func weighing() -> void:
 	var seeds := mini(seeds, 8) if seeds == 10 else seeds
 	var jobs := []
 	for s in seeds: jobs.append({"seed": 100 + s})
-	var id := WorkerThreadPool.add_group_task(func(i: int):
+	U.share(seeds, func(i: int):
 		var p := _preps(_event(jobs[i].seed), {"noise": 64.0})
 		var tried := []
 		for a in 13:
@@ -277,8 +277,7 @@ func weighing() -> void:
 				fine.append(r)
 			tried = fine
 			step = step.map(func(x): return x * 0.6)
-		jobs[i].got = GwSearch.weigh(tried), seeds)
-	WorkerThreadPool.wait_for_group_task_completion(id)
+		jobs[i].got = GwSearch.weigh(tried), "weighing")
 	var pull := []
 	for k: Array in [["mc", 30.47], ["total", 70.5], ["final", 67.16], ["spin", 0.6805]]:
 		var v := []
@@ -303,7 +302,7 @@ func sky() -> void:
 	var jobs := []
 	for s in seeds: jobs.append({"seed": 200 + s})
 	var w := GwWaveform.bbh(38.9, 31.6)
-	var id := WorkerThreadPool.add_group_task(func(i: int):
+	U.share(seeds, func(i: int):
 		var d := _event(jobs[i].seed)
 		var p := _preps(d)
 		var k := GwSearch.coincident(p[0], GwSearch.filter(p[0], w), p[1], GwSearch.filter(p[1], w), -0.05, 0.05)
@@ -313,8 +312,7 @@ func sky() -> void:
 		jobs[i].map = m
 		jobs[i].at = GwSky.level(GwSky.grid(m), 1.95, -1.27)
 		jobs[i].d = GwSky.quantiles(m.dist, [0.05, 0.5, 0.95])
-		jobs[i].k = k, seeds)
-	WorkerThreadPool.wait_for_group_task_completion(id)
+		jobs[i].k = k, "sky")
 	var inside := 0
 	var held := 0
 	var areas := []
@@ -334,9 +332,9 @@ func chance() -> void:
 	var d := _event(7)
 	d.with_blips = true
 	var w := GwWaveform.bbh(38.9, 31.6)
-	var got := {}
-	var id := WorkerThreadPool.add_group_task(func(i: int): got[i] = GwSearch.triggers(d, d.dets[i / 5], w, -600.0 + (i % 5) * 240.0, -600.0 + (i % 5 + 1) * 240.0), 10)
-	WorkerThreadPool.wait_for_group_task_completion(id)
+	var got := []
+	got.resize(10)
+	U.share(10, func(i: int): got[i] = GwSearch.triggers(d, d.dets[i / 5], w, -600.0 + (i % 5) * 240.0, -600.0 + (i % 5 + 1) * 240.0), "chance")
 	var a := []
 	var b := []
 	for i in 5:
@@ -365,14 +363,14 @@ func stars() -> void:
 	var w := GwWaveform.bns(1.475, 1.283, 300.0, 300.0)
 	var sig := d.add_signal(w, EarthFrame.radec_vec(deg_to_rad(197.4503), deg_to_rad(-23.3815)), {"cosi": cos(deg_to_rad(152.0)), "mpc": 40.0, "psi": 0.4}, 24.0)
 	var want := {"H1": 18.8, "L1": 26.4, "V1": 2.0}
-	var got := {}
-	var id := WorkerThreadPool.add_group_task(func(i: int):
-		var k: String = ["H1", "L1", "V1", "gated"][i]
+	# A key each before the workers start: inserting from several threads is not safe.
+	var got := {"H1": null, "L1": null, "V1": null, "gated": null}
+	U.share(4, func(i: int):
+		var k: String = got.keys()[i]
 		var o := {"det": "L1" if k == "gated" else k, "t": -28.0, "span": 64.0, "noise": 128.0, "fs": 2048.0, "lo": 30.0, "hi": 900.0}
 		if k == "gated": o.gates = [[-1.1, 0.1]]
 		var p := GwSearch.prepare(d, o)
-		got[k] = GwSearch.loudest(p, GwSearch.filter(p, w), -0.1, 0.1), 4)
-	WorkerThreadPool.wait_for_group_task_completion(id)
+		got[k] = GwSearch.loudest(p, GwSearch.filter(p, w), -0.1, 0.1), "binary")
 	for k: String in want: print("    GW170817 %s: expected %.1f, found %.1f (published %.1f)" % [k, d.expected_snr(sig, k, 30.0), got[k].snr, want[k]])
 	print("    L1 with the glitch gated: %.1f, χ² %.2f; ungated %.1f, χ² %.2f" % [got.gated.snr, got.gated.chi, got.L1.snr, got.L1.chi])
 	near(got.gated.snr, d.expected_snr(sig, "L1", 30.0), 3.0, "L1 with the glitch cut out")

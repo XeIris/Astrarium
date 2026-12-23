@@ -73,7 +73,7 @@ RULES = (
          ("sim/lessons.gd",), r"\b(?:get_tree|get_node|get_parent|Engine\.get_main_loop|add_child)\s*\(|(?<![\w\"'])\$[A-Za-z_\"]",
          ("get_tree().paused = true", "var hud = $HUD"), ('"do": {"focus": "earth"}', 'var cost := "$5"')),
     Rule("workers-share", "workers that enter new GDScript together can crash the engine; U.share and GwJobs let the first go alone",
-         ("sim/*.gd", "core/*.gd", "ui/*.gd", "render/*.gd", "main.gd"), r"\badd_group_task\s*\(",
+         ("sim/*.gd", "core/*.gd", "ui/*.gd", "render/*.gd", "tools/*.gd", "main.gd"), r"\badd_group_task\s*\(",
          ("var id := WorkerThreadPool.add_group_task(f, n, -1, true)",), ('U.share(n, f, "rows")', "WorkerThreadPool.add_task(f)"),
          exclude=("core/u.gd", "sim/events/gw/gw_jobs.gd")),
     Rule("no-native-fma", "native kernels must match GDScript bit for bit; explicit FMA breaks IEEE rounding parity",
