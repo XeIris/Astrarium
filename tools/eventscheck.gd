@@ -116,6 +116,12 @@ func event(id: String) -> void:
 		ev.select_station(String(s.key))
 		await frames(3)
 		check(run.station == s.key, "%s: at %s" % [id, s.key])
+	# A countdown on a button changes every second; a click must not lose the button it began on.
+	var buttons: Array = ev.deck.station_box.get_children()
+	for i in 3:
+		ev.skip_to(run.clock.t + 1.0)
+		ev.deck.sync()
+	check(ev.deck.station_box.get_children() == buttons, "%s keeps its station buttons as the clock runs" % id)
 	for m: Dictionary in tl.marks:
 		if float(m.t) > run.clock.t: ev.skip_to(float(m.t) + 1e-3)
 		await frames(1)
