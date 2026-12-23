@@ -32,6 +32,7 @@ var _base_gain := 1.0
 var _colour := Vector3.ONE
 ## B − V, for a planet seen in a sky among stars: the colour its own row has is a map's, not its light's.
 var bv := NAN
+var _in_sky := false
 
 # The Sun's apparent V at 1 AU, and its absolute V.
 const M_SUN_V := -26.74
@@ -105,7 +106,8 @@ func update(camera: Camera3D, pos_rel: Vector3, radius_scene: float, viewport_h:
 	var cam_p := camera.global_position if (camera != null and camera.is_inside_tree()) else Vector3.ZERO
 	var dist := cam_p.distance_to(pos_rel)
 	var fov_rad := deg_to_rad(camera.fov if camera != null else 50.0)
-	if not is_nan(bv):
+	if not is_nan(bv) and scope != _in_sky:
+		_in_sky = scope
 		var c := Stellar.blackbody_color(BrightStars.bv_teff(bv))
 		material.set_shader_parameter("uColor", Vector3(c.r, c.g, c.b) if scope else _colour)
 	var px := _apparent_pixels(radius_scene, dist, fov_rad, viewport_h)

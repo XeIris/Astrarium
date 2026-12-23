@@ -65,7 +65,7 @@ func _build_source() -> void:
 	note(self, "Light from thirteen stars passes the Sun on its way to Earth. The Sun's gravity turns each ray toward it, so each star seems to stand farther out than it does.")
 	head(self, "Gravity")
 	choice(self, "law", [["einstein", "Einstein", "Curved time and curved space: 1.75″ at the Sun's edge"], ["newton", "Newton", "Curved time alone, as if light fell like a stone: 0.87″"], ["none", "None", "Straight lines"]], func(k): r.act("zoom", k))
-	slider(self, "Bending, times", "The real angle is two millionths of a turn: far too small to see at one times", 0.0, 4.0, 0.05, 3.4, func(v):
+	slider(self, "Bending, times", "The real angle is about a millionth of a turn: far too small to see at one times", 0.0, 4.0, 0.05, 3.4, func(v):
 		r.act("zoom", "times:%f" % v), "x_times")
 	facts(self, [["x_star", "Closest star"], ["x_r", "Its light passes"], ["x_d", "It is turned by"], ["x_t", "Light crosses the Sun's width in"]], 1)
 	choice(self, "seen", [["side", "From the side", "The rays passing the Sun"], ["earth", "From Earth", "The stars' places, seen and true"]], func(k): r.act("zoom", k))

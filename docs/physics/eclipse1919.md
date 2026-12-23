@@ -114,5 +114,5 @@ real one, need not land on 1.75″. Ours scatters somewhat more than theirs with
 
 The *Source* view draws thirteen rays past the Sun. How far each passes from it, and the Sun's size,
 are to scale. The bending is the weak field's, y″ = −(1+γ) GM b/(c² r³), multiplied by the factor
-in the panel, since the real angle is two millionths of a turn. The crests move 20 times faster than light
+in the panel, since the real angle is about a millionth of a turn. The crests move 20 times faster than light
 would at that scale. From the Earth, with the Moon in front, blue is where a star is seen and amber where it is.

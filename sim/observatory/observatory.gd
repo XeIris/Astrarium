@@ -111,7 +111,7 @@ func _init(main) -> void:
 	set_site(site_key)
 
 ## Load the solar preset if needed and stand at the site on `jd` (civil, UTC from
-## 1972; null = now). `opts`: site or place ([lat, lon, height]), jd or date (set_date_text), az (deg from north),
+## 1972; null = now). `opts`: site or latlon ([lat, lon, height]), jd or date (set_date_text), az (deg from north),
 ## alt (deg), rate, view (the overlays to show: "lines", "names", "bounds").
 func enter(opts: Dictionary = {}) -> void:
 	if stage.state.preset_key != "solar": stage.load_preset("solar")
