@@ -21,6 +21,8 @@ const RESTATE_ECLIPSE := 0.004
 ## An eclipse is drawn a little brighter than a dusk of the same depth, by this power of the light left:
 ## the eye is open for minutes, not adapted for the night. By eye.
 const ECLIPSE_EYE := 0.1
+## What the solar filter passes, as drawn: the disc's centre is drawn at EclipseView.DISC.
+const FILTER := 1.0 / 2400.0
 ## The drawn Moon's mean lit radiance per unit uGain, measured from its map and the Sun.
 const MOON_RADIANCE_PER_GAIN := 0.22
 ## After dark: a disc this many pixels wide or larger sits at the shared exposure, rising as it
@@ -88,6 +90,9 @@ var _restated_tt := NAN
 var eclipse: SolarEclipse = null
 var shadow := EclipseSky.new()
 var covered := EclipseView.new()
+var guide := EclipseGuide.new(self)
+## A black-glass filter over the view: the Sun's disc is about white through it and nothing else shows.
+var solar_filter := false
 var _place := {}
 ## The sky's exposure relative to day (SkyConditions.twilight_exposure), set each frame.
 var sky_exposure := 1.0
@@ -142,8 +147,10 @@ func enter(opts: Dictionary = {}) -> void:
 	if opts.get("picker", false):
 		open_picker()
 		_orbit = float(opts.get("orbit", 0.0))
-	elif opts.has("point"):
-		_point_next = String(opts.point)
+	else:
+		if EclipseGuide.PLACES.has(opts.get("eclipse", "")): guide.go(opts.eclipse)
+		if opts.has("point"): _point_next = String(opts.point)
+	solar_filter = opts.get("solar_filter", false)
 	_desk_next = opts
 
 func leave() -> void:
@@ -151,6 +158,7 @@ func leave() -> void:
 	desk.finish()
 	visitors.clear()
 	stage.observer.min_fov = SkyView.SurfaceObserver.MIN_FOV
+	solar_filter = false
 	if picking: _close_picker()
 	# Only while it is the home world does the stage hide or show it.
 	var earth: Body = stage.state.body_named("Earth")
@@ -618,6 +626,8 @@ func _drive_local(dt: float) -> void:
 	local.apply_origin(_local_basis)
 	# The orrery's own Sun would shine round the Moon through a sky this dark.
 	if sun_b.viz != null: sun_b.viz.group.visible = not shadow.on
+	if solar_filter:
+		stage.pipe.postfx.flight_exposure = FILTER
 	if shadow.on: covered.update(local, eclipse, ecl, shadow, turn, tt(), sky_exposure)
 	else: covered.hide(local)
 	sun_local = fr.sun_local
@@ -813,6 +823,7 @@ func sync_hud() -> void:
 	hud.set_slider("obsElev", h, "%d m" % int(roundf(h)) if not in_space() else "%d km" % roundi(h / 1000.0) if site_key != "galileo" else "—")
 	for k in ["lines", "names", "bounds"]:
 		hud.set_active("[data-obs-view=%s]" % k, get("show_" + k))
+	hud.set_active("obsEclFilter", solar_filter)
 	var c := TimeScales.calendar(civil())
 	var date_box: LineEdit = hud.get_el("obsDate")
 	if date_box != null and not date_box.has_focus():
@@ -846,6 +857,12 @@ func _readouts() -> void:
 		var d: DVec3 = b.scene_pos.sub(stage.cam_pos).normalized()
 		hud.set_text("obs" + n, "%+.1f°" % rad_to_deg(altitude_of(d)))
 	_badge(y, era)
+	var ecl := guide.lines()
+	hud.set_text("obsEclipse", ecl.title)
+	hud.set_text("obsEclHead", ecl.head)
+	for k in ["times", "now"]:
+		hud.set_text("obsEcl_" + k, ecl[k])
+		hud.set_shown("obsEcl_" + k, ecl[k] != "")
 
 ## Two significant figures.
 static func _sig(x: float) -> String:

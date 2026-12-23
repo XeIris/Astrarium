@@ -2627,6 +2627,16 @@ func _on_obs_action(action: String, arg) -> void:
 		"picker": observatory.open_picker()
 		"point": observatory.desk.set_target_text(String(arg))
 		"wide": observatory.wide()
+		"eclipse": observatory.guide.go(String(arg))
+		"eclipse_here":
+			if not observatory.guide.step(int(arg)): toast("No eclipse found from here.", 3500)
+		"eclipse_total": observatory.guide.total(int(arg))
+		"eclipse_sun":
+			observatory.point_at("Sun")
+			observatory.stage.observer.fov = 2.4
+		"solar_filter":
+			observatory.solar_filter = not observatory.solar_filter
+			observatory.sync_hud()
 		"inst": observatory.desk.set_instrument(String(arg))
 		"filter": observatory.desk.set_filter(String(arg))
 		"target":
@@ -2668,6 +2678,8 @@ func _on_obs_slider(id: String, v: float) -> void:
 func _observatory_cli() -> Dictionary:
 	var o := {}
 	if _cmd.has("site"): o.site = String(_cmd.site)
+	if _cmd.has("eclipse"): o.eclipse = String(_cmd.eclipse)
+	o.solar_filter = _cmd.get("solarfilter", "0") == "1"
 	if _cmd.has("place"): o.place = Array(String(_cmd.place).split_floats(","))
 	if _cmd.has("rate"): o.rate = String(_cmd.rate)
 	if _cmd.has("date"): o.date = String(_cmd.date)

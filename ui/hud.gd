@@ -83,7 +83,7 @@ const SECTION_MODE := {
 	"Imaging Band": "sandbox", "View & Camera": "sandbox", "Time": "sandbox",
 	"Focused Object": "sandbox", "Object Foundry": "sandbox", "Painter": "sandbox",
 	"Spaceflight": "flight", "Quick Spawn": "sandbox", "Bodies": "sandbox",
-	"Observatory": "observatory", "Showcase": "showcase",
+	"Observatory": "observatory", "Solar eclipses": "observatory", "Showcase": "showcase",
 	"Galaxy": "galaxy",
 }
 const OPEN_BY_DEFAULT := {
@@ -1057,6 +1057,17 @@ func set_section_open(sec: Dictionary, open: bool) -> void:
 	var tw := create_tween()
 	tw.tween_property(a, "rotation_degrees", 90.0 if open else 0.0, 0.16)
 
+## Open a section of the controls and bring it into view.
+func show_section(title: String) -> void:
+	var sec := section(title)
+	if sec.is_empty(): return
+	set_section_open(sec, true)
+	# Its lines are laid out over the next frames.
+	for i in 3: await get_tree().process_frame
+	var sc := control_panel.scroll
+	if sc != null and sec.head.is_visible_in_tree():
+		sc.scroll_vertical = int(sec.head.get_global_rect().position.y - sc.get_global_rect().position.y) + sc.scroll_vertical - 12
+
 func section(title: String) -> Dictionary:
 	for s in sections:
 		if s.title == title:
@@ -1390,6 +1401,28 @@ func _build_observatory(b: Node) -> void:
 			else: obs_action.emit("point", t))
 	m(B(s, "Ghost", "Choose a facility ▸", "obsPicker", "Back to the film of each site"), 0.0, 8.0).pressed.connect(func(): obs_action.emit("picker", null))
 	_note(s, "Drag to look around, scroll to zoom to 1°. Weather comes in a later phase; the sky here is cloudless.")
+
+	var e := _section(b, "Solar eclipses", [L(null, "", {"fs": 10.0, "c": T.ACCENT_2, "ls": 0.5}, "obsEclHead")])
+	m(L(e, "", {"fs": 11.0}, "obsEclipse", true), 0.0, 4.0)
+	m(L(e, "", {"fs": 10.0, "c": T.TEXT_DIM, "lh": 1.55}, "obsEcl_times", true), 0.0, 4.0)
+	m(L(e, "", {"fs": 10.0, "c": T.ACCENT_2, "lh": 1.5}, "obsEcl_now", true), 0.0, 6.0)
+	var places := HudSelect.new("FdSelect")
+	var rows := [["", "Go to a total eclipse…"]]
+	for k: String in EclipseGuide.PLACES: rows.append([k, EclipseGuide.PLACES[k][1]])
+	places.set_options(rows)
+	places.tooltip_text = "Stand in the Moon's shadow a minute and a half before it closes"
+	places.chosen.connect(func(k: String) -> void:
+		if k != "": obs_action.emit("eclipse", k)
+		places.set_value(""))
+	e.add_child(m(places, 0.0, 6.0))
+	var eg := grid(e, [1.0, 1.0], 4.0, 4.0, 0.0, 4.0)
+	B(eg, "TimeBtn", "◂ Last here", "obsEclLast", "The last eclipse this place saw any of").pressed.connect(func(): obs_action.emit("eclipse_here", -1))
+	B(eg, "TimeBtn", "Next here ▸", "obsEclNext", "The next eclipse this place sees any of").pressed.connect(func(): obs_action.emit("eclipse_here", 1))
+	B(eg, "TimeBtn", "◂ Total", "obsEclTotalLast", "The last total eclipse anywhere, from the middle of its path").pressed.connect(func(): obs_action.emit("eclipse_total", -1))
+	B(eg, "TimeBtn", "Total ▸", "obsEclTotalNext", "The next total eclipse anywhere, from the middle of its path").pressed.connect(func(): obs_action.emit("eclipse_total", 1))
+	B(eg, "TimeBtn", "Point at the Sun", "obsEclSun", "Follow the Sun, close up").pressed.connect(func(): obs_action.emit("eclipse_sun", null))
+	B(eg, "Toggle", "Solar filter", "obsEclFilter", "Black glass: the only way to see the Sun's shape before totality").pressed.connect(func(): obs_action.emit("solar_filter", null))
+	_note(e, "Times are worked out from the Sun's and Moon's places, not looked up. The corona's fall-off is measured; its streamers are drawn for the time in the sunspot cycle.")
 
 ## The Observatory's instrument desk: what to observe, whether it can be, and the frames.
 func _build_instrument_panel() -> void:
