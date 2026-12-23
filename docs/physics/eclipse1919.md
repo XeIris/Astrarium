@@ -59,7 +59,8 @@ it in the shade is the one thing a player can do that they did not.
 
 The comparison plates show the same stars without the Sun: at Sobral from 10 to 18 July before
 dawn, for Príncipe at Oxford in January. For Príncipe the paper took the scale from plates of another field, taken at both
-places; here that is a number with an error of 3 × 10⁻⁵ *(estimate)*.
+places; here that is a number with an error of 2 × 10⁻⁵, and one plate strays from its camera's scale by as much
+*(both estimates, set so that two plates give about the paper's own error)*.
 
 ## The reduction
 
@@ -78,16 +79,27 @@ and 1.52″ with it held.
 
 Two things show the result is not put in by hand:
 
-- The check runs the same campaign in a world where light bends by half. The answer is then half:
+- The check plays the whole event, unattended, in this world and in one where light bends by half. In that one the
+  answer is half:
 
-| camera | bending in that world | campaigns | mean | scatter of one campaign |
-|---|---|---|---|---|
-| 4-inch | 1.751″ | 64 | 1.740″ ± 0.029″ | 0.23″ |
-| 4-inch | 0.876″ | 64 | 0.867″ ± 0.030″ | 0.24″ |
-| Astrographic, Sobral, sound mirror | 1.751″ | 32 | 1.790″ ± 0.050″ | 0.29″ |
-| Astrographic, Príncipe, three plates | 1.751″ | 64 | 1.806″ ± 0.065″ | 0.52″ |
+| camera | bending in that world | campaigns | mean | scatter of one campaign | of the error it quotes |
+|---|---|---|---|---|---|
+| 4-inch, Sobral | 1.751″ | 300 | 1.730″ ± 0.012″ | 0.21″ | 0.99 |
+| 4-inch, Sobral | 0.876″ | 300 | 0.859″ ± 0.012″ | 0.21″ | 1.00 |
+| Astrographic, Príncipe | 1.751″ | 299 | 1.661″ ± 0.036″ | 0.63″ | 1.00 |
+| Astrographic, Príncipe | 0.876″ | 299 | 0.807″ ± 0.038″ | 0.66″ | 1.04 |
+| Astrographic, Sobral, mirror shaded | 1.751″ | 300 | 1.748″ ± 0.014″ | 0.24″ | 1.31 |
+| Astrographic, Sobral, mirror warmed | 1.751″ | 472 | 1.799″ ± 0.054″ | 1.18″ | 2.46 |
 
-- The errors quoted are the errors made: 1.0 to 1.3 times as large, over those campaigns.
+  The two worlds share their seeds, so their small offsets are one and not two. 472 campaigns on other seeds gave 1.746″ ± 0.011″
+  and 1.783″ ± 0.032″ for the first and third rows.
+
+- The errors quoted are the errors made, to within a third, for all but the warmed mirror. One reading's scatter is judged from
+  all of a camera's plates, and a held scale adds its own uncertainty: 10⁻⁵ of scale moves a Príncipe answer by 0.1″.
+
+The warmed mirror is the exception, and has to be. It bends every plate alike, so the plates agree with each other on a wrong answer,
+and nothing in their scatter can say so. The event tells the player, and leaves that camera out when it
+puts the plates together.
 
 | | paper | quoted error, 1σ | measured again, 1979 *(digest)* |
 |---|---|---|---|
@@ -96,7 +108,7 @@ Two things show the result is not put in by hand:
 | Príncipe | 1.61″ | 0.44″ | |
 
 The paper gives probable errors; σ is 1.4826 times one. So one run of this event, like the
-real one, need not land on 1.75″. Ours scatters somewhat more than theirs with the 4-inch.
+real one, need not land on 1.75″. Ours scatters somewhat more than theirs at both places.
 
 ## Against the paper's numbers
 

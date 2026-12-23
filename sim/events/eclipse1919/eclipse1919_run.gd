@@ -80,6 +80,12 @@ func theirs(c: String) -> Array:
 
 # LUCK
 
+## How far a camera's scale is from what the reduction takes it to be when the scale is held, as a share: measured on
+## Príncipe from plates of another field, only assumed at Sobral. And how far one plate's strays from its camera's.
+## Set so that two Príncipe plates give the paper's own error (docs/physics/eclipse1919.md#the-reduction).
+const SCALE_ERR := {"four": 1.0e-4, "sobral": 1.5e-4, "principe": 2.0e-5}
+const WANDER := 2.0e-5
+
 func _draw_luck() -> void:
 	var r := RandomNumberGenerator.new()
 	r.seed = hash(["1919", seed])
@@ -94,8 +100,8 @@ func _draw_luck() -> void:
 		var b := []
 		for i in 6: b.append(r.randfn())
 		return {"scale": r.randfn(0.0, scale), "bend": b}
-	faults = {"four": turn.call(1.0e-4), "sobral": turn.call(1.5e-4), "principe": turn.call(2.0e-4)}
-	check_scale = float(faults.principe.scale) + r.randfn(0.0, 3.0e-5)
+	faults = {"four": turn.call(SCALE_ERR.four), "sobral": turn.call(SCALE_ERR.sobral), "principe": turn.call(2.0e-4)}
+	check_scale = float(faults.principe.scale) + r.randfn(0.0, SCALE_ERR.principe)
 
 ## The light a cloud lets through at a camp, by the clock.
 func through_cloud(at: String, t: float) -> float:
@@ -120,7 +126,7 @@ func warped() -> float:
 
 func _flaws(c: String, eclipse_side: bool, r: RandomNumberGenerator) -> Dictionary:
 	var k: Dictionary = faults[c]
-	var out := {"turn": r.randfn(0.0, 2.0e-4), "scale": r.randfn(0.0, 5.0e-5), "dx": r.randfn(0.0, 3.0), "dy": r.randfn(0.0, 3.0)}
+	var out := {"turn": r.randfn(0.0, 2.0e-4), "scale": r.randfn(0.0, WANDER), "dx": r.randfn(0.0, 3.0), "dy": r.randfn(0.0, 3.0)}
 	if not eclipse_side: return out
 	var warm := warped() if c == "sobral" else 1.0
 	out.scale += float(k.scale) * warm
@@ -384,7 +390,7 @@ func reduce(c: String) -> void:
 		var v := 0.0
 		for q: Array in rows[i]: v += pow(q[1] - m.y, 2.0)
 		points.append({"i": i, "r": m.x, "d": m.y, "e": sqrt(v / maxf(rows[i].size() - 1, 1) / rows[i].size()) if rows[i].size() > 1 else 0.3})
-	sums[c] = {"fits": fits, "mean": EclFit.mean(fits), "points": points}
+	sums[c] = {"fits": fits, "mean": EclFit.mean(fits, WANDER * sqrt(2.0), SCALE_ERR[c]) if held[c] else EclFit.mean(fits), "points": points}
 	told.erase(c)
 	events.deck_dirty()
 
@@ -407,11 +413,16 @@ func report() -> void:
 	var w := 0.0
 	var a := 0.0
 	for c: String in told:
+		if bent(c): continue
 		var q: Dictionary = sums[c].mean
 		w += pow(q.sigma, -2.0)
 		a += float(q.alpha) * pow(q.sigma, -2.0)
-	measure("all", a / w, 1.0 / sqrt(w))
-	note("%s: the stars at the Sun's edge would move %.2f″ ± %.2f″. That is %s." % [where_name(cam), m.alpha, m.sigma, verdict(m.alpha, m.sigma)], "good")
+	if w > 0.0: measure("all", a / w, 1.0 / sqrt(w))
+	note("%s: the stars at the Sun's edge would move %.2f″ ± %.2f″. That is %s." % [where_name(cam), m.alpha, m.sigma, verdict(m.alpha, m.sigma)] + (" The warmed mirror bent every plate alike, which that error cannot show, so it is left out of the sum." if bent(cam) else ""), "good")
+
+## Whether a warmed mirror bent this camera's plates: alike on every one, so its error cannot show it.
+func bent(c: String) -> bool:
+	return rolls[c].plates.any(func(p: EclPlate): return p.blur > 4.0)
 
 static func verdict(a: float, s: float) -> String:
 	var e := absf(a - EclData.EINSTEIN) / s

@@ -21,7 +21,7 @@ func near(a: float, b: float, tol: float, what: String) -> void:
 
 func _initialize() -> void:
 	var part := ""
-	var n := 24
+	var n := 60
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("part="): part = a.substr(5)
 		if a.begins_with("n="): n = int(a.substr(2))
@@ -35,11 +35,9 @@ func _initialize() -> void:
 		catches()
 		desk()
 	if part in ["", "weigh"]:
-		weigh("four", n, 1.0, ApparentPlace.LIMB)
-		weigh("sobral", n / 2, 1.0, ApparentPlace.LIMB)
+		weigh(n, 1.0, ApparentPlace.LIMB, {"four": 1.3, "sobral": 1.5, "principe": 1.3})
 	if part in ["", "half"]:
-		weigh("four", n, 0.0, ApparentPlace.LIMB * 0.5)
-		weigh("principe", n, 1.0, ApparentPlace.LIMB)
+		weigh(n, 0.0, ApparentPlace.LIMB * 0.5, {"four": 1.3, "principe": 1.3})
 	if part in ["", "play"]: play()
 	print("ECLIPSE1919CHECK DONE checks=%d failures=%d" % [checks, failures])
 	quit(0 if failures == 0 else 1)
@@ -213,59 +211,44 @@ func desk() -> void:
 # WEIGHING LIGHT
 
 ## `n` campaigns of `cam`, each a day's plates against the bare field's, in a world where light bends by (1 + gamma)/2 of Einstein's.
-func weigh(cam: String, n: int, gamma: float, want: float) -> void:
+## `n` whole campaigns of the event itself in a world whose space bends light by `gamma`, with nobody's hand in them. The
+## answers must come round to `want`, and the errors they quote must be the errors they make.
+func weigh(n: int, gamma: float, want: float, pulls: Dictionary) -> void:
 	EclPlate.world_gamma = gamma
-	var e := _eclipse()
-	var at: String = EclData.CAMERAS[cam].place
-	var out := []
-	var pull := 0.0
+	_events = CosmicEvents.new(null)
+	var got := {}
+	for c: String in pulls: got[c] = []
 	for k in n:
-		var rng := RandomNumberGenerator.new()
-		rng.seed = hash(["weigh", cam, k])
-		var fault := {"scale": rng.randfn(0.0, {"four": 1.0e-4, "sobral": 1.5e-4, "principe": 2.0e-4}[cam])}
-		var fits := []
-		for i in {"four": 7, "sobral": 8, "principe": 3}[cam]:
-			var secs: float = {"four": 28.0, "sobral": 10.0, "principe": 10.0}[cam]
-			var cloud := 0.97 if at == "sobral" else 0.4
-			var jd: float = _middle(e, at) + (i - 3) * 38.0 / 86400.0
-			var own := func(sc: float) -> Dictionary: return {"turn": rng.randfn(0.0, 2.0e-4), "scale": sc + rng.randfn(0.0, 5.0e-5), "dx": rng.randfn(0.0, 3.0), "dy": rng.randfn(0.0, 3.0)}
-			var p := EclPlate.take(cam, at, jd, secs, secs * cloud * EclPlate.air(at, jd), 0.0, e, own.call(fault.scale), hash([k, i, "e"]))
-			var home := at if at == "sobral" else "oxford"
-			var when: float = _july() if home == "sobral" else Observatory.julian_day(1919, 1, 16) + 20.5 / 24.0
-			var o := EclPlate.take(cam, home, when, secs, secs * EclPlate.air(home, when), 0.0, null, own.call(0.0), hash([k, i, "c"]))
-			var idx := []
-			var pos := []
-			for s: Dictionary in p.stars:
-				for q: Dictionary in o.stars:
-					if q.i != s.i or not s.seen or not q.seen: continue
-					var a := p.centre(Vector2(s.x, s.y))
-					var b := o.centre(Vector2(q.x, q.y))
-					if a.is_finite() and b.is_finite():
-						idx.append(s.i)
-						pos.append([a, b])
-			if idx.is_empty(): continue
-			var known := EclPlate.known(idx, p, o)
-			var rows := []
-			for j in idx.size():
-				var d: Vector2 = pos[j][0] - pos[j][1] - known[j]
-				rows.append([pos[j][1].x, pos[j][1].y, d.x, d.y])
-			var f := EclFit.plate(rows, p.sun, p.rs, float(fault.scale) if cam == "principe" else NAN)
-			if not f.is_empty(): fits.append(f)
-		var m := EclFit.mean(fits)
-		if m.is_empty(): continue
-		out.append(m.alpha)
-		pull += pow((float(m.alpha) - want) / float(m.sigma), 2.0)
+		var run := fly(k + 1)
+		run.shaded = pulls.has("sobral")
+		go(run, run.clock.at(1919, 7, 19))
+		for c: String in pulls:
+			run.act("cam", c)
+			run.act("measure", "")
+			run._settle()
+			var m: Dictionary = run.sums.get(c, {}).get("mean", {})
+			if not m.is_empty(): got[c].append(m)
+		run.finish()
 	EclPlate.world_gamma = 1.0
-	var mean := 0.0
-	for a: float in out: mean += a / out.size()
-	var sd := 0.0
-	for a: float in out: sd += pow(a - mean, 2.0)
-	sd = sqrt(sd / maxf(out.size() - 1, 1))
-	pull = sqrt(pull / maxf(out.size(), 1))
-	print("ECLIPSE1919CHECK %s in a world of %.3f″: %d campaigns give %.3f″, each ± %.3f″, %.2f of the errors they quote" % [cam, want, out.size(), mean, sd, pull])
-	check(out.size() >= n * 0.8, "%s: most campaigns give an answer: %d of %d" % [cam, out.size(), n])
-	near(mean, want, 3.5 * sd / sqrt(maxf(out.size(), 1)), "%s campaigns, on average" % cam)
-	check(pull > 0.5 and pull < 1.7, "%s: the errors quoted are the errors made: %.2f" % [cam, pull])
+	for c: String in pulls:
+		var out: Array = got[c]
+		var mean := 0.0
+		for m: Dictionary in out: mean += float(m.alpha) / out.size()
+		var sd := 0.0
+		var pull := 0.0
+		var far := 0
+		for m: Dictionary in out:
+			sd += pow(float(m.alpha) - mean, 2.0) / (out.size() - 1)
+			var q := (float(m.alpha) - want) / float(m.sigma)
+			pull += q * q / out.size()
+			if absf(q) > 3.0: far += 1
+		sd = sqrt(sd)
+		pull = sqrt(pull)
+		print("ECLIPSE1919CHECK %s in a world of %.3f″: %d campaigns give %.3f″ ± %.3f, each ± %.3f″, %.2f of the errors they quote, %d past three of them" % [c, want, out.size(), mean, sd / sqrt(out.size()), sd, pull, far])
+		check(out.size() >= n * 0.9, "%s: most campaigns give an answer: %d of %d" % [c, out.size(), n])
+		near(mean, want, 3.5 * sd / sqrt(out.size()), "%s campaigns, on average" % c)
+		check(pull > 0.7 and pull < float(pulls[c]), "%s: the errors quoted are the errors made: %.2f" % [c, pull])
+		check(far <= ceili(n * 0.03), "%s: hardly any past three of its errors: %d of %d" % [c, far, out.size()])
 
 # PLAYED
 

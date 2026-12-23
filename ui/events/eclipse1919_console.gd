@@ -322,8 +322,8 @@ func _sync_measure() -> void:
 func _build_fit() -> void:
 	if _nothing(self): return
 	var c := _columns(1.35)
-	var p := _plot(c[0], "bend", "How far each star moved out from the Sun", 0.66, "Sun radii from its centre", "arcseconds")
-	p.range_x(1.0, 7.0).range_y(-0.4, 1.8).set_mode("pick")
+	var p := _plot(c[0], "bend", "", 0.66, "Sun radii from its centre", "moved out from the Sun, arcseconds")
+	p.range_x(1.0, 7.0).set_mode("pick")
 	p.picked.connect(func(x, y): _drop_star(Vector2(x, y)))
 	note(c[0], "Click a star to leave it out. Its shift is its mean over the plates, after each plate's camera is taken off.")
 	if wide: head(c[1], "At the Sun's edge", true)
@@ -333,12 +333,13 @@ func _build_fit() -> void:
 		var f: Array = r.sums.get(r.cam, {}).get("fits", [])
 		var i := roundi(x) - 1
 		if i >= 0 and i < r.developed().size() and (r.readings[r.cam].has(i)): r.toggle_drop("p%d" % i))
-	choice(c[1], "scale", [[false, "Solve for the scale", "Let the stars say how much the camera stretched"], [true, "Hold it", "From plates of another field taken on Príncipe" if r.cam == "principe" else "Assume the camera did not change between May and July"]], func(v): r.hold_scale(v))
+	choice(c[1], "scale", [[false, "Solve for the scale", "Let the stars say how much the camera stretched"], [true, "Hold it", "From plates of another field taken on Príncipe" if r.cam == "principe" else "Assume the camera did not change between May and July. Nobody measured that here, so the error grows"]], func(v): r.hold_scale(v))
 	button(c[1], "Toggle", "Put everything back", func():
 		r.dropped[r.cam].clear()
 		r.reduce(r.cam), "Every star and every plate counts again")
 	button(c[1], "Primary", "Take this as the result", func(): r.report(), "It goes beside the published one")
-	note(c[1], "For each plate: a shift, a turn and a stretch for the camera, six numbers, and one for gravity, falling as 1 over the distance. The error is what the plates' scatter gives; a fault they all share is not in it.")
+	note(c[1], "For each plate: a shift, a turn and a stretch for the camera, six numbers, and one for gravity, falling as 1 over the distance. The error is what the plates' scatter gives, and the held scale's own if it is held; any other fault they all share is not in it.")
+	if r.bent(r.cam): note(c[1], "These stars are blurred: the Sun warmed the mirror out of shape, and it moved them alike on every plate. The error above cannot show that, so this camera is left out when your plates are put together.")
 
 func _drop_star(at: Vector2) -> void:
 	var w: EventPlot = _plots.bend
@@ -367,7 +368,7 @@ func _sync_fit() -> void:
 	var items := []
 	for law: Array in [[EclData.EINSTEIN, "Einstein", EventPlot.GREEN], [EclData.NEWTON, "Newton", EventPlot.VIOLET]]:
 		items.append({"kind": "line", "pts": _curve(law[0]), "col": law[2]})
-		items.append({"kind": "text", "at": Vector2(1.6, law[0] / 1.6), "off": Vector2(8, -6), "text": law[1], "col": law[2]})
+		items.append({"kind": "text", "at": Vector2(1.25, law[0] / 1.25), "clear": true, "text": law[1], "col": law[2]})
 	items.append({"kind": "hline", "at": 0.0, "col": Color(1, 1, 1, 0.25)})
 	if not m.is_empty(): items.append({"kind": "line", "pts": _curve(m.alpha), "col": EventPlot.AMBER, "w": 2.0})
 	var pts := PackedVector2Array()
@@ -377,7 +378,13 @@ func _sync_fit() -> void:
 		err.append(q.e)
 		items.append({"kind": "text", "at": Vector2(q.r, q.d), "clear": true, "text": EclPlate.name_of(q.i), "col": HudTheme.TEXT_DIM, "fs": 8.0})
 	items.append({"kind": "points", "pts": pts, "err": err, "col": Color.WHITE, "w": 3.2})
-	(_plots.bend as EventPlot).show_items(items)
+	# Every star in the frame, however far off its plates put it.
+	var low := -0.3
+	var high := maxf(1.85, float(m.get("alpha", 0.0)) + 0.1)
+	for i in pts.size():
+		low = minf(low, pts[i].y - err[i] - 0.1)
+		high = maxf(high, pts[i].y + err[i] + 0.1)
+	(_plots.bend as EventPlot).range_y(low, high).show_items(items)
 	var a := PackedVector2Array()
 	var ae := PackedFloat32Array()
 	for f: Dictionary in s.get("fits", []):
