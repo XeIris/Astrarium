@@ -273,6 +273,10 @@ func _star(p: EclPlate) -> Dictionary:
 
 func _wire(side: String, at: Vector2) -> void:
 	var o := r.other_of(r.cam, r.plate_at[r.cam])
+	# July may have brought this plate another partner since the picture clicked on was drawn.
+	if side == "c" and o != _shown.get("against"):
+		sync()
+		return
 	var s := _star(r.plate_now() if side == "e" else o)
 	if s.is_empty(): return
 	r.set_wire(r.star_at, side, _about(s) + at)
@@ -294,10 +298,11 @@ func _sync_measure() -> void:
 	_draw_sky(_plots.whole, p, false)
 	var got: Dictionary = r.readings[r.cam].get(n, {})
 	put("m_n", "%d of %d" % [got.values().filter(func(g): return g.has("e") and g.has("c")).size(), pairs.size()])
-	var key := str([n, r.star_at, got.hash()])
-	if _shown.get("loupe") == key: return
-	_shown.loupe = key
 	var o := r.other_of(r.cam, n)
+	var key := str([n, r.star_at, got.hash()])
+	if _shown.get("loupe") == key and _shown.get("against") == o: return
+	_shown.loupe = key
+	_shown.against = o
 	var mine: Dictionary = got.get(r.star_at, {})
 	for side: String in ["e", "c"]:
 		var plate := p if side == "e" else o

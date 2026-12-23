@@ -40,7 +40,9 @@ func _initialize() -> void:
 		if only == "" or only == id:
 			await event(id)
 			await pace(id)
-			if id == "eclipse1919": await waiting()
+			if id == "eclipse1919":
+				await waiting()
+				await partners()
 	await leaving()
 	root.remove_child(stage)
 	stage.free()
@@ -188,6 +190,43 @@ func waiting() -> void:
 		check(ev.deck.console._plots.has(r[2]), "1919: %s shows its plots once they exist" % r[0])
 		ev.open_archive()
 		await frames(2)
+
+## July brings an unmeasured plate another partner while the first is under the microscope: the picture follows, and a
+## click made on the old one is not set down against the new.
+func partners() -> void:
+	var ev: CosmicEvents = stage.events
+	ev.start("eclipse1919", {"seed": 7})
+	ev.set_view("data")
+	var run := ev.run as Eclipse1919Run
+	run.page = "measure"
+	var until := func(n: int) -> void:
+		for d in range(10, 19):
+			if run.others.four.size() < n: ev.skip_to(run.clock.at(1919, 7, d, 9))
+	until.call(1)
+	run.act("plate", "1")
+	ev.deck.sync()
+	var c: Eclipse1919Console = ev.deck.console
+	var look := func(n: int) -> bool:
+		var o := run.other_of("four", n)
+		return c._plots.loupe_c.items[0].tex.get_image().get_data() == o.loupe(c._about(c._star(o))).get_data()
+	var first := run.other_of("four", 1)
+	check(look.call(1), "1919: the microscope shows the first July plate")
+	until.call(2)
+	ev.deck.sync()
+	check(run.other_of("four", 1) != first and look.call(1), "1919: and the second, once that is the partner")
+	run.act("plate", "2")
+	ev.deck.sync()
+	until.call(3)
+	c._wire("c", Vector2.ZERO)
+	check(run.readings.four.is_empty(), "1919: a click on a plate no longer there sets no wire")
+	check(look.call(2), "1919: but brings its successor")
+	c._wire("c", Vector2.ZERO)
+	check(run.readings.four.get(2, {}).size() == 1, "1919: on which one does")
+	until.call(5)
+	ev.deck.sync()
+	check(look.call(2) and run.other_of("four", 2) == run.others.four[2], "1919: and which it keeps")
+	ev.open_archive()
+	await frames(2)
 
 func leaving() -> void:
 	stage.set_app_mode("sandbox")
