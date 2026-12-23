@@ -1615,7 +1615,9 @@ func _swing_arm(mount: Node3D, face: float, y: float, vy: float, lane_z: float, 
 		stop = _stop(vy - room.y * 0.5 - 0.2, vy + room.y * 0.5 + 0.2, -lane_z - room.z * 0.5 - 0.2,
 			-lane_z + room.z * 0.5 + 0.2, 0.0)
 	else:
-		stop = _stop(vy - d * 0.5 - 0.2, vy + d * 0.5 + 0.2, -lane_z - w * 0.5 - 0.2, -lane_z + w * 0.5 + 0.2, 0.0)
+		# An arm that swings at liftoff has the hull below rising past it before its tip is clear.
+		var below := 0.2 if at > 0.0 else 1.0
+		stop = _stop(vy - d * 0.5 - below, vy + d * 0.5 + 0.2, -lane_z - w * 0.5 - 0.2, -lane_z + w * 0.5 + 0.2, 0.0)
 	var reach := -stop - hinge.x
 	var body := maxf(reach - room.x, 2.0)
 	var arm := truss(body, w, d, 0.42, paint)
