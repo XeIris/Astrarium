@@ -342,7 +342,7 @@ func sky_now(st: Dictionary) -> float:
 	var rho: float = rad_to_deg(acos(clampf(d.dot(md), -1.0, 1.0)))
 	var alpha: float = rad_to_deg(acos(clampf(EarthFrame.from_scene(sun.pos.sub(moon.pos)).normalized().dot(md.scaled(-1.0)), -1.0, 1.0)))
 	var c := conditions()
-	return SkyConditions.sky_v(c, float(st.alt), float(st.sun_alt), alpha, rho, moon_alt)
+	return SkyConditions.sky_v(c, float(st.alt), float(st.sun_alt), alpha, rho, moon_alt, obs.shadow.zenith)
 
 ## Take a frame. Returns the reason if it can't.
 func expose() -> String:

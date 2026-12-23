@@ -2668,6 +2668,7 @@ func _on_obs_slider(id: String, v: float) -> void:
 func _observatory_cli() -> Dictionary:
 	var o := {}
 	if _cmd.has("site"): o.site = String(_cmd.site)
+	if _cmd.has("place"): o.place = Array(String(_cmd.place).split_floats(","))
 	if _cmd.has("rate"): o.rate = String(_cmd.rate)
 	if _cmd.has("date"): o.date = String(_cmd.date)
 	if _cmd.has("view"): o.view = String(_cmd.view).split(",", false)
