@@ -116,6 +116,19 @@ func moon_by_day() -> void:
 	var far := patch(img, m.c, m.r * 2.0, m.r * 3.0, m.sun)
 	check("nothing shows through away from the disc: %.3f against %.3f" % [far, sky], absf(far / sky - 1.0) < 0.05)
 
+## Jupiter over the site before dawn and four hours after sunrise, against the sky beside it.
+func planet_by_day() -> void:
+	var over := []
+	for when: String in ["2026-11-05 08:30", "2026-11-05 13:00"]:
+		await at(when)
+		o.point_at("Jupiter")
+		stage.observer.fov = 40.0
+		var img := await capture()
+		save(img, "jupiter-" + when.substr(11, 2))
+		var c := to_px(seen("Jupiter"), img)
+		over.append(patch(img, c, 0.0, 2.0, Vector2.RIGHT) - patch(img, c, 25.0, 35.0, Vector2.RIGHT))
+	check("Jupiter shines before dawn (%.3f over the sky) and is a speck by day (%.3f)" % over, over[0] > 0.3 and over[1] < 0.1)
+
 func crescent_at_70() -> void:
 	await at("2026-11-05 09:00")
 	var az: Dictionary = o.target_azalt("Moon", stage.cam_pos)
@@ -327,6 +340,7 @@ func _ready() -> void:
 	stage.pipe.postfx.grain = 0.0
 	stage.pipe.set_view_size(VIEWS[0])
 	await moon_by_day()
+	await planet_by_day()
 	await twilight()
 	await overlay_behind_buildings()
 	var quality: String = stage.render_quality

@@ -167,7 +167,7 @@ Airglow and zodiacal light are not scaled.
 
 The stars dim with the same sky. `SkyConditions.star_gain` is √(L_dark / L_sky), a threshold
 under the square root of the background, floored at the flight view's 1/400. That leaves the limit near
-V 1–2 with the Sun at −6°.
+V 1–2 with the Sun at −6°. Planets dim by the same factor: by day Jupiter is a speck, Venus a faint point.
 
 The site's direct light passes through the same exposure. `LocalView` has already taken the disc's
 extinction relative to overhead (`LocalView.sun_extinction`, airmass from Kasten & Young) and cut the

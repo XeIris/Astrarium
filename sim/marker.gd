@@ -133,6 +133,8 @@ func update(camera: Camera3D, pos_rel: Vector3, radius_scene: float, viewport_h:
 		# Fainter than the floor is lost. The shader's point_flux limits the bright end.
 		var m := clampf(magnitude, -12.7, SkyModel.STAR_FLUX_FLOOR_MAG)
 		var flux := SkyModel.STAR_FLUX * pow(10.0, -0.4 * (m - SkyModel.STAR_FLUX_MAG))
+		# Under a site's sky a planet is lost in daylight as the stars are.
+		if scope: flux *= SkyModel.day_gain
 		material.set_shader_parameter("uGain", flux / (pix_sr * MARKER_FLUX_PX2))
 	# hold a constant on-screen size, which is the whole point of the marker
 	var s := MARKER_QUAD_PX / _pixels_per_world_unit(dist, fov_rad, viewport_h)
