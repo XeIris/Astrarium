@@ -1,7 +1,10 @@
 extends RefCounted
 
 const Ground := preload("res://tools/field/ground.gd")
+# The hand is drafted at full size, then graded down around the wrist.
 const WRIST := Vector3(.247,.848,.031)
+const SCALE := .90
+const RAIL := Ground.RAIL_RADIUS*1000./SCALE
 const CENTER := Vector3(-.014,.002,.091)
 const X := Vector3.RIGHT
 const Y := Vector3.UP
@@ -35,7 +38,7 @@ static func grip_frame(side: float, vertical: bool) -> Basis:
 
 static func offset(side: float, vertical: bool) -> Vector3:
 	var slope := 0. if vertical else atan2(Ground.RUN,Ground.LIFT)
-	return Basis(X,slope-PITCH)*Vector3(CENTER.x*side,CENTER.y,CENTER.z)
+	return Basis(X,slope-PITCH)*Vector3(CENTER.x*side,CENTER.y,CENTER.z)*SCALE
 
 func _init() -> void:
 	for d in DIGITS.size():
@@ -44,7 +47,7 @@ func _init() -> void:
 		for j in 4:
 			var angle := deg_to_rad(ARC[d][j])
 			var ring := Vector3(cos(angle),0.,sin(angle))
-			var dst: Vector3 = CENTER*1000.+ring*(Ground.RAIL_RADIUS*1000.+PAD[d][j])
+			var dst: Vector3 = CENTER*1000.+ring*(RAIL+PAD[d][j])
 			dst.y = DIGITS[d][j].y
 			if d==4: dst.y += [0.,2.,1.,-2.][j]
 			if j>0:
@@ -94,7 +97,7 @@ func _fold(p: Vector3) -> Transform3D:
 	rotate = tilt*rotate
 	var radial := Basis(X,-PITCH)*tilt*(dest-center)
 	var radius := Vector2(radial.x,radial.z)
-	var clearance := Ground.RAIL_RADIUS*1000.+.35
+	var clearance := RAIL+.35
 	if radius.length()<clearance:
 		var pad := radius.normalized()*clearance
 		radial.x = pad.x
@@ -102,7 +105,7 @@ func _fold(p: Vector3) -> Transform3D:
 	dest = center+Basis(X,PITCH)*radial
 	return Transform3D(rotate,dest-rotate*p)
 
-func bind(node: MeshInstance3D) -> void:
+func bind(node: MeshInstance3D, wrist: Vector3) -> void:
 	# Bake two independent poses once. Godot applies these before
 	# skinning, so nails, pads and skin all follow the same wrist.
 	var source := node.mesh
@@ -133,10 +136,11 @@ func bind(node: MeshInstance3D) -> void:
 			var axes := frame(1.,true)
 			for k in points.size():
 				var point := points[k]*mirror
+				point = WRIST+(point-wrist)/SCALE
 				if point.x<.194 or point.y>.804: continue
 				var p := axes*(point-WRIST)*1000.
 				var fold := _fold(p)
-				delta[k] = ((fold*p-p)*axes)*mirror*.001
+				delta[k] = ((fold*p-p)*axes)*mirror*.001*SCALE
 				# Carry the tips around opposite sides of the cylinder during
 				# opening. Linear interpolation through its chord cuts the rail.
 				var thumb := _thumb(p)
@@ -146,8 +150,8 @@ func bind(node: MeshInstance3D) -> void:
 				var base := Vector3(9.,21.,66.)
 				var back := Basis(Y,-1.62)*(p-base)+base-p
 				forward.z += 6.*open
-				var extra := forward.lerp(back,thumb)*.001
-				extra.x += .044*thumb*(1.-thumb)
+				var extra := forward.lerp(back,thumb)*.001*SCALE
+				extra.x += .044*SCALE*thumb*(1.-thumb)
 				arc[k] = (extra*axes)*mirror
 				var n := axes*(normals[k]*mirror)
 				normal[k] = ((fold.basis*n-n)*axes)*mirror
@@ -164,7 +168,10 @@ func bind(node: MeshInstance3D) -> void:
 			release[Mesh.ARRAY_NORMAL] = normal
 			releases.append(release)
 		shapes.append_array(releases)
-		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,data,shapes)
+		# The fold map's coordinates travel in a custom channel, which has to
+		# name its layout again.
+		var layout: int = source.surface_get_format(i)&(Mesh.ARRAY_FORMAT_CUSTOM_MASK<<Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,data,shapes,{},layout)
 		mesh.surface_set_material(i,source.surface_get_material(i))
 	node.mesh = mesh
 	for i in surfaces.size(): node.set_surface_override_material(i,surfaces[i])

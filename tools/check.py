@@ -54,8 +54,8 @@ PARITY_FRAMES = 13000
 # Keep this in step with AGENTS.md "Checks" when a check or a subsystem is added.
 CHANGED_RULES = (
     (("tools/portrait/*", "tools/portrait_lab.tscn", "tools/portraitcheck.gd"), ("portraitcheck", "wardrobecheck", "fieldcheck")),
-    (("tools/wardrobe/*", "tools/wardrobe_lab.tscn", "tools/wardrobecheck.gd"), ("wardrobecheck", "fieldcheck")),
-    (("tools/field/*", "tools/field_lab.tscn", "tools/fieldcheck.gd*"), ("fieldcheck",)),
+    (("tools/wardrobe/*", "tools/wardrobe_lab.tscn", "tools/wardrobecheck.gd"), ("portraitcheck", "wardrobecheck", "fieldcheck")),
+    (("tools/field/*", "tools/field_lab.tscn", "tools/fieldcheck.gd*"), ("wardrobecheck", "fieldcheck")),
     (("tools/character/*", "tools/character_lab.tscn", "tools/charactercheck.gd"), ("charactercheck",)),
     (("sim/voyager/*", "ui/voyager_*.gd", "assets/voyager/*", "model_sources/voyager.py",
       "tools/build_voyager.py", "tools/voyagercheck.*", "sim/flight/modelviewer.gd", "ui/hangar.gd"),

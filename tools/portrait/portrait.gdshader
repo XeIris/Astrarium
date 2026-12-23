@@ -4,7 +4,7 @@ render_mode unshaded, cull_disabled;
 #include "res://tools/portrait/neck.gdshaderinc"
 
 uniform bool refined;
-uniform vec2 sway;
+uniform vec3 sway;
 
 // This standalone studio works in display colors, then hands linear RGB to Godot.
 uniform int part;
@@ -29,7 +29,7 @@ void vertex(){
 	p = VERTEX * vec3(1., -1., 1.) / 0.00076;
 	if(part==9){
 		float tip=smoothstep(12.,135.,p.y);
-		VERTEX.xz+=sway*tip*vec2(.00076,.00076);
+		VERTEX+=sway*tip*.00076;
 	}
 	key = mat3(VIEW_MATRIX)*light_dir;
 	front = MODEL_NORMAL_MATRIX[2];
@@ -96,10 +96,11 @@ vec3 complexion(vec3 n, float d, vec3 l){
 	// independent of the vertex normals controlling the cheek.
 	float ridge = patch(vec2(p.x-l.x*4.,y-30.),vec2(3.5,8.));
 	float tip = patch(vec2(p.x-l.x*4.,y-34.),vec2(2.1,2.4));
-	skin += (ridge*.044+tip*.18)*cheek;
+	skin += (ridge*.044+tip*.13)*cheek;
 	float plane = smoothstep(17.,37.,y)*(1.-smoothstep(38.,46.,y));
-	skin -= vec3(.083,.103,.092)*plane*patch(vec2(p.x+l.x*9.,0.),vec2(6.,1.))*cheek;
-	skin -= vec3(.10,.165,.14)*patch(vec2(x,y-43.),vec2(11.,4.))*cheek;
+	skin -= vec3(.050,.070,.062)*plane*patch(vec2(p.x+l.x*9.,0.),vec2(6.,1.))*cheek;
+	// No nostrils: the underside is one soft plane that fades into the lip.
+	skin -= vec3(.030,.066,.055)*patch(vec2(x,y-44.),vec2(9.,4.6))*cheek;
 	float lip = patch(vec2(x,mouth),vec2(23.,5.25));
 	skin = mix(skin,vec3(.82,.315,.25),lip*.82*cheek);
 	skin -= vec3(.07,.09,.07)*patch(vec2(x-6.,mouth+3.),vec2(11.,2.4))*cheek;
@@ -181,10 +182,11 @@ void fragment(){
 		col *= .74+.32*d;
 		col += vec3(.37,.49,.57)*pow(max(0.,d),15.);
 	} else if(part==7){
-		col = mix(vec3(.81,.485,.366),vec3(.67,.33,.25),smoothstep(.45,.63,UV.y));
-		col = mix(col, vec3(1.,.783,.686),smoothstep(.58,.86,UV.y));
+		// A folded rim over a softly shaded bowl. Only the canal is dark.
+		col = mix(vec3(.900,.640,.560),vec3(.850,.560,.490),smoothstep(.42,.60,UV.y));
+		col = mix(col, vec3(1.,.812,.718),smoothstep(.60,.72,UV.y));
 		vec2 bowl = vec2(cos(UV.x*6.2831853),sin(UV.x*6.2831853))*UV.y;
-		col -= vec3(.21,.18,.15)*patch(bowl-vec2(-.22,.11),vec2(.29,.33));
+		col -= vec3(.20,.22,.19)*patch(bowl-vec2(.20,.10),vec2(.20,.26));
 		col += vec3(.13,.095,.08)*patch(bowl-vec2(-.48,.22),vec2(.16,.23));
 		col += vec3(.09,.113,.09)*patch(bowl-vec2(.42,-.72),vec2(.38,.2));
 	} else if(part==9){

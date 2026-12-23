@@ -5,6 +5,9 @@ const ORAL := {"Cavity":17,"Teeth":18,"Tongue":19,"LipReturn":20}
 const MODEL := "res://tools/portrait/terrace.glb"
 const SURFACE := preload("res://tools/portrait/portrait.gdshader")
 const FACE_SHADER := preload("res://tools/portrait/face.gdshader")
+const INK := preload("res://tools/portrait/ink.gdshader")
+# Parts of the head that carry a line, with its colour.
+const LINED := {"Hair":Color("1c1522"),"Fringe":Color("1c1522"),"Face":Color("7a3b38"),"Ears":Color("7a3b38")}
 const STROKES := preload("res://tools/portrait/strokes.glb")
 const FRINGE_DEPTH := preload("res://tools/portrait/fringe_depth.png")
 const FACE_PARTS := {"Face":1,"Sclera":2,"Iris":3,"Brow":8,"Liner":11,"Umber":12,
@@ -88,6 +91,9 @@ func _ready() -> void:
 		mat.set_shader_parameter("part",KINDS.get(id,0))
 		materials[id] = mat
 		node.material_override = mat
+		var lock := id in ["Hair","Fringe"]
+		if LINED.has(id): mat.next_pass = ink(LINED[id],lock,.0005 if lock else .0009)
+		if id=="Face": mat.next_pass.set_shader_parameter("face",true)
 		if id in FACE_PARTS:
 			original_face[id] = [node.mesh,mat]
 			var replacement := details.get_node_or_null(id) as MeshInstance3D
@@ -95,6 +101,7 @@ func _ready() -> void:
 			paint.shader = FACE_SHADER
 			paint.set_shader_parameter("part",FACE_PARTS[id])
 			paint.set_shader_parameter("hair_depth",FRINGE_DEPTH)
+			paint.next_pass = mat.next_pass
 			new_face[id] = [replacement.mesh if replacement else node.mesh,paint]
 	# These parts share the portrait origin, behind the lip aperture.
 	for id in ORAL:
@@ -133,6 +140,14 @@ func _ready() -> void:
 	camera.environment.background_mode = Environment.BG_COLOR
 	camera.environment.background_color = Color("d8d3ce")
 	get_viewport().msaa_3d = Viewport.MSAA_4X
+
+func ink(tint: Color, hair_part := false, width := .0011) -> ShaderMaterial:
+	var line_mat := ShaderMaterial.new()
+	line_mat.shader = INK
+	line_mat.set_shader_parameter("ink",Vector3(tint.r,tint.g,tint.b))
+	line_mat.set_shader_parameter("width",width)
+	line_mat.set_shader_parameter("hair",hair_part)
+	return line_mat
 
 func line_view() -> void:
 	camera.size = .338
@@ -216,7 +231,6 @@ func select_face(enabled: bool) -> void:
 			var key := str(node.mesh.get_blend_shape_name(i))
 			if not controls.has(key): controls[key] = []
 			controls[key].append([node,i])
-	model.get_node("Nostril").visible = not refined
 
 func set_expression(index: int) -> void:
 	smile = 1. if index==2 else 0.
@@ -295,8 +309,13 @@ func apply() -> void:
 				# Ease off the lift when following a downward glance.
 				mat.set_shader_parameter("iris_lift",IRIS_LIFT*(1.-.56*maxf(0.,aim.y)))
 		if id in ["Hair","Fringe","Pin"]:
-			mat.set_shader_parameter("sway",line.sway if speaking else Vector2.ZERO)
+			_sway(id,Vector3(line.sway.x,0.,line.sway.y) if speaking else Vector3.ZERO)
 			model.get_node(id).visible = hair
+
+# Offset of the hair tips across, up and forward, in portrait units.
+func _sway(id: String, amount: Vector3) -> void:
+	materials[id].set_shader_parameter("sway",amount)
+	if materials[id].next_pass: materials[id].next_pass.set_shader_parameter("sway",amount)
 
 func _pose(idx: int) -> void:
 	yaw = deg_to_rad([0,30,60,90,-30,-60,-90,0,0,0,0,0,0,0,0,0][idx])

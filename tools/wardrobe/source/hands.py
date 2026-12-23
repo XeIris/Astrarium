@@ -28,7 +28,7 @@ def union(a,b,width):
     return np.minimum(a,b)-.25/width*np.maximum(0,width-np.abs(a-b))**2
 
 
-def surface(field,origin,step,label="hand"):
+def surface(field,origin,step,label="hand",closed=True):
     """One vertex per boundary cell, at the mean of its edge crossings."""
     shape = np.subtract(field.shape,1)
     total = np.zeros((*shape,4),dtype=np.float32)
@@ -56,6 +56,7 @@ def surface(field,origin,step,label="hand"):
         quads = np.column_stack([ids[corner] for corner in corners])
         quads[flip] = quads[flip,::-1]
         faces.extend(quads.tolist())
+    if not closed: return points,faces,np.argwhere(active)
     # A grazing cell between adjacent fingers can pinch two surfaces
     # together. Reject open seams and handles before exporting the hand.
     quads = np.array(faces)

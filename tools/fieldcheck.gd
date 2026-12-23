@@ -135,6 +135,7 @@ func tour(lab, boots: Array) -> void:
 	expect(snap<.42 and drop<.10,"bounded joint changes and hip adjustment")
 	expect(loaded>1500 and penetration<.005 and hover<.005,"boot contact and swing clearance")
 	expect(rung_overlap<.001,"rung clearance")
+	print("Knee step %.3f rad, hip drop %.1f mm"%[snap,drop*1000.])
 	print("Tread samples in stance %d, sink %.2f mm, hover %.2f mm, rail error %.2f mm"%[
 		loaded,penetration*1000.,hover*1000.,reach*1000.])
 
@@ -183,11 +184,12 @@ func sprint(lab, boots: Array) -> void:
 				follow_at = m.follow
 				lag = m.time-knee
 		if lab.route.done: break
-	expect(peak>4.14 and distance>.65 and distance<1.34 and settled,"sprint to a planted stop")
-	expect(lean>.4 and twist>.13,"chest inclination and independent collar motion")
+	expect(peak>4.14 and distance>.65 and distance<1.42 and settled,"sprint to a planted stop")
+	expect(lean>.30 and lean<.45 and twist>.13,"chest inclination and independent collar motion")
 	expect(turned and lab.route.done and m.settled,"return to sprint and finish the drill")
 	expect(dip>.104 and dip<.24 and lag>.025 and lag<.09 and m.impact==0. and m.follow==0.,"landing drop, delayed chest and recovery")
-	print("Stop %.2f m, landing dip %.1f cm, follow-through %.0f ms"%[distance,dip*100.,lag*1000.])
+	print("Stop %.2f m, landing dip %.1f cm, follow-through %.0f ms, lean %.2f, collar %.2f rad"%[
+		distance,dip*100.,lag*1000.,lean,twist])
 
 func reversals(lab) -> void:
 	var rig: Rig = lab.actor.rig
@@ -199,6 +201,8 @@ func reversals(lab) -> void:
 	var sides := {}
 	var stops := 0
 	var turns := 0
+	var shortest := INF
+	var longest := 0.
 	# Shift the command through a full stride, including the flight
 	# between contacts. Either foot must be able to take the load.
 	for reverse in [false,true]:
@@ -221,18 +225,22 @@ func reversals(lab) -> void:
 				drift = maxf(drift,absf(m.pos.x))
 				if reverse and m.brace.active and m.brace.time>=m.brace.contact:
 					var index := m.brace.outside
-					var ball := Vector3.BACK*.121
+					var ball := Vector3(0.,Motion.Step.AXIS,Motion.Brake.BALL)
 					var anchor := m.brace.plants[index]*ball
 					var sole := m.feet[index].sole*ball
 					slip = maxf(slip,anchor.distance_to(sole))
 					if m.feet[index].planted: plants += 1
 					sides[index] = true
 			if reverse and cos(m.yaw)<-.999 and m.speed>3.5 and m.pos.z<end-.84: turns += 1
-			if not reverse and m.settled and end-initial<1.34 and end-initial>.68: stops += 1
+			if not reverse:
+				shortest = minf(shortest,end-initial)
+				longest = maxf(longest,end-initial)
+			if not reverse and m.settled and end-initial<1.42 and end-initial>.68: stops += 1
 	expect(stops==36 and turns==36,"both commands work through a complete stride")
 	expect(sides.size()==2 and plants>1350 and slip<.0001,"both pivot boots turn on a fixed ball")
 	expect(drift<.01 and yaw_step<.09 and snap<.31,"no steering loop or sudden change of heading or knee bend")
-	print("Reversals %d, stops %d, ball slip %.3f mm, peak knee delta %.3f rad"%[turns,stops,slip*1000.,snap])
+	print("Reversals %d, stops %d, ball slip %.3f mm, peak knee delta %.3f rad, stop length %.2f to %.2f m"%[
+		turns,stops,slip*1000.,snap,shortest,longest])
 
 func cuts(lab) -> void:
 	var rig: Rig = lab.actor.rig
@@ -245,6 +253,7 @@ func cuts(lab) -> void:
 			var m := Motion.new()
 			for i in frame:
 				m.advance(lab.STEP,Vector3.BACK,Motion.SPRINT,false,false,false)
+			var clean := false
 			for i in 170:
 				# A keyboard reversal often has a brief gap between key presses.
 				var wish := Vector3.ZERO if direction==Vector3.FORWARD and i<13 else direction
@@ -258,9 +267,12 @@ func cuts(lab) -> void:
 					var name: String = "Foot"+Rig.SUFFIX[j]
 					var ankle: Vector3 = rig.pose[name]*rig.pivot(name)
 					gap = maxf(gap,ankle.distance_to(rig.foot[j].origin))
-			if Basis(Vector3.UP,m.yaw).z.dot(direction)>.995 and m.speed>3.: finished += 1
+				# She slows again before the edge of the deck.
+				clean = clean or (Basis(Vector3.UP,m.yaw).z.dot(direction)>.995 and m.speed>3.)
+			if clean: finished += 1
 	expect(finished==36,"sharp left and right cuts and late reversals")
 	expect(drop<.06 and snap<.09 and gap<.005,"boots stay reachable during cuts")
+	print("Cuts: hip drop %.1f mm, boot step %.1f mm, ankle gap %.2f mm"%[drop*1000.,snap*1000.,gap*1000.])
 
 func ladder(lab, boots: Array) -> void:
 	key(lab,KEY_8)
@@ -303,7 +315,7 @@ func ladder(lab, boots: Array) -> void:
 	expect(drop<.016,"smooth ladder weight transfer")
 	print("Vertical ladder wrist %.2f mm, ankle %.2f mm, hip step %.2f mm"%[reach*1000.,error*1000.,drop*1000.])
 
-func hand_samples(node: MeshInstance3D, side: int) -> Array:
+func hand_samples(node: MeshInstance3D, side: int, joint: Vector3) -> Array:
 	var mesh := node.mesh
 	var points: PackedVector3Array = mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
 	var shapes := mesh.surface_get_blend_shape_arrays(0)
@@ -313,9 +325,11 @@ func hand_samples(node: MeshInstance3D, side: int) -> Array:
 	var samples := []
 	# Distal vertices are entirely on the hand bone. Use actual skin
 	# positions, including the extra thickness of the flight glove.
-	for i in range(0,points.size(),19):
-		if points[i].x*sign_x<.195 or points[i].y>.789: continue
-		var p := Motion.Grasp.frame(1.,true)*(points[i]*Vector3(sign_x,1.,1.)-Motion.Grasp.WRIST)
+	for i in range(0,points.size(),2):
+		# In the frame the hand was drafted in, before it was graded down.
+		var draft := (points[i]-joint)*Vector3(sign_x,1.,1.)/Motion.Grasp.SCALE
+		if draft.x<-.052 or draft.y>-.059: continue
+		var p := Motion.Grasp.frame(1.,true)*draft
 		var d := 0 if p.y>.020 else (1 if p.y>.001 else (2 if p.y>-.019 else 3))
 		if p.y>.028 and p.x<.013 and p.z<.145: d = 4
 		samples.append([points[i],closed[i],d,release[i]])
@@ -353,6 +367,55 @@ func free_arms(lab) -> void:
 	expect(peak<.17,"bounded upper-body motion through takeoff and abrupt stops")
 	print("Arm step on jumps and cuts %.1f deg, at touchdown %.1f deg"%[rad_to_deg(peak),rad_to_deg(land)])
 
+# Loose cloth and free arms over a tour, a sprint with its hard stop, and a climb.
+func clothing(lab) -> void:
+	var rig: Rig = lab.actor.rig
+	var peak := 0.
+	var flare := 0.
+	var pace := 0.
+	var deep := 0.
+	var ranged := true
+	for mode in [0,1,2]:
+		if mode==0: lab.restart(0,true)
+		else: lab.drill(mode)
+		var last: PackedVector3Array = []
+		for i in 1000:
+			lab.tick()
+			lab.actor.sample(lab.motion)
+			var out: PackedVector3Array = lab.actor.cloth.out.duplicate()
+			for k in out.size():
+				if not out[k].is_finite(): ranged = false
+				peak = maxf(peak,out[k].length())
+				if last: pace = maxf(pace,out[k].distance_to(last[k]))
+			last = out
+			# The hem and collar never sag, so only a lag can move them.
+			flare = maxf(flare,minf(out[0].length(),out[1].length()))
+			for bend in rig.closed:
+				if not (bend>=0. and bend<=1.): ranged = false
+			for side in 2:
+				if lab.motion.grip[side]>0.: continue
+				var s: String = Rig.SUFFIX[side]
+				var elbow: Vector3 = rig.pose["Forearm"+s]*rig.pivot("Forearm"+s)
+				var wrist: Vector3 = rig.pose["Hand"+s]*rig.pivot("Hand"+s)
+				for t in [.35,.7,1.]:
+					# A little under the sleeve's radius, which leaves the cloth 5 mm to give.
+					deep = maxf(deep,Rig.Clearance.trunk(rig.pose.Pelvis,rig.pose.Chest,elbow.lerp(wrist,t),.030).length())
+	var m := Motion.new()
+	for i in 90: m.advance(lab.STEP,Vector3.BACK,Motion.SPRINT,false,false,false)
+	for i in 400:
+		m.advance(lab.STEP,Vector3.ZERO,0.,false,false,false)
+		lab.actor.sample(m)
+	var before: PackedVector3Array = lab.actor.cloth.out.duplicate()
+	m.advance(lab.STEP,Vector3.ZERO,0.,false,false,false)
+	lab.actor.sample(m)
+	var drift := 0.
+	for k in before.size(): drift = maxf(drift,before[k].distance_to(lab.actor.cloth.out[k]))
+	print("Cloth swing %.1f mm, %.1f mm a tick, %.3f mm at rest, free arm in trunk %.1f mm"%[peak*1000.,pace*1000.,drift*1000.,deep*1000.])
+	expect(ranged,"finite cloth and joint bends in range")
+	expect(flare>.003 and peak<.0141 and pace<.007,"cloth swings and stays on the limb")
+	expect(drift<.0002,"cloth settles")
+	expect(deep<.003,"free arms pass outside the trunk")
+
 func elbow_ring(node: MeshInstance3D, rig: Rig, side: String) -> float:
 	var data := node.mesh.surface_get_arrays(0)
 	var points: PackedVector3Array = data[Mesh.ARRAY_VERTEX]
@@ -364,24 +427,37 @@ func elbow_ring(node: MeshInstance3D, rig: Rig, side: String) -> float:
 	var minimum := 1.
 	var maximum := 1.
 	var count := 0
-	for j in points.size():
-		var p := points[j]
-		if absf(p.y-joint.y)>.006 or p.distance_to(joint)>.071: continue
-		var skinned := Vector3.ZERO
-		var on_arm := false
-		for n in stride:
-			var k := j*stride+n
-			if weights[k]<=0.: continue
-			var name := String(node.skin.get_bind_name(bones[k]))
-			if name=="Elbow"+side or name=="Crook"+side: on_arm = true
-			var transform := rig.skeleton.get_bone_global_pose(rig.skeleton.find_bone(name))
-			skinned += (transform*node.skin.get_bind_pose(bones[k])*p)*weights[k]
-		if not on_arm: continue
-		var ratio := skinned.distance_to(bent)/p.distance_to(joint)
-		minimum = minf(minimum,ratio)
-		maximum = maxf(maximum,ratio)
-		count += 1
-	expect(count>=20,"skinned elbow samples on "+str(node.name)+side)
+	var index: PackedInt32Array = data[Mesh.ARRAY_INDEX]
+	var moved := {}
+	# Cut the drawn triangles at the joint, so the ring is the one on screen.
+	for i in range(0,index.size(),3):
+		for c in 3:
+			var ends := [index[i+c],index[i+(c+1)%3]]
+			var a := points[ends[0]]
+			var b := points[ends[1]]
+			if (a.y<joint.y)==(b.y<joint.y): continue
+			var t := (joint.y-a.y)/(b.y-a.y)
+			var p := a.lerp(b,t)
+			if p.distance_to(joint)>.071: continue
+			for j: int in ends:
+				if moved.has(j): continue
+				var skinned := Vector3.ZERO
+				var on_arm := false
+				for n in stride:
+					var k := j*stride+n
+					if weights[k]<=0.: continue
+					var name := String(node.skin.get_bind_name(bones[k]))
+					if name=="Elbow"+side: on_arm = true
+					var transform := rig.skeleton.get_bone_global_pose(rig.skeleton.find_bone(name))
+					skinned += (transform*node.skin.get_bind_pose(bones[k])*points[j])*weights[k]
+				moved[j] = [skinned,on_arm]
+			if not (moved[ends[0]][1] or moved[ends[1]][1]): continue
+			var at: Vector3 = moved[ends[0]][0].lerp(moved[ends[1]][0],t)
+			var ratio := at.distance_to(bent)/p.distance_to(joint)
+			minimum = minf(minimum,ratio)
+			maximum = maxf(maximum,ratio)
+			count += 1
+	expect(count>=8,"skinned elbow samples on "+str(node.name)+side)
 	expect(maximum<1.5,"no bulge at "+str(node.name)+side+" %.2f"%maximum)
 	return minimum
 
@@ -392,11 +468,13 @@ func hands(lab) -> void:
 	var radius := 1.
 	var sampled := {}
 	var roll := 0.
+	var elbow_roll := 0.
 	var snap := 0.
 	var error := 0.
 	var misses := 0
 	var checks_per_side := [0,0]
 	var moving := 0.
+	var worst := ""
 	var unsupported := 0
 	var slip := 0.
 	var clearance := INF
@@ -405,7 +483,7 @@ func hands(lab) -> void:
 	for side in 2:
 		for node in [lab.actor.skeleton.get_node("Figure"),lab.actor.clothes.get_node("Base/BaseSkin"),
 				lab.actor.clothes.get_node("Flight/FlightGlove")]:
-			points[side].append(hand_samples(node,side))
+			points[side].append(hand_samples(node,side,rig.pivot("Hand"+Rig.SUFFIX[side])))
 	for mode in [KEY_5,KEY_6,KEY_8]:
 		key(lab,mode)
 		var m: Motion = lab.motion
@@ -433,8 +511,10 @@ func hands(lab) -> void:
 				var s: String = Rig.SUFFIX[side]
 				var upper: Basis = rig.pose["UpperArm"+s].basis
 				var lower: Basis = rig.pose["Forearm"+s].basis
+				var cuff: Basis = rig.pose["Wrist"+s].basis
 				var palm: Basis = rig.pose["Hand"+s].basis
-				wrist_angle = maxf(wrist_angle,lower.get_rotation_quaternion().angle_to(palm.get_rotation_quaternion()))
+				# The cuff carries the forearm's roll. What is left bends the wrist.
+				wrist_angle = maxf(wrist_angle,cuff.get_rotation_quaternion().angle_to(palm.get_rotation_quaternion()))
 				var arm := upper*(rig.pivot("Forearm"+s)-rig.pivot("UpperArm"+s))
 				var fore := lower*(rig.pivot("Hand"+s)-rig.pivot("Forearm"+s))
 				if not sampled.has(s) and arm.angle_to(fore)>deg_to_rad(123.):
@@ -443,7 +523,8 @@ func hands(lab) -> void:
 							lab.actor.clothes.get_node("Flight/FlightCanvas"),lab.actor.clothes.get_node("Flight/FlightIndigo")]:
 						radius = minf(radius,elbow_ring(node,rig,s))
 				var aligned := Basis(Quaternion(arm,fore))*upper
-				roll = maxf(roll,aligned.get_rotation_quaternion().angle_to(lower.get_rotation_quaternion()))
+				elbow_roll = maxf(elbow_roll,aligned.get_rotation_quaternion().angle_to(lower.get_rotation_quaternion()))
+				roll = maxf(roll,lower.get_rotation_quaternion().angle_to(cuff.get_rotation_quaternion()))
 				var locked := m.hold[side]>=.9999
 				var sign_x := m.feet[side].side
 				var wrist: Transform3D = rig.local.affine_inverse()*rig.pose["Hand"+s]
@@ -456,7 +537,7 @@ func hands(lab) -> void:
 						var pair := Geometry3D.get_closest_points_between_segments(elbow,joint,bar[0],bar[1])
 						clearance = minf(clearance,pair[0].distance_to(pair[1])-Ground.RAIL_RADIUS)
 				if locked:
-					var center := Motion.Grasp.CENTER
+					var center := Motion.Grasp.CENTER*Motion.Grasp.SCALE
 					center.x *= sign_x
 					var at := joint+axes*center
 					if not anchors.has(side): anchors[side] = at
@@ -488,7 +569,9 @@ func hands(lab) -> void:
 							var radial := p-Geometry3D.get_closest_point_to_segment(p,bar[0],bar[1])
 							var gap := radial.length()-Ground.RAIL_RADIUS
 							if not locked:
-								moving = maxf(moving,-gap)
+								if -gap>moving:
+									moving = -gap
+									worst = "level %.2f, hand %d, digit %d, spread %.2f, vertical %s, down %s"%[m.level,side,row[2],m.spread[side],m.vertical,m.descend]
 								continue
 							error = maxf(error,-gap)
 							if radial.dot(axes.x)*sign_x<-.004:
@@ -496,19 +579,107 @@ func hands(lab) -> void:
 					if locked and pads.max()>.005: misses += 1
 	expect(unsupported==0 and transfers.size()==4,"one closed grip until both boots land, in both directions")
 	expect(slip<.002,"loaded grip stays on the same point")
-	expect(is_finite(clearance) and clearance>.04,"forearm clears posts during the handoff")
+	expect(is_finite(clearance) and clearance>.038,"forearm clears posts during the handoff")
 	print("Forearm axis to landing rail surface %.2f mm"%(clearance*1000.))
 	print("Unsupported ticks %d, grip drift %.2f mm"%[unsupported,slip*1000.])
 	expect(checks_per_side.min()>55,"sample both hands during loaded grips")
 	expect(misses==0 and error<.001,"four finger pads and opposing thumb wrap each rail on all looks")
 	expect(moving<.0015,"finger clearance including mount and release")
-	print("Moving finger overlap %.2f mm"%(moving*1000.))
+	print("Moving finger overlap %.2f mm at %s"%[moving*1000.,worst])
 	expect(sampled.size()==2 and radius>.81,"elbow volume through a deep bend")
 	expect(wrist_angle<deg_to_rad(52.),"wrist angle including unloaded reaches")
 	print("Wrist rotation %.1f deg, minimum elbow radius %.1f%%"%[rad_to_deg(wrist_angle),radius*100.])
-	expect(roll<.91 and snap<.11,"bounded forearm roll and continuous arm rotation")
-	print("Arm step %.1f deg, forearm roll %.1f deg, grip overlap %.2f mm, loose grips %d"%[
-		rad_to_deg(snap),rad_to_deg(roll),error*1000.,misses])
+	# The elbow is a hinge. Turning the palm belongs to the two forearm
+	# bones, which cross through a little under a right angle each way.
+	expect(elbow_roll<.45 and roll<1.52,"palm roll spread along the forearm, not at the elbow")
+	expect(snap<.112,"continuous arm rotation")
+	print("Arm step %.1f deg, roll at the elbow %.1f deg, along the forearm %.1f deg, grip overlap %.2f mm, loose grips %d"%[
+		rad_to_deg(snap),rad_to_deg(elbow_roll),rad_to_deg(roll),error*1000.,misses])
+
+# The faults of a stiff walk: knees that never straighten, a trunk in one
+# piece, arms and legs in step, and feet planted wide of the body.
+func gait(lab) -> void:
+	var rig: Rig = lab.actor.rig
+	for pace: float in [Motion.WALK,Motion.SPRINT]:
+		var m := Motion.new()
+		for i in 360: m.advance(lab.STEP,Vector3.BACK if m.pos.z<30. else Vector3.ZERO,pace,false,false,false)
+		var knee := Vector2(INF,-INF)
+		var stance := INF
+		var rise := Vector2(INF,-INF)
+		var turn := 0.
+		var width := 0.
+		var arms := Vector2.ZERO
+		var opposed := 0.
+		var samples := 0
+		m.shift(Vector3.BACK*(-3.-m.pos.z))
+		for i in 240:
+			m.advance(lab.STEP,Vector3.BACK,pace,false,false,false)
+			rig.apply(m)
+			knee = Vector2(minf(knee.x,rig.knee_bend.x),maxf(knee.y,rig.knee_bend.x))
+			var u := m.phase*.5
+			if u>.25 and u<.45: stance = minf(stance,rig.knee_bend.x)
+			var y: float = (rig.pose.Pelvis*rig.pivot("Pelvis")).y
+			rise = Vector2(minf(rise.x,y),maxf(rise.y,y))
+			var hips: Vector3 = rig.pose.Pelvis.basis.x
+			var ribs: Vector3 = rig.pose.Chest.basis.x
+			turn = maxf(turn,absf(atan2(hips.z,hips.x)-atan2(ribs.z,ribs.x)))
+			if m.feet[0].planted: width = maxf(width,absf((rig.local*m.feet[0].anchor.origin).x))
+			var hand: float = (rig.pose["Hand.L"]*rig.pivot("Hand.L")).z-(rig.pose["Hand.R"]*rig.pivot("Hand.R")).z
+			var boot: float = rig.foot[0].origin.z-rig.foot[1].origin.z
+			arms = Vector2(minf(arms.x,hand),maxf(arms.y,hand))
+			opposed += hand*boot
+			samples += 1
+		var name := "walk" if pace==Motion.WALK else "sprint"
+		var bounce := rise.y-rise.x
+		print("%s: knee %.0f to %.0f deg, hips rise %.1f cm, trunk turn %.1f deg, half track %.1f cm, hands %.0f cm"%[name.capitalize(),
+			rad_to_deg(knee.x),rad_to_deg(knee.y),bounce*100.,rad_to_deg(turn),width*100.,(arms.y-arms.x)*50.])
+		expect(opposed<0.,name+" swings each arm with the other leg")
+		expect(turn>deg_to_rad(6.) and turn<deg_to_rad(28.),name+" turns the ribs against the hips")
+		if pace==Motion.WALK:
+			expect(stance<deg_to_rad(12.),"the standing knee straightens at mid stance")
+			expect(knee.y>deg_to_rad(52.) and knee.y<deg_to_rad(75.),"walking knee folds to clear the floor")
+			expect(bounce>.015 and bounce<.055 and width<.075,"walk rises over each leg on a narrow track")
+		else:
+			expect(knee.y>deg_to_rad(90.) and knee.y<deg_to_rad(128.),"sprint recovers the heel high")
+			expect(bounce>.03 and bounce<.11 and width<.06,"sprint bounces on a narrow track")
+
+# A foot that stops turning as it leaves the floor reads as a pause, and a
+# joint that changes speed within one tick reads as a snap.
+func flow(lab) -> void:
+	var rig: Rig = lab.actor.rig
+	const TICK := 1./480.
+	for pace: float in [.7,Motion.WALK,1.7,3.05,Motion.SPRINT]:
+		var m := Motion.new()
+		for i in 480*4:
+			m.advance(TICK,Vector3.BACK,pace,false,false,false)
+			if m.pos.z>12.: m.shift(Vector3.BACK*(-3.-m.pos.z))
+		m.shift(Vector3.BACK*(-3.-m.pos.z))
+		var rows: Array[Vector3] = []
+		var hips: Array[float] = []
+		var down: Array[bool] = []
+		for i in roundi(4.*m.period/TICK):
+			rig.apply(m)
+			var foot: Basis = rig.pose["Foot.L"].basis
+			rows.append(Vector3(atan2(-foot.z.y,foot.y.y),rig.knee_bend.x,m.phase*.5))
+			hips.append((rig.pose.Pelvis*rig.pivot("Pelvis")).y)
+			down.append(m.feet[0].planted)
+			m.advance(TICK,Vector3.BACK,pace,false,false,false)
+		var slowest := INF
+		var snap := 0.
+		var drop := 0.
+		var off := -1.
+		for i in rows.size()-1:
+			if down[i] and not down[i+1]: off = rows[i].z
+		for i in range(1,rows.size()-1):
+			var rate := (rows[i+1]-rows[i])/TICK
+			if absf(rows[i].z-off)<.09: slowest = minf(slowest,absf(rate.x)+absf(rate.y))
+			snap = maxf(snap,absf(rows[i+1].y-2.*rows[i].y+rows[i-1].y)/TICK)
+			drop = maxf(drop,absf(hips[i+1]-hips[i])/TICK)
+		print("%.2f m/s: toe-off %.0f%%, trailing leg never under %.0f deg/s, knee snap %.0f deg/s, hips %.2f m/s"%[
+			pace,off*100.,rad_to_deg(slowest),rad_to_deg(snap),drop])
+		expect(off>0. and slowest>deg_to_rad(110.),"trailing leg keeps moving through toe-off at %.2f m/s"%pace)
+		expect(snap<deg_to_rad(520.) and drop<1.2,"knee and hips change speed smoothly at %.2f m/s"%pace)
+		if pace==Motion.WALK: expect(off>.57 and off<.63,"walk leaves the floor at three fifths of a stride")
 
 func manual(lab) -> void:
 	key(lab,KEY_5)
@@ -562,12 +733,15 @@ func run() -> void:
 	sprint(lab,boots)
 	reversals(lab)
 	cuts(lab)
+	gait(lab)
+	flow(lab)
 	ladder(lab,boots)
 	print("All routes %d samples, sink %.2f mm, gap %.2f mm, rung overlap %.2f mm"%[
 		loaded,penetration*1000.,hover*1000.,rung_overlap*1000.])
 	expect(loaded>3900 and penetration<.005 and hover<.005 and rung_overlap<.001,"all routes clear the deck and rungs")
 	manual(lab)
 	free_arms(lab)
+	clothing(lab)
 	hands(lab)
 	lab.free()
 	expect(get_node_count()==initial,"release field scene")

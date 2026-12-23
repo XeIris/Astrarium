@@ -35,14 +35,16 @@ def tube(obj, path, radius, count=32, sides=6):
         i = round(v*count)
         a,b = axes[i]
         return pts[i]+(sin(TAU*u)*a+cos(TAU*u)*b)*radius(v)
-    obj.grid(sides,count,point)
+    # A strand is read as a line against the sky, so hold its curve closely.
+    obj.grid(sides,count,point,weight=2.4)
 
 
 def comb(obj, count, surface, across=9, along=40):
     """Share a continuous UV strip across the part, including the split tips."""
+    strip = 'comb',len(obj.vertices)
     for lock in range(count):
         start = len(obj.vertices)
-        obj.grid(across,along,lambda u,v,_: surface(lock,u,v))
+        obj.grid(across,along,lambda u,v,_: surface(lock,u,v),group=(strip,None))
         for i in range(start,len(obj.uv)):
             u,v = obj.uv[i]
             obj.uv[i] = lock+u,v

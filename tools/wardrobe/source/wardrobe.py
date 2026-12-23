@@ -1,16 +1,20 @@
 """Build the two full-length fits for the Terrace wardrobe lab in Blender."""
+import pickle
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from math import sin, cos, pi, asin
 
 import bpy
+import numpy as np
 
 sys.path.insert(0,str(Path(__file__).parent))
-from cut import Pattern, SIDES, TAU, bell, crease, ease, export, fit_arm, mix, round_power, spline
+from cut import Pattern, SIDES, TAU, bell, ease, export, fit_arm, mix, round_power, spline
 from extremities import boot
 from hands import hand
 from rig import skeleton
-from tailoring import attach
+from tailoring import sew, tailor
 
 
 # Stations are height above sole, half-width, forward depth and rear depth.
@@ -20,12 +24,6 @@ JACKET = [
     (1292,150,116,114),(1326,155,112,112),(1350,158,98,106),
     (1388,159,72,95),(1407,139,62,81),(1417,111,55,68),
     (1427,69,47,57),(1430,32,34,46)]
-JACKET_FOLDS = [
-    (.21,1157,.21,17,9,5),(.40,1175,.33,-29,12,7),(.27,1207,.22,-30,10,4),(.48,1231,.31,18,7,3.1),
-    (.58,1237,.34,19,11,-3.),
-    (.61,1216,.31,24,9,4),(.68,1166,.38,-28,11,6),(1.38,1152,.43,19,13,7),
-    (1.36,1202,.38,31,11,5),(1.05,1324,.38,-30,10,4),
-    (2.55,1176,.62,-43,13,6),(2.95,1152,.4,23,13,5),(2.4,1281,.58,61,15,4)]
 
 
 def chest_relief(x,h,flight):
@@ -56,7 +54,7 @@ def throat(p,flight):
             x,h,z = neck(u,v*.546,0)
             return x*1.1,h-16*(1.-v),z*1.11
         p.grid("Knit",60,28,knit,(270,132),"y")
-        p.cord("Lining",lambda t: knit(t,.98,0),1.8,60)
+        p.cord("Lining",lambda t: knit(t,.985,0),2.3,60)
 
     for s in SIDES:
         def collar(u,v,d):
@@ -84,8 +82,10 @@ def zip_pull(p,point):
 def badge(p,surface):
     # The orbit on the breast is sewn into a dark field with a metal planet.
     def ring(t,r):
-        return surface(cos(TAU*t)*r,sin(TAU*t)*r,3.4)
+        return surface(cos(TAU*t)*r,sin(TAU*t)*r,lift)
+    lift = 3.
     p.grid("Bound",48,8,lambda u,v,d: ring(u,v*26))
+    lift = 4.
     for r,metal in [(26,"Brass"),(23,"Tape"),(11,"Alloy")]:
         p.cord(metal,lambda t: ring(t,r),1.05,48)
     p.cord("Brass",lambda t: surface(30*cos(TAU*t),9*cos(TAU*t)+3*sin(TAU*t),5.),1.5,52)
@@ -107,13 +107,7 @@ def jacket(p,flight):
                 w += 14*ease_at_hip
                 front += 20*ease_at_hip
                 back += 29*ease_at_hip
-            folds = crease(a,h+7*s*side,JACKET_FOLDS)*(1.15 if flight else .74)
-            folds *= ease(0,.20,a)*ease(pi,pi-.22,a)
-            if flight:
-                # Webbing pulls the fabric flat on either side of the buckle.
-                strap = bell((min(a,pi-a)-.84)/.4)
-                folds *= 1-.92*strap
-            r = d+folds
+            r = d
             x = (w+r)*round_power(side,power)
             if c>0:
                 depth = (r+front)*round_power(c,power)
@@ -140,7 +134,7 @@ def jacket(p,flight):
             h = mix(hem,1417,v)
             a = mix(split(h),pi,u)
             return chest(a,h,-d)
-        p.grid(cloth,76,82,main,(393,1430-hem),"xy",.6)
+        p.grid(cloth,76,82,main,(393,1430-hem),"xy",.6,ground=True)
         p.grid("Indigo" if flight else "Ink",20,44,
                lambda u,v,d: chest(mix(1.20-.32*bell((v-.67)/.22),2.08,u),
                                      mix(hem,1298+16*u,v),2.7-d),(100,277),"x",1.2)
@@ -271,7 +265,9 @@ def harness(p,across,s):
 
 def belt(p):
     def band(a,h,d):
-        return (116+d)*round_power(sin(a),.85),h,(96+d)*round_power(cos(a),.85)-16
+        # Wider at the lower edge, over the flare of the hips.
+        flare = 15*ease(1138,1088,h)
+        return (114+d+flare)*round_power(sin(a),.85),h,(96+d+.5*flare)*round_power(cos(a),.85)-16
     p.grid("Tape",96,10,lambda u,v,d: band(TAU*u,1092+42*v,8-d),(702,42),"y",2)
     for h in [1092,1134]:
         p.grid("Bound",96,2,lambda u,v,d: band(TAU*u,h,-4+12*v))
@@ -293,38 +289,17 @@ SLEEVE = [
     (1035,216,-7,44,52),(1088,205,-21,46,51),(1124,202,-26,47,52),
     (1161,195,-21,46,53),(1236,180,-11,48,59),(1300,164,-5,49,69),
     (1354,154,-5,51,73),(1388,151,-9,42,56),(1405,137,-11,30,33),(1411,129,-9,4,5)]
-ARM_FOLDS = [
-    (1.75,1001,.71,18,11,7),(-.36,992,.98,-24,11,7),(.18,975,.92,12,9,6),(1.47,983,1.1,-19,13,8),(.51,1023,1.35,-23,12,9),
-    (2.24,1034,1.,-16,13,-7),(-.46,1046,.9,19,10,7),(.18,1075,1.05,-17,13,10),
-    (1.49,1096,.7,12,13,-7),(-.59,1108,.81,-24,11,7),(2.95,1073,1.4,22,15,9),
-    (.08,1134,.9,29,12,-8),(1.05,1168,.65,-26,14,5),(2.7,1157,.91,-24,16,-5),
-    (-.4,1287,.5,38,13,4),(.8,1328,.6,-29,12,-4)]
 LEG = [
     (146,122,-11,41,46),(213,121,-13,44,50),(251,120,-16,47,54),(290,119,-19,51,60),
     (354,115,-22,56,66),(414,110,-18,56,65),(479,104,-8,53,59),
     (529,102,1,52,57),(558,100,4,54,59),(620,96,4,61,71),
     (692,92,0,70,86),(762,89,-6,78,99),(834,86.5,-11,83.5,107),
     (868,85,-13,85,108),(910,85,-14,85,116),(1020,77,-14,77,110),(1120,58,-14,58,91)]
-# Keep the shin and the front of the thigh quieter than the ankle and
-# the flexed side of the knee. Each station steers a single tension line.
-LEG_FOLDS = [
-    (.12,253,1.0,-13,9,7),(.96,267,.73,18,11,8),(-.86,269,.9,22,11,6),
-    (.33,291,.84,-22,12,9),(-.59,312,.77,27,11,6),(1.46,296,.69,-24,13,-7),
-    (2.89,257,1.,26,12,8),(-2.61,284,1.,-31,12,6),(2.82,316,1.1,36,14,6),
-    (.9,347,.84,48,15,4),(-.73,388,.76,-51,16,4),
-    (1.46,428,.91,38,16,5),(.59,471,.93,-28,13,-6),(-.74,487,.86,26,13,7),
-    (.38,509,.75,19,11,5),(1.44,512,.69,-22,12,-7),
-    (2.53,471,.88,28,14,6),(2.99,505,1.12,-20,13,9),(-2.8,533,1.07,21,12,-7),
-    (1.08,570,.79,-34,12,-5),(-1.1,542,.6,-24,13,-5),(.42,594,.71,24,14,4),
-    (-.37,602,.61,-23,13,6),(2.12,613,.7,26,14,5),(-.4,655,.65,52,17,4),
-    (.5,706,.54,-58,14,4),(-.54,775,.64,-48,16,5),(.23,823,.54,32,12,5),
-    (-.93,836,.55,-33,12,-6),(-.6,864,.74,28,11,6),(-.38,881,.71,38,11,-7),
-    (-.55,914,.7,32,11,6),(.12,936,.65,-27,15,-5),(-.56,982,.43,23,10,4),
-    (2.75,824,.88,-26,15,6),(2.97,860,.71,26,12,-6),(3.42,889,.79,34,14,6),
-    (2.46,992,.73,27,15,4)]
 
 
 def utility(p,surface,w,h,cloth,metal):
+    # A bellows pocket keeps its own shape over the folds behind it.
+    p.stiff = True
     def at(x,y,d):
         return surface(x,y,d+2.4*bell(x/(w*.26))*bell(y/(h*.5)))
     def gusset(u,v,d):
@@ -338,18 +313,18 @@ def utility(p,surface,w,h,cloth,metal):
     p.panel("Bound",lambda u,v,d: at(-w*.43+7*u,h*(v-.5)*.94,d+12),7,h,3,3,24)
     p.cord(metal,lambda t: at(-w*.43+3,h*(t-.5)*.94,16),1.1,24)
     zip_pull(p,lambda x,y,d: at(-w*.43+4+x*.6,h*.37+y,d+16))
+    p.stiff = False
 
 
 def sleeve(p,flight,s):
     cloth = "Canvas" if flight else "Marine"
     def arm(a,h,d=0):
         x,z,w,r = spline(SLEEVE,h)
-        fold = crease(a,h+s*6*sin(a),ARM_FOLDS)
-        lift = d+fold*(1.02 if flight else .68)-(0 if flight else 5)
+        lift = d-(0 if flight else 5)
         if flight:
             lift += 5*bell((h-997)/64)+3*bell((h-1170)/103)
         return s*(x+(w+lift)*sin(a)),h,z+(r+lift)*cos(a)
-    p.grid(cloth,48,96,lambda u,v,d: arm(TAU*u,mix(956,1411,v)),(310,462))
+    p.grid(cloth,48,96,lambda u,v,d: arm(TAU*u,mix(956,1411,v)),(310,462),ground=True)
     p.grid("Indigo" if flight else "Canvas",24,20,
            lambda u,v,d: arm(mix(-.62,3.8,u),mix(1335+24*cos(TAU*u),1411,v),2-d),
            (224,83),"y",1.)
@@ -395,10 +370,7 @@ def trousers(p,flight,s):
     def leg(a,h,d=0):
         x,z,w,r = spline(LEG,h)
         seat = ease(864,952,h)
-        bias = s*(5+9*sin(a)+10*bell((h-502)/145)*cos(2*a))
-        fold = crease(a,h+bias,LEG_FOLDS)*(1.15 if flight else .70)
-        fold *= ease(0,.54,a+pi/2)*ease(0,.54,1.5*pi-a)
-        lift = d+fold-(0 if flight else 7*(1.-ease(700,865,h)))
+        lift = d-(0 if flight else 7*(1.-ease(700,865,h)))
         lift -= (13 if flight else 7)*(1-ease(bottom+20,bottom+53,h))
         lift += (6 if flight else 2)*bell((h-280)/45)
         if flight:
@@ -423,7 +395,8 @@ def trousers(p,flight,s):
         # Draw a continuous cloth plane over the rising centre seam.
         front_join = mix(front_join,half+(-6 if front>0 else 3)*(1-seat),centre)
         return s*mix(side,broad,seat),h,z+front_join
-    p.grid(cloth,68,154,lambda u,v,d: leg(TAU*u-pi/2,mix(bottom,1115 if flight else 1064,v)),(445,902),"x",.2)
+    p.grid(cloth,68,154,lambda u,v,d: leg(TAU*u-pi/2,mix(bottom,1115 if flight else 1064,v)),(445,902),"x",.2,
+           ground=True)
     def stripe(t):
         return 1.17-.73*ease(729,1110,t)
     p.grid("Indigo" if flight else "Ink",9,144,
@@ -454,7 +427,14 @@ def trousers(p,flight,s):
         p.cord("Stone",lambda t: leg(.53+.93*t,965+71*t,3),1.,22)
 
 
-def build(flight,rig):
+def centre(region,h):
+    """Axis of a leg or a sleeve, for the fold strokes."""
+    table = [(r[0],r[1],r[2]) for r in (LEG if region=="leg" else SLEEVE)]
+    rows = list(zip(*table))
+    return [np.interp(h,rows[0],rows[k]) for k in (1,2)]
+
+
+def build(flight):
     p = Pattern("Flight" if flight else "Base")
     jacket(p,flight)
     if flight:
@@ -471,13 +451,27 @@ def build(flight,rig):
         p.finish_piece("sleeve")
         hand(p,flight,s)
         p.finish_piece("hand")
-    attach(p.make(),p.pieces,rig)
+    return tailor(p,centre)
+
+
+def both():
+    """Cut the two outfits side by side, each in its own Blender."""
+    names = ("Flight","Base")
+    with tempfile.TemporaryDirectory() as folder:
+        jobs = [subprocess.Popen([bpy.app.binary_path,"-b","--factory-startup","--python-exit-code","1",
+                                  "-P",__file__,"--","outfit",name,str(Path(folder)/name)]) for name in names]
+        if any([job.wait() for job in jobs]): raise SystemExit("An outfit failed to build")
+        return {name:pickle.loads((Path(folder)/name).read_bytes()) for name in names}
 
 
 if __name__ == "__main__":
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.context.preferences.filepaths.file_preview_type = 'NONE'
-    rig = skeleton()
-    build(True,rig)
-    build(False,rig)
-    export(Path(__file__).resolve().parents[1]/'wardrobe.glb')
+    if "outfit" in sys.argv:
+        name,path = sys.argv[-2:]
+        Path(path).write_bytes(pickle.dumps(build(name=="Flight")))
+    else:
+        outfits = both()
+        rig = skeleton()
+        for name,parts in outfits.items(): sew(name,parts,rig)
+        export(Path(__file__).resolve().parents[1]/'wardrobe.glb')

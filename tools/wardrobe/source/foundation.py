@@ -7,7 +7,8 @@ import numpy as np
 
 sys.path.insert(0,str(Path(__file__).parent))
 from cut import fit_arm, spline
-from rig import export_figure
+import retopo as topo
+from rig import bind_figure, export_figure
 from hands import fingers, PALM, surface, union
 from wardrobe import SLEEVE
 
@@ -220,21 +221,185 @@ def resolve_saddles(grid):
             square[pos] = -.06 if square[pos]>=0 else .06
 
 
+def sample(x,h,z):
+    grid = np.empty((len(x),len(h),len(z)),dtype=np.float32)
+    for i,y in enumerate(h):
+        grid[:,i,:] = section(x[:,None],y,z[None,:])
+    return grid
+
+
+def place(points,axes):
+    for i,coords in enumerate(axes):
+        points[:,i] = np.interp(points[:,i],np.arange(len(coords)),coords)
+    return points
+
+
 def geometry(step):
     # Use fine cells at finger and toe separations, with a coarser grid
     # on the long, smooth surfaces. Compute one symmetrical half.
     x = np.r_[np.arange(0,76,3.5),np.arange(76,314,step)]
     h = np.r_[np.arange(23,162,step),np.arange(162,670,3.8),np.arange(670,908,step),np.arange(908,1560,3.5)]
     z = np.r_[np.arange(-165,-43,3.5),np.arange(-43,195,step)]
-    grid = np.empty((len(x),len(h),len(z)),dtype=np.float32)
-    for i,y in enumerate(h):
-        grid[:,i,:] = section(x[:,None],y,z[None,:])
+    grid = sample(x,h,z)
     resolve_saddles(grid)
     field = np.concatenate([grid[:0:-1],grid],axis=0)
-    x = np.r_[-x[:0:-1],x]
     points,faces = surface(field,0,1,"body")
-    for i,coords in enumerate([x,h,z]):
-        points[:,i] = np.interp(points[:,i],np.arange(len(coords)),coords)
+    return place(points,[np.r_[-x[:0:-1],x],h,z]),faces
+
+
+# The figure is cut above each hand and foot. The long surfaces take a wide net
+# with rings around the limbs; the ends keep enough cells to part the digits.
+WRIST, ANKLE = 892.,146.
+
+
+def paced(start,end,pace):
+    out = [start]
+    while out[-1]<end: out.append(out[-1]+pace(out[-1]))
+    return np.array(out)
+
+
+def long_net():
+    # Rings close up at the ankle, knee, hip, elbow and shoulder.
+    def ring(h):
+        joint = max(np.exp(-((h-c)/w)**2) for c,w in ((491,58),(890,60),(1110,52),(1345,62),(150,40)))
+        return 15.5-6.5*joint
+    # The gap between the arm and the ribs is narrower than a cell elsewhere.
+    def across(x):
+        return 12.5-8.*np.exp(-((x-148)/21)**4)
+    x = paced(5.,330.,across)
+    h = paced(ANKLE-14,1560.,ring)
+    z = np.arange(-180,170,12.)
+    grid = sample(x,h,z)
+    grid[:,h<ANKLE,:] = 40.
+    grid[np.ix_(x>174,h<WRIST)] = 40.
+    resolve_saddles(grid)
+    field = np.concatenate([grid[::-1],grid],axis=0)
+    points,faces,cells = surface(field,0,1,"body",closed=False)
+    points = place(points,[np.r_[-x[::-1],x],h,z])
+    points[abs(points[:,0])<1.,0] = 0.
+    k = cells[:,1]
+    lid = k==np.searchsorted(h,ANKLE)-1
+    lid |= (k==np.searchsorted(h,WRIST)-1)&(abs(points[:,0])>180)
+    faces = np.array(faces)
+    return points,faces[~lid[faces].all(1)]
+
+
+def end_net(x,h,z,cut,count):
+    """A hand or a foot below its cut, on the +x side."""
+    grid = sample(x,h,z)
+    grid[:,h>cut,:] = 40.
+    resolve_saddles(grid)
+    points,faces,cells = surface(grid,0,1,"end",closed=False)
+    points = place(points,[x,h,z])
+    lid = cells[:,1]==np.searchsorted(h,cut,side='right')-1
+    faces = np.array(faces)
+    faces = faces[~lid[faces].all(1)]
+    points = relax(points,faces,3)
+    return topo.collapse(points,faces,count)
+
+
+def rims(faces):
+    """Ordered boundary loops of a mesh of quads or triangles."""
+    follow = {}
+    edges = set()
+    for f in faces:
+        for a,b in zip(f,np.roll(f,-1)):
+            edges.add((int(a),int(b)))
+    for a,b in edges:
+        if (b,a) not in edges: follow[a] = b
+    loops = []
+    while follow:
+        start = next(iter(follow))
+        loop,at = [start],follow.pop(start)
+        while at!=start:
+            loop.append(at)
+            if at not in follow: raise ValueError(f"Broken rim at vertex {at}")
+            at = follow.pop(at)
+        loops.append(loop)
+    return loops
+
+
+def bridge(points,lower,upper):
+    """Join two loops around one limb with a strip of triangles."""
+    centre = points[lower+upper].mean(0)
+    def turned(loop):
+        a = np.arctan2(points[loop,2]-centre[2],points[loop,0]-centre[0])
+        order = np.argsort(a)
+        return [loop[i] for i in order],a[order]
+    (p,a),(q,b) = turned(lower),turned(upper)
+    out,i,j = [],0,0
+    a,b = np.r_[a,a[0]+2*np.pi],np.r_[b,b[0]+2*np.pi]
+    while i<len(p) or j<len(q):
+        if j==len(q) or (i<len(p) and a[i+1]<=b[j+1]):
+            out.append((p[i%len(p)],q[j%len(q)],p[(i+1)%len(p)]))
+            i += 1
+        else:
+            out.append((p[i%len(p)],q[j%len(q)],q[(j+1)%len(q)]))
+            j += 1
+    return out
+
+
+def relax(points,faces,rounds,onto=None,hold=.71):
+    points = points.copy()
+    centre = points[:,0]==0
+    for _ in range(rounds):
+        tally,count = np.zeros_like(points),np.zeros(len(points))
+        for ids in ([np.array([f for f in faces if len(f)==n]) for n in (3,4)]
+                    if not isinstance(faces,np.ndarray) else [faces]):
+            if len(ids)==0: continue
+            average = points[ids].mean(axis=1)
+            for col in ids.T:
+                np.add.at(tally,col,average)
+                np.add.at(count,col,1)
+        points += hold*(tally/np.maximum(count,1)[:,None]-points)
+        if onto: points = onto.nearest(points)[1]
+        points[centre,0] = 0.
+    return points
+
+
+def light_figure(dense):
+    """The exported mesh: five nets joined and drawn onto the drafted surface."""
+    points,faces = long_net()
+    faces = [tuple(map(int,f)) for f in faces]
+    # The same samples as the drafted grid, which is known to part every digit.
+    hand = end_net(np.arange(176,314,2.),np.arange(684,WRIST+8,2.),np.arange(-43,109,2.),WRIST-4,2500)
+    foot = end_net(np.r_[np.arange(63,76,3.5),np.arange(76,200,2.)],np.arange(23,ANKLE+8,2.),
+                   np.r_[np.arange(-165,-43,3.5),np.arange(-43,195,2.)],ANKLE-6,2700)
+    for part,tris in (hand,foot):
+        for side in (1,-1):
+            start = len(points)
+            points = np.concatenate([points,part*[side,1,1]])
+            faces += [tuple(int(i)+start for i in t[::side]) for t in tris]
+    # Removing the caps leaves their middle vertices unused.
+    used = np.unique(np.concatenate(faces))
+    index = np.full(len(points),-1)
+    index[used] = np.arange(len(used))
+    points,faces = points[used],[tuple(int(index[i]) for i in f) for f in faces]
+    loops = rims(faces)
+    if len(loops)!=8: raise ValueError(f"Expected a rim at each wrist and ankle, found {len(loops)}")
+    middle = [points[l].mean(0) for l in loops]
+    for i,at in enumerate(middle):
+        for j in range(i):
+            if np.sign(at[0])!=np.sign(middle[j][0]) or abs(at[1]-middle[j][1])>60: continue
+            low,high = (i,j) if at[1]<middle[j][1] else (j,i)
+            faces += bridge(points,loops[low],loops[high])
+    points = relax(points,faces,3,dense,.5)
+    tris = np.concatenate([[f[:3]] if len(f)==3 else [f[:3],(f[0],f[2],f[3])] for f in faces])
+    # One winding for all: outward, like the drafted surface.
+    _,at,face = dense.nearest(points[tris].mean(1))
+    d = dense.points[dense.tris[face]]
+    p = points[tris]
+    def normal(q): return np.cross(q[:,1]-q[:,0],q[:,2]-q[:,0])
+    turned = (normal(p)*normal(d)).sum(1)<0
+    k = 0
+    for i,f in enumerate(faces):
+        if turned[k]: faces[i] = f[::-1]
+        k += len(f)-2
+    edges = np.array([(a,b) for f in faces for a,b in zip(f,f[1:]+f[:1])])
+    _,count = np.unique(np.sort(edges,1),axis=0,return_counts=True)
+    if np.any(count!=2) or len(points)-len(count)+len(faces)!=2:
+        raise ValueError(f"The figure is not one closed shell: {np.sum(count!=2)} open edges, "
+                         f"characteristic {len(points)-len(count)+len(faces)}")
     return points,faces
 
 
@@ -245,7 +410,7 @@ def panel_distances(points):
     front = ease(-37.,44.,z)
     band = h-1153+3*bell(x/73)
     scoop = 1316+56*ease(0,82,x)+42*(1-front)*ease(82,0,x)
-    armhole = 1251+120*ease(151,88,x) + 6*front*bell((x-119)/22)
+    armhole = 1234+137*ease(151,88,x) + 6*front*bell((x-119)/22)
     strap = 16+9*ease(1390,1342,h)-np.abs(x-(81+9*ease(1350,1410,h)))
     upper = np.minimum(scoop-h,armhole-h)
     neckline = -union(-upper,-strap,18.)
@@ -256,10 +421,11 @@ def panel_distances(points):
     return np.maximum(vest,shorts),np.where(h>1060,band,waist)
 
 
-def nail_margins(points,uv):
+def nail_margins(points):
     # The feet use the elastic channel for the distance to each nail.
-    select = points[:,1]<55
-    x,y,z = points[select].T
+    out = np.full(len(points),30.)
+    select = points[:,1]<55+FOOTBED
+    x,y,z = (points[select]-[0,FOOTBED,0]).T
     x,z = foot_local(abs(x),z)
     margin = np.full_like(x,30.)
     for center,tip,width in TOES:
@@ -267,7 +433,8 @@ def nail_margins(points,uv):
         dz = z-tip+.67*width
         edge = oval(dx,dz,.64*width,.48*width,2.65)
         margin = np.minimum(margin,np.maximum(edge,1.06*width-y))
-    uv[select,1] = margin
+    out[select] = margin
+    return out
 
 
 def split_panels(points,faces):
@@ -275,7 +442,7 @@ def split_panels(points,faces):
     # vertices keep the reference closed and support exact material selection.
     margin,elastic = panel_distances(points)
     vertices = points.tolist()
-    coords = np.column_stack((margin,elastic)).tolist()
+    coords = np.column_stack((margin,elastic,nail_margins(points))).tolist()
     cuts = {}
     result = []
     materials = []
@@ -302,7 +469,9 @@ def split_panels(points,faces):
             materials.append(material)
     for face in faces:
         cloth,skin = split(face,0,0.)
-        piece(skin,0)
+        if skin and max(vertices[i][1] for i in skin)<FOOTBED+50:
+            for part in split(skin,2,0.): piece(part,0)
+        else: piece(skin,0)
         if cloth:
             jersey,edge = split(cloth,0,4.5)
             piece(edge,2)
@@ -318,22 +487,21 @@ def build():
     bpy.context.preferences.filepaths.file_preview_type = 'NONE'
     points,faces = geometry(2.)
     # Relax the local grid pattern without rounding off anatomical landmarks.
-    indices = np.array(faces)
-    for _ in range(4):
-        tally = np.zeros_like(points)
-        count = np.zeros(len(points))
-        average = points[indices].mean(axis=1)
-        for col in indices.T:
-            np.add.at(tally,col,average)
-            np.add.at(count,col,1)
-        points += .71*(tally/count[:,None]-points)
+    points = relax(points,np.array(faces),4)
     points[:,1] = np.maximum(points[:,1],FOOTBED)
-    points,faces,materials,uv = split_panels(points,faces)
-    points[:,1] -= FOOTBED
-    nail_margins(points,uv)
+    drafted = topo.Surface(points,topo.triangles(np.array(faces)))
+    print('Drafted',len(points),len(faces),'bounds',points.min(0),points.max(0))
+    light,cells = light_figure(drafted)
+    light,cells,materials,uv = split_panels(light,cells)
+    feet = light[:,1]<FOOTBED+55
+    uv = np.column_stack((uv[:,0],np.where(feet,uv[:,2],uv[:,1])))
+    light = drafted.nearest(light)[1]
+    # Draw every corner from the drafted figure, so the thinned one keeps its
+    # shading and moves with the same shares.
+    figure = bind_figure(points-[0,FOOTBED,0],drafted.tris,light-[0,FOOTBED,0],drafted)
     # A single shell keeps the garment boundaries usable as fitting loops.
     mesh = bpy.data.meshes.new('Figure')
-    mesh.from_pydata((points[:,[0,2,1]]*[.001,-.001,.001]).tolist(),[],faces)
+    mesh.from_pydata((figure["graded"][:,[0,2,1]]*[1.,-1.,1.]).tolist(),[],cells)
     mesh.update()
     if mesh.validate(verbose=True):
         raise ValueError("Invalid body faces")
@@ -347,14 +515,14 @@ def build():
         material.node_tree.nodes['Principled BSDF'].inputs["Base Color"].default_value = material.diffuse_color
         mesh.materials.append(material)
     mesh.polygons.foreach_set('material_index',np.asarray(materials,dtype=np.int32))
-    mesh.polygons.foreach_set('use_smooth',np.ones(len(faces),dtype=bool))
+    mesh.polygons.foreach_set('use_smooth',np.ones(len(cells),dtype=bool))
     mapping = mesh.uv_layers.new(name='Margins')
     index = np.empty(len(mesh.loops),dtype=np.int32)
     mesh.loops.foreach_get('vertex_index',index)
     uv[:,1] = 1.-uv[:,1]
     mapping.uv.foreach_set('vector',uv[index].astype(np.float32).ravel())
-    print('Standing fit',len(points),len(faces),'bounds',points.min(0),points.max(0))
-    export_figure(obj,Path(__file__).resolve().parents[1]/'foundation.glb')
+    print('Standing fit',len(light),'vertices',sum(len(f)-2 for f in cells),'triangles')
+    export_figure(obj,figure,Path(__file__).resolve().parents[1]/'foundation.glb')
 
 
 if __name__=='__main__':

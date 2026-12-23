@@ -6,7 +6,11 @@ from math import pi, sin, cos, sqrt, exp
 from pathlib import Path
 
 import bpy
+import numpy as np
 from mathutils import Vector
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'wardrobe/source'))
+import retopo as topo
 
 # The front drawing uses y down, with the eye line at the origin. In Blender
 # the nose points towards -Y, which becomes +Z in Godot.
@@ -52,8 +56,9 @@ class Part:
         self.uv = []
         self.faces = []
         self.shapes = {}
+        self.patches = []
 
-    def grid(self, nx, ny, sample, poses=(), flip=False):
+    def grid(self, nx, ny, sample, poses=(), flip=False, group=None, weight=1.):
         start = len(self.vertices)
         for key in poses:
             if key not in self.shapes:
@@ -70,6 +75,9 @@ class Part:
                     k = start + j*(nx+1)+i
                     f = (k-nx-2, k-1, k, k-nx-1)
                     self.faces.append(f[::-1] if flip else f)
+        own = (start,'rows'),(start,'cols')
+        self.patches.append((np.arange(start,len(self.vertices)).reshape(ny+1,nx+1),
+                             [g or k for g,k in zip(group or own,own)],weight))
 
     def stitch(self):
         # Join coincident grid boundaries once in the rest pose. Remap
@@ -83,6 +91,7 @@ class Part:
                 lookup[key] = len(keep)
                 keep.append(i)
             remap.append(lookup[key])
+        self.patches = [(np.array(remap)[ids],group,weight) for ids,group,weight in self.patches]
         self.faces = [tuple(dict.fromkeys(remap[i] for i in f)) for f in self.faces]
         self.faces = [f for f in self.faces if len(f) >= 3]
         self.vertices = [self.vertices[i] for i in keep]
@@ -90,7 +99,28 @@ class Part:
         for key, values in self.shapes.items():
             self.shapes[key] = [values[i] for i in keep]
 
+    def face_out(self):
+        # A lock mirrored to the other temple winds backwards. The signed
+        # volume about the skull tells a tube or a cap from its inside.
+        root = list(range(len(self.vertices)))
+        def find(i):
+            while root[i]!=i:
+                root[i] = root[root[i]]
+                i = root[i]
+            return i
+        for f in self.faces:
+            for i in f[1:]: root[find(i)] = find(f[0])
+        centre = blender((0.,-30.,-25.))
+        volume = {}
+        for f in self.faces:
+            a,*rest = [self.vertices[i]-centre for i in f]
+            key = find(f[0])
+            for b,c in zip(rest,rest[1:]):
+                volume[key] = volume.get(key,0.)+a.dot(b.cross(c))
+        self.faces = [f[::-1] if volume[find(f[0])]<0 else f for f in self.faces]
+
     def make(self):
+        if self.name in ('Hair','Fringe'): self.face_out()
         mesh = bpy.data.meshes.new(self.name)
         mesh.from_pydata(self.vertices, [], self.faces)
         mesh.update()
@@ -121,9 +151,78 @@ class Part:
                 x, z, y = p.co / UNIT
                 n = Vector((x/101, (z+21)/134, y/152))
                 amount = .22*smooth(15.,60.,z)*(1.-.72*exp(-(x/18.)**2))
+                # The two dents beside the septum shade as nostrils. Skip them.
+                amount *= 1.-exp(-(x/17.)**2-((y+45.)/9.)**2)
                 normals.append(n.normalized().lerp(p.normal,amount).normalized())
             mesh.normals_split_custom_set_from_vertices(normals)
         return obj
+
+
+    def reduce(self,obj,tolerance):
+        """Replace the drafted mesh, keeping its normals, UVs and expressions.
+
+        Patches with a group share their stations, so stitched seams stay closed.
+        """
+        mesh = obj.data
+        poses = np.stack([np.array(v,dtype=float) for v in (self.vertices,*self.shapes.values())],1)
+        kept = {}
+        for ids,group,weight in self.patches:
+            for axis,key in enumerate(group):
+                rows = poses[ids if axis==0 else ids.T]
+                kept.setdefault(key,[]).append(weight*rows.reshape(len(rows),-1,3))
+        kept = {k:topo.stations(np.concatenate(v,1),tolerance*UNIT) for k,v in kept.items()}
+        tris = []
+        for ids,group,_ in self.patches:
+            rows,cols = [kept[k] for k in group]
+            cell = ids[np.ix_(rows,cols)].ravel()[topo.quads(len(rows),len(cols))]
+            tris.append(topo.triangles(cell))
+        tris = np.concatenate(tris)
+        a,b,c = tris.T
+        tris = tris[(a!=b)&(b!=c)&(a!=c)]
+        normal = np.zeros((len(mesh.vertices),3),dtype=np.float32)
+        loops = np.empty(len(mesh.loops),dtype=np.int32)
+        mesh.loops.foreach_get("vertex_index",loops)
+        corner = np.empty(len(loops)*3,dtype=np.float32)
+        mesh.corner_normals.foreach_get("vector",corner)
+        normal[loops] = corner.reshape(-1,3)
+        p = poses[tris,0]
+        face = np.cross(p[:,1]-p[:,0],p[:,2]-p[:,0])
+        back = (face*normal[tris].sum(1)).sum(1)<0
+        tris[back] = tris[back][:,::-1]
+        layers = {}
+        for layer in mesh.uv_layers:
+            uv = np.empty(len(loops)*2,dtype=np.float32)
+            layer.uv.foreach_get("vector",uv)
+            values = np.zeros((len(mesh.vertices),2),dtype=np.float32)
+            values[loops] = uv.reshape(-1,2)
+            layers[layer.name] = values
+        used,tris = np.unique(tris,return_inverse=True)
+        tris = tris.reshape(-1,3)
+        out = bpy.data.meshes.new(self.name)
+        out.from_pydata(poses[used,0].tolist(),[],tris.tolist())
+        out.update()
+        out.polygons.foreach_set("use_smooth",np.ones(len(tris),dtype=bool))
+        for name,values in layers.items():
+            out.uv_layers.new(name=name,do_init=False).uv.foreach_set("vector",values[used][tris.ravel()].ravel())
+        out.materials.append(mesh.materials[0])
+        out.normals_split_custom_set_from_vertices(normal[used].tolist())
+        result = bpy.data.objects.new(self.name,out)
+        bpy.context.collection.objects.link(result)
+        if self.shapes:
+            result.shape_key_add(name="Basis")
+            for k,key in enumerate(self.shapes):
+                block = result.shape_key_add(name=key,from_mix=False)
+                block.data.foreach_set("co",poses[used,k+1].astype(np.float32).ravel())
+        bpy.data.objects.remove(obj,do_unlink=True)
+        bpy.data.meshes.remove(mesh)
+        result.name = out.name = self.name
+        self.count = len(self.faces),len(tris)
+        return result
+
+
+# Chord error in drawing units, 0.76 mm. Strokes lie .3 above the skin.
+TOLERANCE = {'Waterline':0.,'Face':.32,'Hair':1.35,'Fringe':.8,'Ears':.3,'Pin':.5,'Stud':.25,
+             'Neck':.5,'Rib':.6,'Lining':.6,'Canvas':.6,'Edge':.4}
 
 
 def part(name, col):
@@ -151,10 +250,12 @@ SECTIONS = [
     (107, 12, 96, 80, 73), (109.5, 6, 94, 86, 82),
     (110.2, .1, 90, 89.9, 89.8)]
 WIDTH, PLANE, TEMPLE, BACK = [[(r[0],r[k]) for r in SECTIONS] for k in range(1,5)]
-BRIDGE = [(-42,0),(-24,2),(-8,5),(4,6),(12,9),(21,16),(28,22),
-          (33,27.5),(35,28.4),(38,26.4),(43,19),(48,13),(54,10),(61,7)]
-LIPS = [(49,0),(58,1),(62,2),(65,5.1),(67,5.2),(68,3.5),(71,4.6),
-        (74,3.7),(79,.1),(84,-.8),(91,-.1),(98,.4),(105,-.3),(110,0)]
+BRIDGE = [(-42,0),(-24,2),(-8,4.6),(4,5),(12,7.4),(21,13.2),(28,18.8),(33,23.),(35,23.6),
+          (38,21.8),(43,16),(48,11.4),(54,9),(61,7)]
+# Two shallow lips with the crease between them, then a small hollow and a
+# rounded chin. One tall step here reads as a beak from the side.
+LIPS = [(49,0),(56,.4),(60,1.),(63.5,2.5),(66,3.1),(68,1.7),(70.5,2.6),
+        (73,2.7),(77,1.2),(82,.1),(88,.3),(95,1.6),(101,2.),(106,.9),(110,0)]
 
 
 def eye_plane(x,y):
@@ -181,8 +282,8 @@ def depth(x, y):
     rim = eye_plane(x,y) + 2.86 + 1.12*smooth(0.,-8.,y)
     base = mix(base,rim,orbit)
     bridge = curve(BRIDGE,y)*exp(-(x/(10.5+3.*exp(-((y-42)/9.)**2)))**2)
-    ridge = mix(bridge,6.2*exp(-(x/17.)**2),smooth(47.,61.,y))
-    detail = ridge*(1.-smooth(67.,84.,y))+curve(LIPS,y)*exp(-(x/17.)**2)
+    ridge = mix(bridge,5.2*exp(-(x/17.)**2),smooth(47.,61.,y))
+    detail = ridge*(1.-smooth(65.,92.,y))+curve(LIPS,y)*exp(-(x/17.)**2)
     return mix(base+detail,temple,smooth(.98,1.,a))
 
 
@@ -238,7 +339,8 @@ def head():
                 if key == 'Smile':
                     y -= 4.*smooth(4,24,x)*exp(-((y-68)/14)**2-((x-22)/18)**2)
                 return sign*x,y,depth(x,y)
-            face.grid(64,36 if top else 83,surface,(blink,'Smile','LookDown','LookUp'),(sign<0)^top)
+            face.grid(64,36 if top else 83,surface,(blink,'Smile','LookDown','LookUp'),(sign<0)^top,
+                      ('crown' if top else 'jaw','front'))
         eyes(sign,blink)
         ear(sign)
     def rear(u,v,_):
@@ -247,7 +349,7 @@ def head():
         a = u*pi
         return curve(WIDTH,y)*cos(a), y, mix(curve(TEMPLE,y),curve(BACK,y),sin(a))
     for top in [True,False]:
-        face.grid(68,36 if top else 83,rear,flip=top)
+        face.grid(68,36 if top else 83,rear,flip=top,group=('crown' if top else 'jaw','rear'),weight=.3)
     face.stitch()
     mouth()
 
@@ -328,12 +430,6 @@ def eyebrows(sign,dst,extra=()):
 
 
 def mouth():
-    for sign in [-1,1]:
-        def nostril(u,v,_):
-            x = 4.5+3.25*u
-            y = 43.5-sin(pi*u)*.64+(v-.5)*.8*sin(pi*u)
-            return x*sign,y,depth(x,y)+.39
-        parts['Nostril'].grid(12,2,nostril)
     def lips(u,v,key):
         t = u*2-1
         x = t*(27.5+(2. if key=='Smile' else 0.))
@@ -355,7 +451,7 @@ def ear_lines(sign, crease):
         def helix(u,v,_):
             a = mix(angle,end,u)
             r = radius+.11*sin(2*a)+.109*(v-.5)*sin(pi*u)
-            return ear_point(sign,a,r,3.5)
+            return ear_point(sign,a,r,4.6)
         crease.grid(25,2,helix)
 
 
@@ -402,7 +498,7 @@ if __name__ == '__main__':
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.context.preferences.filepaths.file_preview_type = "NONE"
     for name,color in [('Liner','27161e'),('Brow','40262a'),('Crease','b16554'),
-                       ('Nostril','944a3e'),('Mouth','60252a'),('Sclera','fff0e4'),
+                       ('Mouth','60252a'),('Sclera','fff0e4'),
                        ('Iris','e69426'),('Waterline','9f5548'),('Umber','5a2822'),
                        ('Ears','ecad95'),('Stud','f6bd67')]:
         part(name,color)
@@ -413,6 +509,10 @@ if __name__ == '__main__':
     bob.build(part, oval, UNIT)
     objects = {name: obj.make() for name,obj in parts.items()}
     bob.bake_contact([objects['Hair'],objects['Fringe']],UNIT)
+    for name,obj in objects.items():
+        parts[name].reduce(obj,TOLERANCE.get(name,.12))
+        print("  %-10s %6d quads to %6d triangles"%(name,*parts[name].count))
+    print("Head",sum(p.count[1] for p in parts.values()),"triangles")
     if '--' in sys.argv:
         bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(sys.argv[sys.argv.index('--')+1]))
     bpy.ops.export_scene.gltf(filepath=str(target),export_format='GLB',export_animations=False,

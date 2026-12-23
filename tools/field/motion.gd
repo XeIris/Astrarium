@@ -9,6 +9,8 @@ const WALK := 1.15
 const BRISK := 1.70
 const RUN := 3.05
 const SPRINT := 4.15
+# Seconds per step at a walk. Two steps are one cycle of the studio clip.
+const WALK_PERIOD := .5
 const PREPARE := .19
 const FLIGHT := .68
 const RECOVER := .46
@@ -26,6 +28,7 @@ var period := .48
 var phase := 1.16
 var time := 0.
 var drive := 0.
+var sprint := 0.
 var stride := 0.
 var acceleration := 0.
 var turn := 0.
@@ -72,6 +75,14 @@ func _init(start := 0.) -> void:
 	pos.z = start
 	pos.y = Ground.height(pos.x,pos.z)
 	for foot in feet: foot.reset(pos,yaw)
+
+# Slide the whole stance along the deck without a step.
+func shift(by: Vector3) -> void:
+	pos += by
+	for foot in feet:
+		foot.sole.origin += by
+		foot.anchor.origin += by
+		foot.target.origin += by
 
 func on_ladder() -> bool:
 	return climb>=0.
@@ -156,8 +167,11 @@ func advance(dt: float, wish: Vector3, pace: float, low: bool, leap: bool, mount
 	# Shorten the approach on a cross-slope or a sustained tight turn.
 	# Otherwise the outside boot gets left behind the rotating hip.
 	if pos.z>Ground.HILLS-1. and pos.z<Ground.FLAT+.4:
-		goal = minf(goal,2.24)
+		goal = minf(goal,lerpf(2.24,1.30,smoothstep(.08,.22,-pitch)))
 	goal = minf(goal,lerpf(SPRINT,2.02,smoothstep(.27,.73,absf(turn))))
+	# Slow down for the edge of the deck, or the wall stops a sprint dead.
+	var room := (Ground.limit(pos+along*1.7,pos.z)-pos).dot(along)
+	goal = minf(goal,sqrt(11.*maxf(0.,room)))
 	var force := 8. if goal<speed else 5.4+5.6*push_off
 	speed = move_toward(speed,goal,dt*(1.2 if airborne else force))
 	var previous := pos
@@ -169,9 +183,10 @@ func advance(dt: float, wish: Vector3, pace: float, low: bool, leap: bool, mount
 	acceleration = lerpf(acceleration,clampf((speed-old_speed)/(6.*dt),-1.,1.),smooth)
 	braking = lerpf(braking,float(stopping and not settled),1.-exp(-6.*dt))
 	drive = lerpf(drive,smoothstep(1.71,2.92,speed),smooth)
+	sprint = lerpf(sprint,smoothstep(RUN,SPRINT,speed),smooth)
 	stride = lerpf(stride,smoothstep(.0,.94,speed),smooth)
-	var next := lerpf(.494,.390,smoothstep(WALK,BRISK,speed))
-	next = lerpf(next,.32,drive)-.032*smoothstep(RUN,SPRINT,speed)
+	var next := lerpf(WALK_PERIOD,.42,smoothstep(WALK,BRISK,speed))
+	next = lerpf(next,.335,drive)-.032*smoothstep(RUN,SPRINT,speed)
 	if stairs and speed>.95 and speed<1.4: next = Ground.DEPTH/speed
 	period = lerpf(period,next,smooth)
 	var front := pos+along*.35
@@ -209,6 +224,7 @@ func _stop(dt: float) -> void:
 	brace_side = feet[brace.outside].side
 	braking = lerpf(braking,1.,smooth)
 	drive = lerpf(drive,smoothstep(1.71,2.92,speed),smooth)
+	sprint = lerpf(sprint,smoothstep(RUN,SPRINT,speed),smooth)
 	stride = lerpf(stride,smoothstep(.0,1.7,speed),smooth)
 	period = Brake.PIVOT
 	for i in 2:
@@ -226,6 +242,7 @@ func _stop(dt: float) -> void:
 				foot.sole = foot.anchor
 				foot.flex = 0.
 				foot.push = 0.
+				foot.rate = 0.
 			continue
 		foot.advance(t,pos,yaw,speed,period,drive,stride,true,crouch,brace.target(i))
 		if i!=brace.outside and t<1.01 and foot.planted: foot.release = 1.06
@@ -248,12 +265,14 @@ func _walk(dt: float, steer: float) -> void:
 	for i in 2:
 		var foot := feet[i]
 		var t := fposmod(phase+i,2.)
-		var aim := pos+Basis(UP,yaw).x*foot.side*(.107+.043*crouch)
+		var aim := pos+Basis(UP,yaw).x*foot.side*(Step.STANCE+.043*crouch)
 		var rest := Ground.plant(Ground.landing(aim,pos.z),yaw)
 		if closing and foot.planted and foot.anchor.origin.distance_to(rest.origin)<.044 and foot.anchor.basis.z.dot(rest.basis.z)>.94:
 			foot.sole = foot.anchor
 			foot.flex = 0.
-			foot.release = 1.16
+			foot.release = 1.2
+			foot.push = 0.
+			foot.rate = 0.
 			continue
 		settled = false
 		foot.advance(t,pos,yaw,speed,period,drive,stride,stopping,crouch,Transform3D.IDENTITY,steer)
@@ -286,7 +305,7 @@ func _jump(dt: float) -> void:
 			var foot := feet[i]
 			var lead := i==leading
 			var split := (.24 if lead else -.158)*stride
-			var land := Ground.plant(Ground.landing(landing+axes*Vector3(.087*foot.side,0.,split),pos.z),yaw)
+			var land := Ground.plant(Ground.landing(landing+axes*Vector3(lerpf(.085,.045,stride)*foot.side,0.,split),pos.z),yaw)
 			var crest := sin(PI*air)
 			var tuck := Vector3(.103*foot.side,.108+.157*crest,.134+.163*air)
 			if not lead: tuck = Vector3(.117*foot.side,.182+.135*crest,-.385+.115*air)
@@ -297,14 +316,15 @@ func _jump(dt: float) -> void:
 			var foot_roll := (0. if lead else .51*stride)
 			var finish := foot.roll_sole(land,foot_roll).translated(pos-Vector3(landing.x,floor_y,landing.z))
 			foot.sole = start.interpolate_with(lifted,release).interpolate_with(finish,settle)
-			foot.flex = jump_flex[i]*(1.-release)+foot_roll*settle
+			foot.flex = jump_flex[i]*(1.-release)+Step.bend(foot_roll)*settle
 			foot.planted = false
 			foot.approach = 0.
 			if air>=1.:
 				foot.anchor = land
-				foot.release = 1. if not lead else lerpf(1.12,.6,drive)
+				foot.release = 1. if not lead else lerpf(1.2,.6,drive)
 				foot.strike = 0.
 				foot.push = foot_roll
+				foot.rate = 0.
 				foot.planted = true
 				phase = float(leading)
 				settled = false
@@ -329,6 +349,7 @@ func _climb(dt: float) -> void:
 	turn = 0.
 	acceleration = 0.
 	drive *= exp(-dt*8.)
+	sprint *= exp(-dt*8.)
 	stride *= exp(-dt*8.)
 	crouch *= exp(-dt*8.)
 	pitch = 0.
@@ -402,7 +423,7 @@ func _climb_hand(i: int, t: float, progress: float) -> void:
 	if vertical:
 		var turn_in := smoothstep(.60,.82,transfer)
 		var swing := smoothstep(6.52+.85*i,6.97+.85*i,progress)*(1.-turn_in)
-		var twist := (1.04 if i==0 else 1.24)*swing
+		var twist := (.97 if i==0 else 1.24)*swing
 		if i==0:
 			twist += .65*turn_in*(1.-smoothstep(7.65,8.35,progress))
 			twist += .67*smoothstep(8.03,8.47,progress)

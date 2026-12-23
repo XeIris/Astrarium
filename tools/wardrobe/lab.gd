@@ -6,6 +6,13 @@ const FIBRE := preload("res://tools/wardrobe/foundation.gdshader")
 const FOOTBED := .034
 const BODY := "res://tools/wardrobe/wardrobe.glb"
 const CLOTH := preload("res://tools/wardrobe/cloth.gdshader")
+const FOLDS := {"Base":preload("res://tools/wardrobe/folds_base.png"),
+	"Flight":preload("res://tools/wardrobe/folds_flight.png")}
+const FLEXED := {"Base":preload("res://tools/wardrobe/flex_base.png"),
+	"Flight":preload("res://tools/wardrobe/flex_flight.png")}
+const Rig := preload("res://tools/field/rig.gd")
+const Clips := preload("res://tools/wardrobe/clips.gd")
+const Drape := preload("res://tools/field/drape.gd")
 const FINISH := {"Tape":1, "Bound":1, "Alloy":2, "Brass":2, "Glove":3, "Hide":3,
 	"Rubber":4, "Crepe":4, "Skin":5, "Nail":5, "Knit":6, "Glass":7}
 const EYES := 1.578
@@ -21,11 +28,14 @@ var marks: Guides
 var choices: Array[Button] = []
 var figure: Node3D
 var skeleton: Skeleton3D
-var player: AnimationPlayer
+var rig: Rig
+var clips: Clips
 var motion: StringName = &""
 var elapsed := 0.
 var motion_clock := 0.
 var scrub: HSlider
+var cloth := Drape.new()
+var cloths: Array[ShaderMaterial] = []
 var scrubbing := false
 var transport: PanelContainer
 var playback: Button
@@ -35,7 +45,7 @@ var running := true
 var slow := false
 var heading := 0.
 var travelled := Vector2.ZERO
-const STRIDE := 1.12
+const STRIDE := Clips.STRIDE
 const VIEW_ORIGIN := Vector3.UP*(EYES-FOOTBED)
 var fit_materials: Array[ShaderMaterial] = []
 var framing := 0
@@ -58,8 +68,8 @@ func _ready() -> void:
 	model.add_child(figure)
 	figure.position.y = FOOTBED-EYES
 	skeleton = figure.get_node("Terrace/Skeleton3D")
-	player = figure.get_node("AnimationPlayer")
-	player.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+	rig = Rig.new(skeleton)
+	clips = Clips.new(rig)
 	# Both GLBs use the same barefoot bind matrices. Reuse the body
 	# skeleton so an outfit change never seeks or restarts a clip.
 	clothes = Node3D.new()
@@ -85,9 +95,17 @@ func _ready() -> void:
 		mat.set_shader_parameter("base",Vector3(rgb.r,rgb.g,rgb.b))
 		mat.set_shader_parameter("finish",FINISH.get(id,0))
 		mat.set_shader_parameter("eye_height",EYES)
+		mat.set_shader_parameter("folds",FOLDS[fit])
+		mat.set_shader_parameter("flexed",FLEXED[fit])
 		materials[str(node.name)] = mat
+		cloths.append(mat)
 		node.material_override = mat
 		fit_materials.append(mat)
+		var tint: Color = rgb.darkened(.62).lerp(Color("2a1a26"),.45)
+		mat.next_pass = ink(tint,false,.0008 if id in ["Skin","Nail"] else .0011)
+		mat.next_pass.set_shader_parameter("keep",1.)
+		mat.next_pass.set_shader_parameter("cloth",true)
+		fit_materials.append(mat.next_pass)
 	wardrobe.free()
 	var shell := skeleton.get_node("Figure") as MeshInstance3D
 	for i in shell.mesh.get_surface_count():
@@ -98,6 +116,9 @@ func _ready() -> void:
 		mat.set_shader_parameter("fabric",["Skin","Jersey","Binding","Elastic"].find(id))
 		shell.set_surface_override_material(i,mat)
 		fit_materials.append(mat)
+		mat.next_pass = ink(Color("7a3b38") if id=="Skin" else Color("1d1825"))
+		mat.next_pass.set_shader_parameter("keep",-1.)
+		fit_materials.append(mat.next_pass)
 		materials["Figure"+id] = mat
 	fitting = dump.is_empty() and not talk_requested
 	var card := QuadMesh.new()
@@ -161,14 +182,14 @@ func _fitting_controls() -> void:
 func seek_motion(fraction: float) -> void:
 	if motion==&"": return
 	running = false
-	var duration := player.current_animation_length
+	var duration: float = Clips.LENGTH[motion]
 	var target := clampf(fraction,0.,1.)*duration
 	_advance_motion(target-elapsed,0.)
 	elapsed = target
 	apply()
 
 func _advance_motion(seconds: float, turn: float) -> void:
-	var duration := player.current_animation_length
+	var duration: float = Clips.LENGTH[motion]
 	elapsed = fposmod(elapsed+seconds,duration)
 	motion_clock += seconds
 	if motion==&"Walk":
@@ -210,7 +231,7 @@ func _update_guides() -> void:
 	if transport.visible:
 		playback.text = "Pause" if running else "Play"
 		speed.text = "0.5×" if slow else "1×"
-		scrub.set_value_no_signal(elapsed/player.current_animation_length)
+		scrub.set_value_no_signal(elapsed/Clips.LENGTH[motion])
 		readout.text = "%.2f s"%elapsed
 	for i in choices.size():
 		choices[i].theme_type_variation = &"ToggleOn" if active[i] else &"Toggle"
@@ -253,18 +274,19 @@ func play_motion(clip: StringName) -> void:
 	running = true
 	tilt = .155 if clip==&"Walk" else 0.
 	frame_view(0)
-	# The importer can omit constant tracks. Clear the other clip's
-	# channels before sampling the first frame of this one.
-	player.stop()
 	skeleton.reset_bone_poses()
 	if motion==&"":
 		for node in head_nodes: node.transform = Transform3D.IDENTITY
-	else:
-		player.play(clip)
+		cloth = Drape.new()
+		rig.closed.fill(0.)
+		rig.tight.fill(0.)
+		_hang()
 	apply()
 
 func _pose_rig() -> void:
-	player.seek(elapsed,true)
+	clips.pose(motion,elapsed)
+	cloth.update(rig,Transform3D.IDENTITY,elapsed,Clips.LENGTH[motion])
+	_hang()
 	var head := _skin_transform(&"Head")
 	head.origin += head.basis*VIEW_ORIGIN-VIEW_ORIGIN
 	for node in head_nodes: node.transform = head
@@ -275,6 +297,13 @@ func line_view() -> void:
 	frame_view(5)
 	pivot = EYES+.016
 	camera.size = .373
+
+func _hang() -> void:
+	for mat in cloths:
+		mat.set_shader_parameter("bend",rig.closed)
+		for layer: ShaderMaterial in [mat,mat.next_pass]:
+			layer.set_shader_parameter("drape",cloth.out)
+			layer.set_shader_parameter("tight",rig.tight)
 
 func apply() -> void:
 	super()
@@ -299,13 +328,13 @@ func apply() -> void:
 		shadow.set_shader_parameter("path",travelled.posmod(.56))
 		shadow.set_shader_parameter("view",Vector3(cos(yaw),sin(yaw),sin(tilt)))
 		for side in [".L",".R"]:
-			var sole := _skin_transform("Foot"+side)*Vector3(.122 if side==".L" else -.122,0.,.015)
+			var sole := _skin_transform("Foot"+side)*Vector3(rig.pivot("Foot"+side).x,0.,.013)
 			var at := model.basis*Vector3(sole.x,0.,sole.z)
 			shadow.set_shader_parameter("left" if side==".L" else "right",Vector3(at.x,at.y,sole.y))
 	floor_card.position = model.basis*Vector3(0.,floor_y-pivot,0. if walking else .045)
 	floor_card.position.z = -.65
 	floor_card.visible = tilt>-.1
-	var stride := model.basis.x*.122
+	var stride := model.basis.x*rig.pivot("Foot.L").x
 	var toe := model.basis.z
 	shadow.set_shader_parameter("stride",Vector2(stride.x,stride.y))
 	shadow.set_shader_parameter("forward_dir",Vector2(toe.x,toe.y))
@@ -331,7 +360,7 @@ func _input(e: InputEvent) -> void:
 					running = not running
 					return
 				KEY_COMMA,KEY_PERIOD:
-					seek_motion(clampf((elapsed+(-1. if e.keycode==KEY_COMMA else 1.)/FPS)/player.current_animation_length,0.,1.))
+					seek_motion(clampf((elapsed+(-1. if e.keycode==KEY_COMMA else 1.)/FPS)/Clips.LENGTH[motion],0.,1.))
 					return
 				KEY_R: play_motion(&"")
 		match e.keycode:

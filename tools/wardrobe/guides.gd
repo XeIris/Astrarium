@@ -2,7 +2,7 @@ extends Control
 
 # Heights are stations in the shared outfit frame. A tilted view would
 # foreshorten the ruler, so show it only when the camera is level.
-const STATIONS := {"Eyes":1.578, "Chest":1.255, "Waist":1.042, "Hip":.868, "Knee":.491}
+const STATIONS := {"Eyes":1.578, "Chest":1.284, "Waist":1.113, "Hip":.970, "Knee":.542}
 var show_heights := false
 var divider := 0.
 var footbed := 0.

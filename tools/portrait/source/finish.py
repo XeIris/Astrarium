@@ -39,7 +39,7 @@ def eyelids(s,liner,lower,crease):
 
     def upper(t,v,key):
         x=aperture(t)
-        width=curve([(0,.22),(.09,.95),(.23,1.84),(.48,3.75),(.75,6.2),(.89,6.35),(1,2.6)],t)
+        width=curve([(0,.22),(.09,.95),(.23,1.84),(.48,3.75),(.75,6.2),(.89,6.35),(1,2.6)],t)*1.24
         y=eyelid(t,True,key)-width*(v-.11)-.5*t
         lift = smooth(.03,.56,t)
         return s*x,y,depth(x,y)+.32+lift*(.4+2.14*(1-v))
@@ -119,7 +119,7 @@ def build(folder):
         eyebrows(sign,brow,poses)
     mouth.grid(72,6,lips,('Smile',)+poses)
     for part in (liner,lower,crease,mouth,brow):
-        part.make()
+        part.reduce(part.make(),.10)
     oral.build()
     bpy.ops.export_scene.gltf(filepath=str(folder/'strokes.glb'),export_format='GLB',
                               export_animations=False,export_morph=True,

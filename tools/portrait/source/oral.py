@@ -46,5 +46,7 @@ def build():
         y = 73.5+4.5*(x/20)**2-3.8*sin(pi*t)-curl+8*smooth(.25,0.,v)
         return x,y,z
     tongue.grid(36,18,tip,('Curl',))
-    for item in (cavity,teeth,tongue,rim):
-        item.make()
+    # The rim follows the lip aperture in the shader, so keep every station.
+    rim.make()
+    for item in (cavity,teeth,tongue):
+        item.reduce(item.make(),.25)

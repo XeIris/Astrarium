@@ -36,7 +36,7 @@ void fragment(){
 	float d=dot(n,key);
 	float rim=1.-max(0.,dot(n,VIEW));
 	float direct=smoothstep(-.36,.94,d);
-	float width=cel ? .025 : .16;
+	float width=cel ? .022 : .09;
 	float lit=.51*direct+.49*smoothstep(.13-width,.13+width,d);
 	float x=abs(point.x), h=point.y;
 	vec3 local=normalize(surface_normal);
@@ -44,7 +44,11 @@ void fragment(){
 	float side=abs(local.x);
 	vec3 col;
 	if(fabric==0){
-		col=mix(vec3(.757,.466,.429),vec3(1.,.838,.74),lit);
+		// Shade stays a warm rose of the lit tone. A thin saturated band at
+		// the turn stands in for light carried under the skin.
+		col=mix(vec3(.872,.626,.574),vec3(1.,.848,.757),lit);
+		col+=vec3(.030,-.030,-.040)*spot((d-.06)/.13);
+		col+=vec3(.018,.026,.040)*smoothstep(.1,1.,local.y)*(1.-lit);
 		vec3 p=vec3(point.x,eye_height-point.y,point.z)/.00076;
 		col=mix(col,neck_color(p,toward,d,cel),smoothstep(1.328,1.37,h));
 		float warm=spot((h-.451)/.066)+spot((h-1.06)/.044)*smoothstep(.148,.2,x);
@@ -102,7 +106,7 @@ void fragment(){
 		col+=.026*smoothstep(.79,.94,side)*lit;
 		col*=1.-.31*spot(UV.x/1.8);
 	}
-	col*=1.-.22*smoothstep(.68,1.,rim);
+	col*=1.-.12*smoothstep(.72,1.,rim);
 	col*=mix(fill_color,light_color,direct);
 	col+=vec3(.63,.32,.135)*sunset*pow(max(0.,dot(n,normalize(vec3(.97,.21,-.15)))),4.);
 	ALBEDO=pow(clamp(col,vec3(.001),vec3(1.)),vec3(2.2));

@@ -1,6 +1,7 @@
 extends SceneTree
 
 const LAB := preload("res://tools/wardrobe_lab.tscn")
+const Step := preload("res://tools/field/step.gd")
 var checks := 0
 var failures := 0
 
@@ -55,63 +56,91 @@ func inspect_fit(lab, name: String) -> void:
 				fork = minf(fork,p.y)
 			if node.name==hands and x>.185 and p.y>.5:
 				tips[side] = minf(tips[side],p.y)
-			if node.name==jacket and p.y>1.17 and p.y<1.35:
+			if node.name==jacket and p.y>1.20 and p.y<1.38:
 				if x<.003:
 					zipper = maxf(zipper,p.z)
-				if x>.051 and x<.067 and p.z>depth[side]:
-					depth[side] = p.z
-					peak[side] = p.y
 			low[side] = minf(low[side],p.y)
 			tall = maxf(tall,p.y)
 			if mask!=null:
 				if mask[i].x>.25: near += 1
 				if mask[i].x<.05: clear += 1
+		if node.name==jacket:
+			for side in 2:
+				var top := fullest(local*points,data[Mesh.ARRAY_INDEX],-1. if side==0 else 1.)
+				peak[side] = top.x
+				depth[side] = top.y
 		if str(node.name)==name+"Canvas":
 			expect(near>50 and clear>50,name+" fabric has contact shadows and clear areas")
 		count += points.size()
 	expect(count>0 and tall>1.5 and tall<lab.EYES,name+" reaches the head")
 	expect(low.length()<.001,name+" left and right soles on the floor")
-	expect(fork>.765 and fork<.80,name+" trouser fork")
-	expect(zipper>.125 and zipper<.146,name+" zipper bridge")
+	expect(fork>.90 and fork<.94,name+" trouser fork")
+	expect(zipper>.118 and zipper<.136,name+" zipper bridge")
 	for side in 2:
-		expect(tips[side]>.68 and tips[side]<.71,name+" relaxed hand height")
-		expect(peak[side]>1.238 and peak[side]<1.28,name+" panel height")
+		expect(tips[side]>.72 and tips[side]<.76,name+" relaxed hand height")
+		expect(peak[side]>1.268 and peak[side]<1.308,name+" panel height")
 		expect(depth[side]>zipper+.012 and depth[side]<zipper+.028,name+" chest curvature")
 	print("%s fork %.3f m, panel depth %.3f m, zipper %.3f m"%[name,fork,depth.x,zipper])
 	for id in ["Tape","Alloy","Hide","Rubber","Skin","Knit"]:
 		var mat: ShaderMaterial = lab.materials.get(name+id)
 		expect(mat!=null and mat.get_shader_parameter("finish")==lab.FINISH[id],name+" "+id+" finish")
 
-func check_leg(points: PackedVector3Array) -> void:
+# Height and depth of the chest's fullest point on one side. The mesh is too
+# coarse to trust its vertices, so follow the edges across a few planes.
+func fullest(points: PackedVector3Array, index: PackedInt32Array, side: float) -> Vector2:
+	var best := Vector2(0.,-INF)
+	for i in index.size():
+		var a := points[index[i]]
+		var b := points[index[i-2 if i%3==2 else i+1]]
+		for x in [.046,.049,.053,.057,.060]:
+			var at: float = x*side
+			if (a.x-at)*(b.x-at)>=0.: continue
+			var p := a.lerp(b,(at-a.x)/(b.x-a.x))
+			if p.y>1.20 and p.y<1.38 and p.z>best.y: best = Vector2(p.y,p.z)
+	return best
+
+func slice(points: PackedVector3Array, index: PackedInt32Array, height: float) -> Rect2:
+	# Where the surface crosses a height, whatever the mesh density.
+	var out := Rect2()
+	var first := true
+	for i in range(0,index.size(),3):
+		for k in 3:
+			var a := points[index[i+k]]
+			var b := points[index[i+(k+1)%3]]
+			if (a.y<height)==(b.y<height): continue
+			var p := a.lerp(b,(height-a.y)/(b.y-a.y))
+			if p.x<=0.: continue
+			var at := Vector2(p.x,p.z)
+			out = Rect2(at,Vector2.ZERO) if first else out.expand(at)
+			first = false
+	return out
+
+func check_leg(points: PackedVector3Array, index: PackedInt32Array) -> void:
 	# Transverse sections in the barefoot frame keep the stance independent
 	# of the camera and the folds on either set of trousers.
-	var knee := Rect2(Vector2(.102,.0),Vector2.ZERO)
-	var calf := Rect2(Vector2(.114,-.023),Vector2.ZERO)
-	var ankle := Rect2(Vector2(.122,-.014),Vector2.ZERO)
+	var knee := slice(points,index,.508)
+	var calf := slice(points,index,.360)
+	var ankle := slice(points,index,.125)
 	var heel := INF
 	var toe := -INF
 	var arch := INF
 	var contacts := Vector2i.ZERO
 	for p in points:
-		var section := Vector2(absf(p.x),p.z)
-		if absf(p.y-.457)<.003: knee = knee.expand(section)
-		if absf(p.y-.325)<.003: calf = calf.expand(section)
-		if absf(p.y-.125)<.003: ankle = ankle.expand(section)
 		if p.y>.095: continue
 		heel = minf(heel,p.z)
 		toe = maxf(toe,p.z)
-		if absf(p.z-.03)<.004: arch = minf(arch,p.y)
+		if absf(p.z-.03)<.008: arch = minf(arch,p.y)
 		if p.y<.0003:
 			if p.z<-.025: contacts.x += 1
 			if p.z>.077 and p.z<.12: contacts.y += 1
-	expect(knee.size.x>.075 and knee.size.x<.086 and knee.end.y<.055,"knee width and forward reach")
-	expect(ankle.get_center().distance_to(Vector2(.122,-.014))<.004 and ankle.size.x>.04,"ankle over boot")
+	expect(knee.size.x>.064 and knee.size.x<.076 and knee.end.y<.055,"knee width and forward reach")
+	expect(ankle.get_center().distance_to(Vector2(.089,-.014))<.004 and ankle.size.x>.04,"ankle over boot")
 	expect(calf.get_center().x>knee.get_center().x and calf.get_center().x<ankle.get_center().x,"calf stays inside stance")
 	expect(calf.position.y<knee.position.y-.022 and calf.end.y<knee.end.y-.015,"calf fullness behind shin")
 	expect(contacts.x>5 and contacts.y>5 and arch>.002 and arch<.009,"heel and ball planted with a raised arch")
 	var length := toe-heel
 	var fraction := (ankle.get_center().y-heel)/length
-	expect(length>.235 and length<.255 and fraction>.225 and fraction<.265,"ankle position along sole")
+	expect(length>.210 and length<.230 and fraction>.225 and fraction<.265,"ankle position along sole")
 
 func section(data: Array, height: float) -> PackedVector2Array:
 	# Intersect the triangles at the tape height, independent of vertex spacing.
@@ -145,13 +174,13 @@ func check_top(cut: PackedVector2Array, points: PackedVector3Array) -> void:
 		if p.y>peak[side].y: peak[side] = p
 		if absf(p.x)<.002: center = maxf(center,p.y)
 	for point: Vector2 in peak:
-		expect(absf(point.x)>.044 and absf(point.x)<.064,"top rounds outside the centre panel")
+		expect(absf(point.x)>.038 and absf(point.x)<.056,"top rounds outside the centre panel")
 		expect(point.y-center>.004 and point.y-center<.009,"knit spans the sternum")
 		var breadth := 0.
 		for p in cut:
 			if p.x*point.x>0. and p.y>=point.y-.01:
 				breadth = maxf(breadth,absf(p.x))
-		expect(breadth>.078 and breadth<.089,"broad leading curve of the training top")
+		expect(breadth>.068 and breadth<.080,"broad leading curve of the training top")
 		# The upper slope is longer than the turn into the lower band.
 		var low := INF
 		var high := -INF
@@ -159,7 +188,7 @@ func check_top(cut: PackedVector2Array, points: PackedVector3Array) -> void:
 			if absf(p.x-point.x)<.002 and p.z>=point.y-.010 and p.y>1.:
 				low = minf(low,p.y)
 				high = maxf(high,p.y)
-		expect(low>1.184 and low<1.196 and high>1.258 and high<1.271,"rounded side silhouette")
+		expect(low>1.216 and low<1.234 and high>1.272 and high<1.290,"rounded side silhouette")
 
 func check_body(lab) -> void:
 	var shell: MeshInstance3D = lab.skeleton.get_node("Figure")
@@ -186,22 +215,22 @@ func check_body(lab) -> void:
 			var side := int(p.x>0.)
 			floor_y[side] = minf(floor_y[side],p.y)
 			if absf(p.x)<.090 and p.z>.04:
-				if p.y>.737 and p.y<.915: layers.x += 1
-				if p.y>1.136 and p.y<1.266: layers.y += 1
+				if p.y>.812 and p.y<.970: layers.x += 1
+				if p.y>1.196 and p.y<1.284: layers.y += 1
 		ranges[id] = layers
-		if id=="Skin": check_leg(points)
+		if id=="Skin": check_leg(points,data[Mesh.ARRAY_INDEX])
 		if id=="Jersey":
-			var cut := section(data,1.220)
+			var cut := section(data,1.250)
 			check_top(cut,points)
 			bust = tape_length(cut)
 		if id=="Elastic":
-			var cut := section(data,1.132)
+			var cut := section(data,1.182)
 			underbust = tape_length(cut)
 			var front := 0.
 			for p in cut: front = maxf(front,p.y)
-			expect(front>.08 and front<.095,"lower edge returns to the ribs")
+			expect(front>.068 and front<.086,"lower edge returns to the ribs")
 	print("Training top circumference %.1f cm, band %.1f cm"%[bust*100.,underbust*100.])
-	expect(absf(underbust-.701)<.004 and absf(bust-.845)<.004,"standing fit tape lengths")
+	expect(absf(underbust-.623)<.004 and absf(bust-.767)<.004,"standing fit tape lengths")
 	expect(floor_y.length()<.0002,"both feet stand on the floor")
 	expect(ranges.has("Binding") and ranges.has("Elastic"),"separate binding and elastic")
 	expect(ranges.get("Skin")==Vector2i.ZERO,"covered front panels")
@@ -274,20 +303,20 @@ func check_suits(lab) -> void:
 		var hand := "Skin" if fit=="Base" else "Glove"
 		expect(lab.motion==&"Reach" and lab.elapsed==when and not lab.running,"hold reach in "+fit)
 		expect(lab.model.get_node("Face").global_transform==face,fit+" holds the head")
-		var raised := garment_point(lab,fit,hand,Vector3(.255,.755,.048))
-		var lowered := garment_point(lab,fit,hand,Vector3(-.255,.755,.048))
+		var raised := garment_point(lab,fit,hand,Vector3(.228,.795,.042))
+		var lowered := garment_point(lab,fit,hand,Vector3(-.228,.795,.042))
 		expect(raised.y>1.83 and lowered.y<.85,fit+" hands follow opposite wrists")
-		var sleeve := garment_point(lab,fit,cloth,Vector3(.225,1.205,.022))
-		var front := garment_point(lab,fit,cloth,Vector3(.02,1.205,.135))
-		expect(sleeve.y>1.40 and absf(front.y-1.205)<.027,fit+" arm moves independently of zip")
+		var sleeve := garment_point(lab,fit,cloth,Vector3(.185,1.215,.010))
+		var front := garment_point(lab,fit,cloth,Vector3(.02,1.240,.125))
+		expect(sleeve.y>1.40 and absf(front.y-1.240)<.027,fit+" arm moves independently of zip")
 	key(lab,KEY_X)
 	key(lab,KEY_W)
 	lab.seek_motion(.21875)
 	expect(lab.split and lab.figure.visible and lab.clothes.get_node("Flight").visible,"compare while walking")
 	for fit in ["Flight","Base"]:
 		lab._choose(2 if fit=="Flight" else 1)
-		var heel := garment_point(lab,fit,"Rubber",Vector3(.122,-lab.FOOTBED,-.032))
-		var swing := garment_point(lab,fit,"Rubber",Vector3(-.122,-lab.FOOTBED,-.032))
+		var heel := garment_point(lab,fit,"Rubber",Vector3(.089,-lab.FOOTBED,-.032))
+		var swing := garment_point(lab,fit,"Rubber",Vector3(-.089,-lab.FOOTBED,-.032))
 		expect(absf(heel.y+lab.FOOTBED)<.002 and swing.y>.035,fit+" boot contact and swing")
 		expect(lab.split and lab.motion==&"Walk" and not lab.running,fit+" keeps comparison")
 	key(lab,KEY_X)
@@ -296,6 +325,92 @@ func check_suits(lab) -> void:
 	key(lab,KEY_U)
 	expect(lab.fitting and lab.motion==&"Walk","return to moving body")
 	key(lab,KEY_R)
+
+func triangles(holder: Node) -> int:
+	var total := 0
+	for node in holder.find_children("*","MeshInstance3D",true,false):
+		for i in node.mesh.get_surface_count():
+			total += node.mesh.surface_get_arrays(i)[Mesh.ARRAY_INDEX].size()/3
+	return total
+
+# What a game character can afford, and the channels that make up for it.
+func check_cloth(lab) -> void:
+	var body := triangles(lab.figure)
+	var counts := {}
+	for fit in ["Flight","Base"]:
+		var suit: Node3D = lab.clothes.get_node(fit)
+		counts[fit] = triangles(suit)
+		var zones := {}
+		var held := 0
+		var stray := 0
+		for node: MeshInstance3D in suit.get_children():
+			var mat: ShaderMaterial = node.material_override
+			var folds: Texture2D = mat.get_shader_parameter("folds")
+			var flexed: Texture2D = mat.get_shader_parameter("flexed")
+			expect(folds!=null and flexed!=null and folds.get_size()==flexed.get_size(),str(node.name)+" still and bent fold maps match")
+			for i in node.mesh.get_surface_count():
+				var data := node.mesh.surface_get_arrays(i)
+				var extra: PackedFloat32Array = data[Mesh.ARRAY_CUSTOM0]
+				var bind: PackedColorArray = data[Mesh.ARRAY_COLOR]
+				var n := bind.size()
+				if extra.size()!=4*n:
+					expect(false,str(node.name)+" carries fold and swing channels")
+					continue
+				for j in n:
+					var zone := roundi(extra[4*j+2])
+					var loose := extra[4*j+3]
+					var height := 2.*bind[j].r
+					if zone<0 or zone>5 or loose<-.001 or loose>1.001 or extra[4*j]<-.001 or extra[4*j]>1.001 or extra[4*j+1]<-.001 or extra[4*j+1]>1.001:
+						stray += 1
+					zones[zone] = maxf(zones.get(zone,0.),loose)
+					# Stitched into the boot shaft and the cuff. The bind
+					# height is stored in steps of 8 mm.
+					if (zone in [2,3] and height<.232) or (zone in [4,5] and height<.912):
+						if loose>.001: held += 1
+		expect(stray==0,fit+" fold coordinates and swing in range")
+		expect(held==0,fit+" cloth held at the boot and cuff")
+		for zone in [2,3,4,5]: expect(zones.get(zone,0.)>.35,fit+" loose cloth in zone %d"%zone)
+	print("Triangles: body %d, Flight %d, Base %d"%[body,counts.Flight,counts.Base])
+	expect(body>20000 and body<40000,"body triangle budget")
+	expect(counts.Flight>40000 and counts.Flight<75000 and counts.Base>30000 and counts.Base<60000,"suit triangle budget")
+
+# Bend the ball of each boot as far as the walk ever does and look for leather
+# that turns inside out.
+func check_boots(lab) -> void:
+	var rig = lab.rig
+	var angle: float = Step.BEND
+	for fit in ["Flight","Base"]:
+		var folded := 0.
+		var bent := 0.
+		for node: MeshInstance3D in lab.clothes.get_node(fit).get_children():
+			for i in node.mesh.get_surface_count():
+				var data := node.mesh.surface_get_arrays(i)
+				var points: PackedVector3Array = data[Mesh.ARRAY_VERTEX]
+				var index: PackedInt32Array = data[Mesh.ARRAY_INDEX]
+				var bones: PackedInt32Array = data[Mesh.ARRAY_BONES]
+				var weights: PackedFloat32Array = data[Mesh.ARRAY_WEIGHTS]
+				var span := bones.size()/points.size()
+				var share := PackedFloat32Array()
+				share.resize(points.size())
+				for j in bones.size():
+					if String(node.skin.get_bind_name(bones[j])).begins_with("Toe"): share[j/span] += weights[j]
+				var toe: Vector3 = rig.pivot("Toe.L")
+				toe.y = Step.AXIS-lab.FOOTBED
+				for j in range(0,index.size(),3):
+					var w := (share[index[j]]+share[index[j+1]]+share[index[j+2]])/3.
+					if w<=0.: continue
+					var flat: Array[Vector3] = []
+					var posed: Array[Vector3] = []
+					for k in 3:
+						var at := points[index[j+k]]
+						flat.append(at)
+						posed.append(at.lerp(toe+Basis(Vector3.RIGHT,-angle)*(at-toe),share[index[j+k]]))
+					var before := (flat[1]-flat[0]).cross(flat[2]-flat[0])
+					var after := (posed[1]-posed[0]).cross(posed[2]-posed[0])
+					bent += before.length()*5000.
+					if after.dot(Basis(Vector3.RIGHT,-angle*w)*before)<0.: folded += before.length()*5000.
+		print("%s boots bent %.0f degrees: %.1f of %.0f cm2 inside out"%[fit,rad_to_deg(angle),folded,bent])
+		expect(bent>300. and folded<4.,fit+" boots crease without folding through")
 
 func check_motion(lab) -> void:
 	var shell: MeshInstance3D = lab.skeleton.get_node("Figure")
@@ -309,7 +424,7 @@ func check_motion(lab) -> void:
 	var closest := INF
 	var marker := -1
 	for i in jersey[Mesh.ARRAY_VERTEX].size():
-		var delta: float = jersey[Mesh.ARRAY_VERTEX][i].distance_to(Vector3(.052,1.22,.141))
+		var delta: float = jersey[Mesh.ARRAY_VERTEX][i].distance_to(Vector3(.0448,1.250,.130))
 		if delta<closest:
 			closest = delta
 			marker = i
@@ -334,13 +449,13 @@ func check_motion(lab) -> void:
 	expect(is_equal_approx(lab.elapsed,frozen+1./30.),"step one frame")
 	key(lab,KEY_W)
 	expect(lab.motion==&"Walk" and lab.running,"start walk")
-	lab.seek_motion(.15)
-	var planted := Vector3(.122,0.,-.03)
+	lab.seek_motion(.125)
+	var planted := Vector3(.089,0.,-.03)
 	var start: Vector3 = lab._skin_transform("Foot.L")*planted
-	lab.seek_motion(.34)
+	lab.seek_motion(.30)
 	var end: Vector3 = lab._skin_transform("Foot.L")*planted
-	expect(absf(start.y)<.001 and absf(end.y)<.001 and absf(start.z-end.z-lab.STRIDE*.19)<.001,"planted heel follows ground")
-	expect((lab._skin_transform("Foot.R")*Vector3(-.122,0.,-.03)).y>.03,"swing foot clears the floor")
+	expect(absf(start.y)<.001 and absf(end.y)<.001 and absf(start.z-end.z-lab.STRIDE*.175)<.001,"planted heel follows ground")
+	expect((lab._skin_transform("Foot.R")*Vector3(-.089,0.,-.03)).y>.03,"swing foot clears the floor")
 	lab._advance_motion(.125,1.)
 	expect(lab.heading>0. and lab.travelled.x>0.,"steer on the studio floor")
 	lab.seek_motion(0.)
@@ -361,6 +476,8 @@ func run() -> void:
 		return
 	for id in ["Neck","Rib","Piping","Lining","Canvas","Edge"]:
 		expect(not lab.model.get_node(id).visible,"portrait crop hidden "+id)
+	check_cloth(lab)
+	check_boots(lab)
 	check_motion(lab)
 	check_suits(lab)
 	check_body(lab)
@@ -371,6 +488,16 @@ func run() -> void:
 	var ratio := height/(crown-face.get_aabb().position.y)
 	print("Standing height %.4f m, %.2f heads"%[height,ratio])
 	expect(height>1.70 and height<1.76 and ratio>6.8 and ratio<7.6,"full standing proportions")
+	# Long legs, a short trunk and narrow shoulders carry the figure. Bones
+	# are barefoot, so take the footbed off the standing height.
+	var tall: float = height-lab.FOOTBED
+	var at := func(bone: String) -> Vector3: return lab.rig.pivot(bone)
+	var hip: float = at.call("Thigh.L").y/tall
+	var knee: float = at.call("Shin.L").y/tall
+	var shoulder: float = at.call("UpperArm.L").x/tall
+	print("Hip %.1f%%, knee %.1f%%, shoulder %.1f%% of height"%[hip*100.,knee*100.,shoulder*100.])
+	expect(hip>.535 and hip<.575 and knee>.285 and knee<.32,"leg proportions")
+	expect(shoulder>.066 and shoulder<.082,"shoulder joints inside the rib cage line")
 	key(lab,KEY_2)
 	key(lab,KEY_V)
 	var pose := face.global_transform

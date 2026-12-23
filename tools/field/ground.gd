@@ -137,9 +137,9 @@ static func plant(at: Vector3, yaw: float) -> Transform3D:
 
 static func rung(i: int, side: float, vertical := false) -> Vector3:
 	if vertical:
-		if i<=0: return Vector3(LADDER_X+.107*side,0.,APRON)
-		if i>=STEPS: return Vector3(LADDER_X+.107*side,HIGH,TOP)
+		if i<=0: return Vector3(LADDER_X+.092*side,0.,APRON)
+		if i>=STEPS: return Vector3(LADDER_X+.092*side,HIGH,TOP)
 		return Vector3(LADDER_X+.129*side,i*LIFT,WALL-.143)
-	if i<=0: return Vector3(.107*side,0.,BASE)
-	if i>=STEPS: return Vector3(.107*side,HIGH,TOP)
+	if i<=0: return Vector3(.092*side,0.,BASE)
+	if i>=STEPS: return Vector3(.092*side,HIGH,TOP)
 	return Vector3(.138*side,i*LIFT,BASE+i*RUN+.036)

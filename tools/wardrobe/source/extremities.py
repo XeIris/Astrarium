@@ -42,19 +42,21 @@ def boot(p,flight,s):
     for i in range(12):
         p.grid("Rubber",6,4,lambda u,v,d: sole((i+u*.8)*TAU/12,12*v,3.6),
                (38,12),"x",1.4)
-    p.grid(cloth,64,56,lambda u,v,d: upper(TAU*u,mix(26,top,v),0),(429,top-26))
+    p.grid(cloth,64,56,lambda u,v,d: upper(TAU*u,mix(26,top,v),0),(429,top-26),ground=True)
     def quarter(u,v,d):
         edge = 48+53*bell((u-.5)/.22)+28*bell((u-.5)/.35)
         return upper(.49+u*(TAU-.98),mix(edge,top,v),d)
     p.grid("Ink",60,38,lambda u,v,d: quarter(u,v,3-d),(346,155),"xy",1.5)
-    p.cord("Bound",lambda t: quarter(t,0,3),1.45,68)
-    p.cord("Hide",lambda t: quarter(t,.032,3.5),.85,68)
+    # The piping ends under the toe cap, below its face.
+    def welt(t,v,d):
+        return quarter(t,v,d-3.*(1-ease(.02,.10,min(t,1-t))))
+    p.cord("Bound",lambda t: welt(t,0,3),1.45,68)
     p.panel("Glove",lambda u,v,d: upper(2.20*(u-.5),mix(34,65+7*sin(pi*u),v),d),
             168,36,4.5,34,8)
     p.panel("Bound",lambda u,v,d: upper(1.28*(u-.5),mix(77,top,v),d),69,top-74,6,18,24)
     p.panel(cloth,lambda u,v,d: upper(1.02*(u-.5),mix(78,top,v),d+5),55,top-75,4,12,28)
-    p.panel("Lining",lambda u,v,d: upper(1.72+.52*v+.24*u,mix(57,top-10,v),d),
-            22,top-67,6,5,35)
+    p.panel("Lining",lambda u,v,d: upper(1.79+.45*v+.24*u,mix(81,top-10,v),d+1),
+            22,top-91,6,5,30)
     p.panel("Lining",lambda u,v,d: upper(pi+(u-.5)*.30,top-61+69*v,4+d),15,69,4,5,10)
     p.panel("Glove",lambda u,v,d: upper(.55+u*(TAU-1.1),top-19+19*v,3+d+3*sin(pi*v)),
             256,19,4,52,8)
@@ -62,7 +64,8 @@ def boot(p,flight,s):
     p.panel("Glove",lambda u,v,d: upper(pi+2.06*(u-.5),mix(35,72+28*sin(pi*u),v),d+2),
             122,72,4,24,10)
     for side in (-1,1):
-        p.cord("Bound",lambda t: upper(side*.57,mix(76,top,t),8),1.44,36)
+        # The piping of the tongue rises out of the toe cap.
+        p.cord("Bound",lambda t: upper(side*.57,mix(78,top,t),8-7*(1-ease(0,.14,t))),1.44,36)
         p.cord("Stone" if flight else "Hide",lambda t:
                upper(side*(1.22+.61*t),mix(60,94,t),3.3),.86,26)
         p.panel("Hide",lambda u,v,d: upper(side*(.45+.35*u),83+v*67+14*u,d+3),

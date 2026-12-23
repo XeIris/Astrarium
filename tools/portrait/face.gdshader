@@ -131,8 +131,8 @@ vec3 complexion(float d,float lid){
 	c-=vec3(.033,.085,.072)*spot(vec2(p.x+7.*toward.x,nose_y),vec2(4.,7.1))*face;
 	c+=vec3(.087,.118,.11)*spot(vec2(p.x-3.*toward.x,nose_y+.8),vec2(1.61,1.06))*face;
 	c+=vec3(.067,.064,.063)*spot(vec2(p.x-3.*toward.x,nose_y+4.7),vec2(2.4,6.2))*face;
-	c-=vec3(.075,.116,.124)*spot(q-vec2(0.,42.3),vec2(6.,1.7))*face;
-	c-=vec3(.147,.198,.176)*spot(vec2(x-4.8,y-42.5-.19*abs(x-4.8)),vec2(1.45,.69))*face;
+	// No nostrils. The underside is one soft plane, widest under the tip.
+	c-=vec3(.056,.092,.090)*spot(q-vec2(0.,42.),vec2(5.2,2.1))*face;
 	c*=1.-vec3(.063,.101,.103)*smoothstep(61.,130.,length(vec2(x,y*.88)));
 	if(fringe && face>.01 && y<77.){
 		float occ=fringe_mask(p.xy);

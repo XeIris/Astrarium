@@ -1,5 +1,5 @@
 """Pattern pieces in millimetres, in the front drawing's right, up, forward frame."""
-from math import pi, sin, cos, exp, copysign, atan2
+from math import pi, sin, cos, exp, copysign
 from pathlib import Path
 import sys
 
@@ -18,6 +18,9 @@ SWATCHES = {
 }
 
 
+WOVEN = ("Marine","Canvas","Twill","Indigo")
+
+
 def mix(a,b,t):
     return a+(b-a)*t
 
@@ -33,21 +36,6 @@ def round_power(x,k):
 
 def bell(x):
     return exp(-x*x)
-
-
-def crease(a,h,folds):
-    """Each fold is a short ridge and a narrower valley on its compressed side."""
-    amount = 0.
-    for angle,height,span,rise,width,depth in folds:
-        y = h-height
-        if abs(y)>abs(rise)*2+width*3:
-            continue
-        x = atan2(sin(a-angle),cos(a-angle))/span
-        d = (y-rise*x)/width
-        # Ease the tensile side into a longer plane before the tuck.
-        ridge = bell(d*(1.14 if d<0 else .78))
-        amount += depth*bell(x)*(ridge-.87*bell((d+.93)*1.34))
-    return amount
 
 
 def spline(rows,at):
@@ -89,6 +77,9 @@ class Pattern:
         self.fit = fit
         self.sections = {}
         self.pieces = {}
+        self.patches = {}
+        self.raw = {}
+        self.stiff = False
 
     def finish_piece(self,region):
         # Fabric sections combine disconnected parts. Preserve the cut
@@ -102,17 +93,24 @@ class Pattern:
     def surface(self,cloth,points,quads,flip):
         verts,faces,uv,edges = self.sections.setdefault(cloth,([],[],[],[]))
         offset = len(verts)
+        self.raw.setdefault(cloth,[]).extend(points)
         for x,h,z in points:
             verts.append(self.fit(x,h,z))
             uv.append((z,h))
             edges.append(100.)
         for face in quads:
             faces.append(tuple(offset+i for i in (face[::-1] if flip else face)))
+        self.patches.setdefault(cloth,[]).append((offset,len(verts),None,True,None,False))
 
-    def grid(self, cloth, nx, ny, point, size=(0,0), hems="", drop=0.):
-        """UV is distance along the cut. UV2 holds contact and distance to a sewn edge."""
+    def grid(self, cloth, nx, ny, point, size=(0,0), hems="", drop=0., ground=False, along=None):
+        """UV is distance along the cut. UV2 holds contact and distance to a sewn edge.
+
+        ground marks the garment itself. Trim is sewn to it, so it is thinned first.
+        along names the panel axis whose stations this strip has to share.
+        """
         verts,faces,uv,edges = self.sections.setdefault(cloth,([],[],[],[]))
         start = len(verts)
+        raw = self.raw.setdefault(cloth,[])
         w,l = size
         for j in range(ny+1):
             v = j/ny
@@ -121,22 +119,25 @@ class Pattern:
                 edge = min(w*min(u,1-u) if 'x' in hems else 100.,
                            l*min(v,1-v) if 'y' in hems else 100.)
                 x,h,z = point(u,v,drop*(1-ease(0,3,edge)))
+                raw.append((x,h,z))
                 verts.append(self.fit(x,h,z))
                 uv.append((u*w,v*l))
                 edges.append(edge)
                 if i and j:
                     k = len(verts)-1
                     faces.append((k-nx-2,k-nx-1,k,k-1))
+        self.patches.setdefault(cloth,[]).append((start,len(verts),(ny+1,nx+1),ground,along,self.stiff))
 
     def panel(self, cloth, surface, w, h, lift, nx=12, ny=8, hems="xy"):
         # Fold the return under the piece, leaving a raised rolled edge.
+        body = len(self.sections.get(cloth,([],))[0])
         self.grid(cloth,nx,ny,lambda u,v,d: surface(u,v,lift-d),(w,h),hems,min(1.6,lift*.35))
         for along in (True,False):
             for end in (0,1):
                 def edge(u,v,d):
                     a,b = (end,u) if along else (u,end)
                     return surface(a,b,mix(-.8,lift-min(1.6,lift*.35),v))
-                self.grid(cloth,ny if along else nx,1,edge)
+                self.grid(cloth,ny if along else nx,1,edge,along=(body,0 if along else 1))
 
     def cord(self, cloth, line, radius, steps=24, sides=6):
         path = [Vector(line(i/steps)) for i in range(steps+1)]
@@ -173,64 +174,57 @@ class Pattern:
             all_verts.extend(verts)
             all_faces.extend([tuple(i+offset for i in f) for f in faces])
         shell = BVHTree.FromPolygons(all_verts,all_faces)
-        root = bpy.data.objects.new(self.name,None)
-        bpy.context.collection.objects.link(root)
+        cut = {}
         for cloth,(verts,faces,uv,edges) in self.sections.items():
             mesh = bpy.data.meshes.new(self.name+cloth)
             mesh.from_pydata([v*.001 for v in verts],[],faces)
             mesh.update()
-            mat = bpy.data.materials.get(cloth)
-            if not mat:
-                mat = bpy.data.materials.new(cloth)
-                color = SWATCHES[cloth]
-                mat.diffuse_color = (*[(int(color[k:k+2],16)/255)**2.2 for k in (0,2,4)],1.)
-                if bpy.app.version < (5,0,0):
-                    mat.use_nodes = True
-                mat.node_tree.nodes['Principled BSDF'].inputs["Base Color"].default_value = mat.diffuse_color
-            mesh.materials.append(mat)
-            obj = bpy.data.objects.new(mesh.name,mesh)
-            bpy.context.collection.objects.link(obj)
-            obj.parent = root
-            for f in mesh.polygons:
-                f.use_smooth = True
+            face_out(mesh,verts,shell)
             mask = contact(mesh,verts,shell)
-            if cloth in ("Marine","Canvas","Twill","Indigo"):
-                # Soften isolated triangulation highlights on compressed fabric.
-                normals = [v.normal.copy() for v in mesh.vertices]
-                neighbors = [[] for _ in normals]
-                for edge in mesh.edges:
-                    a,b = edge.vertices
-                    neighbors[a].append(b)
-                    neighbors[b].append(a)
-                smoothed = [(n*3+sum((normals[k] for k in adj),Vector())).normalized()
-                            for n,adj in zip(normals,neighbors)]
-                mesh.normals_split_custom_set_from_vertices(smoothed)
-                # Deep valleys hold a short painted shadow even in frontal light.
-                for i,adj in enumerate(neighbors):
-                    if len(adj)!=4 or edges[i]<4:
-                        continue
-                    p = verts[i]
-                    lengths = [(p-verts[k]).length for k in adj]
-                    if min(lengths)<1.5:
-                        continue
-                    lift = sum((verts[k]-p).dot(smoothed[i]) for k in adj)
-                    radial = Vector((p.x,p.y,0))
-                    if p.z<1010:
-                        radial.x -= copysign(120.,p.x)
-                    elif abs(p.x)>165:
-                        radial.x -= copysign(202.,p.x)
-                    curvature = lift*copysign(1.,smoothed[i].dot(radial))/sum(lengths)
-                    mask[i] = min(1.,mask[i]+.20*ease(.018,.169,curvature))
-                mask = [(2*m+sum(mask[k] for k in adj))/(2+len(adj)) for m,adj in zip(mask,neighbors)]
-            weave = mesh.uv_layers.new(name="Cut")
-            shade = mesh.uv_layers.new(name="Seams",do_init=False)
-            for loop in mesh.loops:
-                i = loop.vertex_index
-                u,v = uv[i]
-                weave.uv[loop.index].vector = (u,1-v)
-                shade.uv[loop.index].vector = (mask[i],1-edges[i])
-        print(self.name,len(all_verts),"vertices")
-        return root
+            cut[cloth] = {"points":[tuple(v) for v in verts],"uv":uv,"edges":edges,"mask":mask,
+                          "raw":self.raw[cloth],
+                          "faces":[tuple(f.vertices) for f in mesh.polygons]}
+            bpy.data.meshes.remove(mesh)
+        print(self.name,len(all_verts),"drafted vertices")
+        return cut
+
+
+def islands(mesh):
+    """Group polygon indices by the separate patch of cloth they belong to."""
+    parent = list(range(len(mesh.vertices)))
+    def find(i):
+        while parent[i]!=i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+    for a,b in (e.vertices for e in mesh.edges):
+        parent[find(a)] = find(b)
+    groups = {}
+    for f in mesh.polygons:
+        groups.setdefault(find(f.vertices[0]),[]).append(f.index)
+    return groups.values()
+
+
+def face_out(mesh,verts,shell):
+    # A piece drawn for one side and mirrored to the other winds backwards.
+    # Turn each patch so its front is the side with the clearer view out.
+    for faces in islands(mesh):
+        balance = 0
+        for index in faces[::max(1,len(faces)//40)]:
+            face = mesh.polygons[index]
+            centre = sum((verts[i] for i in face.vertices),Vector())/len(face.vertices)
+            n = face.normal
+            x = n.orthogonal().normalized()
+            y = n.cross(x)
+            for k in range(6):
+                a = k*2.39996323
+                tilt = (x*cos(a)+y*sin(a))*(k/6)
+                for sign in (1,-1):
+                    if shell.ray_cast(centre+n*sign*.45,n*sign+tilt,330.)[0] is not None:
+                        balance += sign
+        if balance>0:
+            for index in faces: mesh.polygons[index].flip()
+    mesh.update()
 
 
 def contact(mesh,verts,shell):

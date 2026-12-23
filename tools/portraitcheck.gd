@@ -89,23 +89,28 @@ func fringe_continuity(fringe: MeshInstance3D) -> void:
 		return
 	var seen := PackedByteArray()
 	seen.resize(mesh.get_face_count())
-	var largest := 0
+	# By area: a loose strand has as many triangles as a broad lock.
+	var largest := 0.
+	var total := 0.
 	for start in mesh.get_face_count():
 		if seen[start]: continue
 		var pending: Array[int] = [start]
 		seen[start] = 1
-		var count := 0
+		var count := 0.
 		while not pending.is_empty():
 			var face: int = pending.pop_back()
-			count += 1
+			var a := mesh.get_vertex(mesh.get_face_vertex(face,0))
+			var b := mesh.get_vertex(mesh.get_face_vertex(face,1))
+			count += (b-a).cross(mesh.get_vertex(mesh.get_face_vertex(face,2))-a).length()
+			total += (b-a).cross(mesh.get_vertex(mesh.get_face_vertex(face,2))-a).length()
 			for corner in 3:
 				var vertex := mesh.get_face_vertex(face,corner)
 				for adjacent in mesh.get_vertex_faces(vertex):
 					if seen[adjacent]: continue
 					seen[adjacent] = 1
 					pending.append(adjacent)
-		largest = maxi(largest,count)
-	expect(largest > mesh.get_face_count()*.65,"a continuous sweep carries the fringe")
+		largest = maxf(largest,count)
+	expect(largest > total*.6,"a continuous sweep carries the fringe, %.2f of its area"%(largest/total))
 
 func check_finish(lab) -> void:
 	key(lab,KEY_R)
@@ -147,11 +152,10 @@ func check_finish(lab) -> void:
 		expect(not lab.refined and lab.materials.Face.shader==lab.SURFACE,"original lighting")
 		expect(mouth.mesh!=strokes and not lab.controls.has("Part"),"restore original expression meshes")
 		expect(morph(mouth,"Smile")==1. and morph(iris,"LookRight")>.7,"keep expression and gaze")
-		expect(lab.model.get_node("Nostril").visible,"restore original nose strokes")
 		key(lab,KEY_P)
 		expect(face.mesh==skull and face.global_transform==pose,"same head and orientation")
 		expect(mouth.mesh==strokes and lab.materials.Face==finish,"reuse new strokes and material")
-		expect(not lab.model.get_node("Nostril").visible and lab.controls.Part.size()==2,"rebind one brow and mouth")
+		expect(lab.controls.Part.size()==2,"rebind one brow and mouth")
 	expect(count==get_node_count(),"no duplicate nodes on comparison")
 	var drag := InputEventMouseMotion.new()
 	drag.button_mask = MOUSE_BUTTON_MASK_RIGHT
@@ -227,8 +231,33 @@ func run() -> void:
 	var iris: MeshInstance3D = lab.model.get_node("Iris")
 	var mouth: MeshInstance3D = lab.model.get_node("Mouth")
 	var outline: MeshInstance3D = lab.model.get_node("Liner")
+	var total := 0
+	for node in lab.model.find_children("*","MeshInstance3D",true,false):
+		expect(not str(node.name).containsn("nostril"),"no nostrils under the nose")
+		for i in node.mesh.get_surface_count():
+			var index = node.mesh.surface_get_arrays(i)[Mesh.ARRAY_INDEX]
+			if index!=null: total += index.size()/3
+	print("Head %d triangles"%total)
+	expect(total>20000 and total<45000,"head triangle budget")
 	expect(absf(face.get_aabb().size.y-.21219)<.001,"head height in metres")
-	expect(absf(face.get_aabb().size.z-.214)<.001,"skull and facial projection in profile")
+	expect(absf(face.get_aabb().size.z-.2105)<.001,"skull and facial projection in profile")
+	# Walk down the midline. Two lips with a crease between them, set well
+	# behind the nose, over a chin that comes forward again.
+	var skin: PackedVector3Array = face.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	var ahead := func(mm: float) -> float:
+		var front := -INF
+		for p in skin:
+			if absf(p.x)<.0035 and absf(p.y+mm*.001)<.0011: front = maxf(front,p.z)
+		return front*1000.
+	var nose: float = ahead.call(26.6)
+	var upper: float = ahead.call(50.2)
+	var crease: float = ahead.call(51.7)
+	var lower: float = ahead.call(55.)
+	var hollow: float = ahead.call(63.)
+	print("Profile: nose %.1f mm past the lips, crease %.1f mm, hollow %.1f mm"%[nose-upper,upper-crease,lower-hollow])
+	expect(nose-upper>9. and nose-upper<17.,"nose length over the lips")
+	expect(upper-crease>.3 and lower-crease>-.6 and absf(upper-lower)<3.,"two lips in profile")
+	expect(lower-hollow>1. and lower-hollow<8.,"lips do not jut over the chin")
 	expect(iris.get_aabb().position.z > .035,"iris in front of the head origin")
 	# The underside should rise toward the ear even when viewed from below.
 	var chin := face.get_aabb().position.y

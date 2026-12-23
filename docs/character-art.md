@@ -571,7 +571,7 @@ The flight suit gathers at the elbows and ankles. The webbing follows the
 shoulder and passes over flatter fabric at the waist. The base jacket ends
 below the waist with a ribbed hem, a dark knit insert and a lighter shoulder
 panel. The two cuts share the limb stations, foot shape and hand pose.
-Covered anatomy is omitted. This is a high-density, static clothing study
+Covered anatomy is omitted. This stage was a high-density, static clothing study
 outside the game export. The panels overlap, the fingers are separate
 surfaces and the folds and contact shadows are specific to the standing
 pose. Review the thumb joins, straps, cuffs and soles in a reach, a seated
@@ -632,7 +632,7 @@ to blend the digits and palm into a single surface per hand. The glove
 includes extra clearance. A grid check rejects pinched edges or a handle
 between fingers. Nails and knuckle pads follow the surface by ray casting.
 This topology describes the resting silhouette. It still needs joint loops
-and weights for articulation. The dense standing meshes remain studio assets.
+and weights for articulation, which later sections add.
 
 ## Terrace XI and the facial treatment
 
@@ -899,26 +899,24 @@ and then both. **W** walks, with **A** and **D** steering. Space pauses,
 the slider holds a pose, and comma and period step by one frame.
 [Studio controls](../tools/wardrobe/START.md) also cover the fitting views.
 
-The fitting GLB contains a 29-bone armature and two clips, baked at 30 fps.
-Rebuild it with the foundation.py command above. The standalone packager
-includes the resulting GLB. No motion library is required.
+The fitting GLB contains the 40-bone skeleton listed in
+[joints.py](../tools/wardrobe/source/joints.py) and no clips. Rebuild it with
+the foundation.py command above. The standalone packager includes the
+resulting GLB. No motion library is required.
 
-- [rig.py](../tools/wardrobe/source/rig.py) diffuses weights across connected
-  edges at the shoulder so nearby arm and rib vertices stay distinct.
-  It permits up to eight influences at the underarm. UV2 stores the
-  original lateral position and height. Vertex red encodes forward depth
-  so the seams and emblem remain attached to the knit.
-- [motion.py](../tools/wardrobe/source/motion.py) spreads the upper arm turn
-  over the collar, shoulder and deltoid. The axilla and training panel
-  have separate helper bones. Their travel is authored. The top is
-  integrated with the body and has no independent cloth simulation.
-- The walk solves a two-link leg from the hip to the rolling foot. A
-  complete 32-frame cycle advances the tracking floor by 1.12 m. The
-  skeleton stays in camera-relative space. Steering changes the heading,
-  so a tight turn can still slide the planted foot. This is a studio
-  preview without terrain, collision or a gameplay controller.
+- [rig.py](../tools/wardrobe/source/rig.py) hands each limb over from bone to
+  bone within about one limb radius of the joint, and diffuses the arm's share
+  across connected edges at the shoulder so nearby arm and rib vertices stay
+  distinct. It permits up to eight influences. UV2 stores the original
+  lateral position and height. Vertex red encodes forward depth so the seams
+  and emblem remain attached to the knit.
+- [clips.gd](../tools/wardrobe/clips.gd) poses the studio's walk and reach at
+  run time with the field course's solver, so there is one gait to tune. The
+  walk runs the field controller on a treadmill: one second and 1.15 m per
+  cycle. Steering changes the heading, so a tight turn can still slide the
+  planted foot. This is a studio preview without terrain or collision.
 - The portrait follows the head bone. Hair follows the skull as a unit
-  and the fingers keep their rest curl. The first motion study covers the training outfit.
+  and the fingers keep their rest curl.
 
 Run `python3 tools/check.py --only wardrobecheck` to verify that imported
 weights lift the fabric with the shoulder, a planted foot follows the
@@ -931,28 +929,27 @@ inside shoulder and the shorts through the full cycle before retopology.
 The [wardrobe lab](../tools/wardrobe_lab.tscn) can switch the **Base uniform**,
 **Flight suit** and **Body** during either clip. F swaps the suits and X
 shows a body comparison. Pause Y's reach near 1.8 s for one arm, or 3.8 s
-for both. For W's walk, step around frames 6–8 and 22–24 to check the
+for both. For W's walk, step around frames 7 and 22 of the 30 to check the
 glove, cuff and thigh pocket as the arm passes the hip.
 
 Both GLBs use the barefoot skeleton's bind transforms. The wardrobe
 generator subtracts 34 mm at export and each outfit group restores the
 offset in the boot coordinate frame. The studio attaches the garment
 meshes to the figure's Skeleton3D and discards the duplicate skeleton.
-One player drives all three looks, including both halves of the split.
+One pose drives all three looks, including both halves of the split.
 
 [Pattern](../tools/wardrobe/source/cut.py) records vertex ranges at the
 end of each cut piece. [The binding pass](../tools/wardrobe/source/tailoring.py)
 can therefore distinguish the trouser pocket from the end of a sleeve
 even when both use the same material and occupy nearly the same space.
-The sleeve rolls through the deltoid and underarm helpers. The jacket
+The sleeve twists through the shoulder and upper arm bones. The jacket
 yoke transfers some of that motion into the shoulder while the centre
 zip stays with the torso. Boot shafts blend into the shins and the soles
 roll onto the toes. Vertex colour stores bind coordinates so the neck
 shader never treats an overhead hand as skin under the chin.
 
-Regenerate both assets after changing rest joints. The motions are stored
-in foundation.glb. A change confined to pattern weights needs only the
-second build. Use an external directory for optional Blender outputs.
+Regenerate both assets, the body first, after changing rest joints or
+proportions. A change confined to pattern weights needs only the second build. Use an external directory for optional Blender outputs.
 
 ```sh
 blender --background --factory-startup --python-exit-code 1 --python tools/wardrobe/source/foundation.py -- /absolute/path/Body.blend
@@ -962,10 +959,8 @@ python3 tools/check.py --changed
 
 The motion check samples skinned vertices at the hand, upper sleeve,
 zipper and boot tread, then checks that switching preserves the pose.
-For the walk preview the hand and sleeve meshes were also tested against
-the leg pieces at 64 equally spaced times per cycle in Blender. Turning,
-terrain and other poses need separate clearance checks. Folds are modelled
-into the garments. Rigid accessories share weights with their mountings,
+Turning, terrain and other poses need separate inspection. Folds are
+described under [working cloth](#cloth). Rigid accessories share weights with their mountings,
 so tight bends can still distort hardware.
 
 ## Terrace XVIII and the field course
@@ -1053,10 +1048,8 @@ Each arm releases from its final hold as the body moves onto the deck.
 The arm swing fades through touchdown so a change of leading foot
 doesn't reverse a moving arm.
 
-The [elbow helpers](../tools/field/elbow.gd) run only on the field
-actor. The body and sleeve panels share a half-bend at the elbow.
-Rotation builds along the forearm and finishes above the cuff.
-The original mesh resources and wardrobe clips keep their authored weights.
+The body and sleeve panels share a half-bend at the elbow. Rotation builds
+along the forearm and finishes above the cuff.
 
 ## Terrace XXII and the last step
 
@@ -1084,3 +1077,216 @@ The check compares sampled tread vertices
 to the analytic course surface. It does not certify all mesh intersections
 or every possible manual path. Use the side view and slow playback to
 judge rhythm, heel clearance, knee motion and the hand passing the belt.
+
+## Terrace XXIII and the rebuilt figure
+
+The head, standing height, eye line and soles keep their positions. The body
+below the neck, the skeleton, the skin weights and the pose solver are new.
+Three commercial characters were measured in Blender for their methods. No
+geometry, weights, textures or motion from them are used, and neither the
+generators nor the checks read them.
+
+What the three had in common, and what changed here:
+
+| Lesson | XXII | XXIII |
+| --- | ---: | ---: |
+| Hip joint, share of barefoot height (theirs: about 57%) | 50.3% | 55.1% |
+| Shoulder joint from the centre line (theirs: 6.4%) | 9.1% | 7.8% |
+| Skin handover from bone to bone at a knee or elbow, in limb radii (theirs: 1) | 2–3 | 1.25 |
+| Bones, counting twist and half joints | 29 | 40 |
+
+- [grade.py](../tools/wardrobe/source/grade.py) holds the proportions. It moves
+  the drafted body, both suits and the joints through one map, so a change of
+  proportion cannot leave the clothes behind.
+- [joints.py](../tools/wardrobe/source/joints.py) adds **half joints** at the
+  shoulder, elbow, hip and knee. Each takes half of the bend and deepens front
+  to back by what skin loses when it cuts the corner between two rigid bones.
+  Three bones share the twist of the upper arm and three that of the forearm.
+  The elbow itself only hinges.
+- [gait.gd](../tools/field/gait.gd) sets the hip height from the knee of the
+  loaded leg. The old solver chose the hip height first, which left the knees
+  bent all the way through the step. Its knee curve approximates an ordinary
+  walk. It has not been fitted to motion capture or to a published table. On stairs and slopes the hips follow the
+  real height of the next foothold.
+- The pelvis, ribs and head are aimed in body space and the spine shares the
+  difference. The shoulders turn against the hips and arrive a little later.
+  At rest the weight changes from leg to leg every few seconds.
+- When a loaded hand is out of reach, the body moves toward it.
+- Hair tips hang on a damped spring driven by the head's acceleration.
+- [ink.gdshader](../tools/portrait/ink.gdshader) draws the contour with an
+  enlarged copy of the back faces. It needs every piece of cloth and hair to
+  wind outward, which cut.py and terrace.py now check piece by piece. Skin and
+  cloth shade in two clear steps.
+- The profile has a shorter nose, two lips and a rounder chin.
+
+`fieldcheck` measures the gait on flat ground. The first column is the same
+measurement run on the XXII files.
+
+| Gait | XXII | XXIII |
+| --- | ---: | ---: |
+| Least knee bend, walking | 21° | 4° |
+| Half the space between the feet, walking | 7.4 cm | 4.7 cm |
+| Half the space between the feet, sprinting | 7.4 cm | 3.0 cm |
+| Palm roll taken at the elbow while climbing | 48.2° | 18.5° |
+
+Limits that moved with the figure: the forearm may pass a post at 38 mm since
+the arm is slimmer, a stop from a sprint may take 1.42 m since the step is
+longer, and the sprint leans 0.30–0.45 rad.
+
+## Terrace XXIV: lighter meshes and working cloth
+
+The silhouette, proportions and motion are those of XXIII. The meshes, the
+nose and the clothes are new.
+
+### Triangles
+
+| Part | XXIII | XXIV |
+| --- | ---: | ---: |
+| Body | 636,832 | 37,040 |
+| Flight suit | 318,356 | 69,031 |
+| Base suit | 280,040 | 55,246 |
+| Head, hair and brush strokes | 185,292 | 40,340 |
+| Drawn at once, Flight suit and head | 503,648 | 109,371 |
+
+The three commercial characters measured for XXIII draw 31,000 to 103,000.
+The body is hidden under a suit. The ink line draws every mesh a second time.
+
+The generators still draft the dense surface. [retopo.py](../tools/wardrobe/source/retopo.py)
+then keeps only the rows and columns that the shape needs:
+
+- The garment is thinned first, then the panels sewn to it, then the piping.
+  Each layer is carried along by the one below, so thinning cannot push a
+  panel under its own ground.
+- Rows close up at the knee, elbow, hip and shoulder, where the skin bends.
+- What the thin mesh loses goes into a **fold map**: slopes along and across
+  the cut, and contact shade. One pair of maps serves each suit.
+- Under a long panel the ground dips by 2.8 mm and the panel's hem follows it,
+  so a stretched joint cannot push the ground through.
+- Faces that nothing can see are dropped. An arm or the other leg does not
+  count as cover, because it moves away.
+
+### Nose
+
+The three characters have no nostrils in their meshes. One face texture and
+that of a fourth character carry a single small tick under the tip, and none
+has a pair. Terrace now has neither holes nor painted marks: a soft shadow
+under the tip is all that is left. The ink line fades out below the nose,
+where the fold would otherwise draw two dots.
+
+### Cloth
+
+- [folds.py](../tools/wardrobe/source/folds.py) draws folds as tapered strokes
+  between a place that holds the cloth and one that pulls it: the fork, the
+  armpit, behind the knee, the gathered cuff.
+- A second map holds the folds of a **bent** joint. The
+  [rig](../tools/field/rig.gd) reports how far each knee, hip, elbow and
+  shoulder has closed, and the shader blends that map in and flattens the folds
+  on the stretched side.
+- [drape.gd](../tools/field/drape.gd) hangs the hem, collar, trouser legs and
+  sleeves on springs. They lag, overshoot and sag by at most 14 mm, and are
+  held at the boot and cuff. This is six springs and not a cloth simulation:
+  the cloth does not collide with anything.
+- Around the armhole, sleeve and jacket take their weights from the skin below.
+  Before, an arm overhead opened the sleeve head like the mouth of a tube.
+- [clearance.gd](../tools/field/clearance.gd) keeps a free arm outside the
+  trunk and thighs. A hand on a rail is left alone.
+
+Clipping was measured in Blender on 45 poses from the tour, sprint, jump,
+stairs, ladder and reach. Both columns use the same test on every third face
+(every twelfth for the dense XXIII suits).
+
+| Mean area per pose, or worst area | XXIII | XXIV |
+| --- | ---: | ---: |
+| Flight: covered cloth showing through | 31.0 cm² | 6.5 cm² |
+| Base: covered cloth showing through | 34.4 cm² | 8.7 cm² |
+| Flight: forearm and hand inside the trunk | 160 cm² | 12 cm² |
+| Flight: hand inside the thigh | 106 cm² | 8 cm² |
+
+The boots and the backs of the knees were not measured separately here. XXV
+does both. That measurement is not part of
+the checks. `wardrobecheck` and `portraitcheck` hold the triangle budgets, and
+`fieldcheck` holds the swing, its settling and the arm's distance from the trunk.
+
+The suits borrow weights from `foundation.glb`, so build the body first after
+changing it. The two suits build in parallel, in about 20 seconds.
+
+## Terrace XXV: boots, creases and a walk without a pause
+
+The meshes and outfits are those of XXIV. The walk, the boots and the way layers
+part in a bend are new.
+
+### The walk
+
+Traced at 480 steps a second, the old trailing foot turned at 319° a second,
+stopped dead before it left the floor, and began its swing from rest. That was
+the pause after each landing: the front foot was down and the rear one waited.
+[step.gd](../tools/field/step.gd) and [gait.gd](../tools/field/gait.gd) now work
+like this:
+
+- The heel lifts slowly at first and is still speeding up as the toe leaves.
+  The swing starts from the pitch and rate the foot left with and arrives at the
+  rate the heel strikes with, so nothing restarts from zero.
+- A walking foot leaves the floor at 60% of a stride, and both feet are down
+  for a tenth of it at each end. The
+  [stance timing](https://ouhsc.edu/bserdac/dthompso/web/gait/KNMATICS/stance.htm)
+  is that of a normal walk. No full table of joint angles was open to read, so
+  the knee and hip curves are shaped by eye against the published peaks.
+- The sole bends 27° at the ball and no more. The rest of the roll goes over
+  the curved front of the toe. Before, the boot folded up to 42°.
+- The hips ride one smooth wave, set by how far the front leg has to reach.
+  They used to jump by 8 mm in one step of the clock at each footfall.
+
+| Around toe-off and over a stride | XXIV | XXV |
+| --- | ---: | ---: |
+| Slowest the trailing leg turns, slow walk | 17°/s | 153°/s |
+| Slowest the trailing leg turns, walk | 4°/s | 215°/s |
+| Slowest the trailing leg turns, brisk walk | 4°/s | 274°/s |
+| Slowest the trailing leg turns, run | 5°/s | 591°/s |
+| Slowest the trailing leg turns, sprint | 52°/s | 600°/s |
+| Sudden change of knee speed, walk | 1,525°/s | 37°/s |
+| Fastest the hips move up or down, walk | 4.06 m/s | 0.22 m/s |
+
+The turning rate adds foot pitch and knee bend, within 9% of a stride of toe-off.
+A sprint still snaps the knee a little more than before, 266 against 153°/s.
+
+### Clipping
+
+Games rarely solve cloth against the body in full. They hide what is covered,
+give layers that touch the same weights, correct the poses that fail, and keep
+simulated cloth off simple shapes. This figure uses each of those:
+
+| Method | Here |
+| --- | --- |
+| [Delete the body under clothes](https://ss3d.gitbook.io/art-guide/3d/rigging/rig-formatting/body-clipping) | Suits hide the body; `retopo.py` drops buried faces |
+| [One weight field for boot layers, rigid trim on one bone](https://wanna.helpjuice.com/high-boots-skinning-guide) | `rig.py`: the instep creases well behind the hinge of the sole |
+| Bake a push from test poses | [wear.py](../tools/wardrobe/source/wear.py) |
+| [Corrective shapes driven by a pose](https://help.autodesk.com/cloudhelp/2016/ENU/Maya/files/GUID-45D389D6-B8E4-4225-B27B-9927BB61C28D.htm) | `press` in [swing.gdshaderinc](../tools/wardrobe/swing.gdshaderinc) |
+| [Capsules](https://docs.unity.com/en-us/engine/current/manual/physics-section/physics-overview/class-cloth) and a [backstop](https://dev.epicgames.com/documentation/en-us/unreal-engine/clothing-tool-in-unreal-engine) | `clearance.gd` for the arms. The springs have no backstop, only a 14 mm limit |
+
+- `wear.py` bends the finished suit through seven poses while it is built. Where
+  a trim and the cloth below it cross, the trim is raised and the cloth let down,
+  by at most 2.4 mm. The game does no extra work.
+- `press` fills the crease of a deep bend and lets the calf and thigh, or the
+  forearm and upper arm, give way by up to 15 mm. Before, a crouching knee had a
+  hole through it that showed daylight.
+
+Measured in Blender on 45 poses that `wear.py` never sees, every second face:
+
+| Mean per pose, or worst pose | XXIV | XXV |
+| --- | ---: | ---: |
+| Flight boots turned inside out, mean | 10.3 cm² | 0.3 cm² |
+| Flight boots turned inside out, worst | 104.8 cm² | 9.3 cm² |
+| Base boots turned inside out, mean | 9.6 cm² | 0.3 cm² |
+| Base: covered cloth showing through | 4.8 cm² | 2.8 cm² |
+| Flight: covered cloth showing through | 2.9 cm² | 2.9 cm² |
+| Flight: calf inside the thigh | 4.6 cm² | 2.3 cm² |
+| Flight: hand inside the thigh, worst | 11 cm² | 1 cm² |
+| Flight: forearm and hand inside the trunk, worst | 13 cm² | 3 cm² |
+
+What remains: the Flight suit's average did not improve, because what is left is
+piping at the fork and webbing over webbing. It is under a thousandth of the
+covered cloth. The upper arm still overlaps the side of the chest at the armpit,
+where sleeve and jacket are one piece. The clipping figures are not part of the
+checks. `fieldcheck` holds the turning rate, the knee, the hips and the toe-off,
+and `wardrobecheck` bends both pairs of boots as far as the walk does. Both
+reject XXIV.

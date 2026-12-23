@@ -3,6 +3,7 @@ extends RefCounted
 const Ground := preload("res://tools/field/ground.gd")
 const UP := Vector3.UP
 const PIVOT := .34
+const BALL := .108
 
 var active := false
 var reversing := false
@@ -54,7 +55,7 @@ func _plan() -> void:
 		var brace := i==outside
 		var side := 1. if i==0 else -1.
 		var at := finish+axes.z*.19 if brace else entry+axes.z*(travel(contact-period)+.245)
-		at += axes.x*side*(.142 if brace else .096)
+		at += axes.x*side*(.125 if brace else .070)
 		var turn := spin*(1.06 if brace else .17)
 		plants.append(Ground.plant(Ground.landing(at,entry.z),heading+turn))
 
@@ -76,16 +77,17 @@ func target(i: int) -> Transform3D:
 	if i==outside or time<contact: return plants[i]
 	var axes := Basis(UP,heading+PI*spin)
 	var side := 1. if i==0 else -1.
-	var at := finish+axes.x*side*.117+axes.z*(.193 if reversing else -.04)
+	var at := finish+axes.x*side*.100+axes.z*(.193 if reversing else -.04)
 	return Ground.plant(Ground.landing(at,finish.z),heading+spin*2.86)
 
 func swivel(foot) -> void:
 	# Rotate on the ball of the planted boot as the inside foot passes.
 	var u := smoothstep(.028,.278,time-contact)
 	var anchor := plants[outside]
-	var ball := Vector3.BACK*.121
+	var ball := Vector3.BACK*BALL
 	var basis := anchor.basis.slerp(Basis(UP,heading+spin*2.42),u)
 	foot.anchor = Transform3D(basis,anchor*ball-basis*ball)
-	foot.flex = .6*smoothstep(.04,.303,time-contact)
-	foot.sole = foot.roll_sole(foot.anchor,foot.flex)
+	foot.flex = .45*smoothstep(.04,.303,time-contact)
+	foot.sole = foot.fold_sole(foot.anchor,foot.flex)
 	foot.push = foot.flex
+	foot.rate = 0.
