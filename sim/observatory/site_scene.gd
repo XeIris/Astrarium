@@ -23,6 +23,8 @@ const GROUNDS := {
 	"antarctic": [0xdfe5ec, 0xe9edf3, 0xe4e9f0, 0x000000, -1.0, 0.0],
 	"steppe": [0x8d836b, 0xa3987d, 0xaca081, 0x9c9076, 900.0, 0.0],
 	"pinewoods": [0x7a6f55, 0x75704f, 0x8f845f, 0x7c805e, 900.0, 0.0],
+	"sertao": [0x9c8a66, 0xa8946c, 0xbfa77c, 0x8a8a52, 900.0, 0.0],
+	"cocoa": [0x5a4a38, 0x6b5842, 0x7d5f42, 0x3f5b2c, 1200.0, 0.0],
 	"tuscany": [0x7d7658, 0x8a8468, 0xa8996b, 0x7a8558, 800.0, 1.0],
 }
 ## For a check: build every structure from SiteFallback.
@@ -310,7 +312,7 @@ func _instance(stage: String) -> Node3D:
 	return node if node != null else SiteFallback.build(stage)
 
 const PIVOTS := ["az", "el", "dome", "shutter", "shutter_l", "shutter_r", "door_l", "door_r", "roof", "roof_l", "roof_r", "ha", "dec",
-	"baade", "clay", "baade_shutter_l", "baade_shutter_r", "clay_shutter_l", "clay_shutter_r"]
+	"baade", "clay", "baade_shutter_l", "baade_shutter_r", "clay_shutter_l", "clay_shutter_r", "mirror"]
 
 # A structure's moving part. Found once: an array of 59 antennas would search its trees every frame.
 static func _pivot(node: Node3D, stage: String, part: String) -> Node3D:
@@ -365,6 +367,15 @@ static func _pose(node: Node3D, stage: String, pose: Dictionary) -> void:
 			var shutter := _pivot(node, stage, "shutter")
 			if shutter != null: shutter.rotation.x = -deg_to_rad(80.0) * ajar
 	if pose.has("el"): _pose_polar(node, stage, float(pose.get("az", 0.0)), float(pose.el))
+
+## A coelostat's mirror: its face halfway between the Sun and the tube, along the model's +z, that it feeds.
+func _coelostat(node: Node3D, stage: String, sun_l: Vector3) -> void:
+	var m := _pivot(node, stage, "mirror")
+	if m == null: return
+	var tube := node.basis.orthonormalized().z
+	var face := (tube + (sun_l if sun_l.y > 0.0 else Vector3(tube.x, 0.6, tube.z))).normalized()
+	var lat := deg_to_rad(float(ObservatorySites.SITES[key].lat))
+	m.basis = node.basis.orthonormalized().inverse() * Basis.looking_at(-face, Vector3(0.0, sin(lat), cos(lat)))
 
 ## An equatorial mount: the same direction as a turn about the pole and a tilt from it. The
 ## model carries the site's latitude in the pivot's parent.
@@ -582,8 +593,10 @@ func _scatter(mesh: Mesh, placed: Array[Transform3D]) -> MultiMeshInstance3D:
 	mi.custom_aabb = AABB(Vector3(-6000, -500, -6000), Vector3(12000, 7000, 12000))
 	return mi
 
-## A trunk and its crown, two surfaces: a fir to the ground, a pine bare to two thirds, an oak.
+## A trunk and its crown, two surfaces: a fir to the ground, a pine bare to two thirds, an oak, a fan palm.
 static func _wood_mesh(kind: String) -> ArrayMesh:
+	if kind == "palm": return _palm_mesh()
+	if kind == "forest": return _forest_mesh()
 	var trunk := SurfaceTool.new()
 	trunk.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var crown := SurfaceTool.new()
@@ -607,6 +620,62 @@ static func _wood_mesh(kind: String) -> ArrayMesh:
 			for i in stands.size():
 				var tall: float = [1.0, 0.82, 0.93, 0.7][i]
 				crown.append_from(c, 0, Transform3D(Basis(Vector3.UP, t[0] + i).scaled(Vector3(1.0, tall, 1.0)), stands[i] + Vector3(0.0, (t[0] + t[2] * 0.5) * tall, 0.0)))
+	return crown.commit(trunk.commit()) as ArrayMesh
+
+## A rainforest tree: a bare bole and a crown of ragged leaf masses, no two sides alike.
+static func _forest_mesh() -> ArrayMesh:
+	var trunk := SurfaceTool.new()
+	trunk.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var stem := CylinderMesh.new()
+	stem.bottom_radius = 0.42; stem.top_radius = 0.2; stem.height = 10.0
+	stem.radial_segments = 6; stem.rings = 0; stem.cap_top = false; stem.cap_bottom = false
+	trunk.append_from(stem, 0, Transform3D(Basis(), Vector3(0.0, 5.0, 0.0)))
+	var crown := SurfaceTool.new()
+	crown.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 58
+	# Leaves as loose flat tufts over the masses: light gets between them, and the outline is broken. The low ones
+	# are the cocoa itself, grown under taller shade trees.
+	for m: Array in [[Vector3(2.4, 2.3, 0.6), 2.5], [Vector3(-1.6, 2.1, 2.0), 2.3], [Vector3(-1.2, 2.5, -2.2), 2.6],
+		[Vector3(0.0, 10.6, 0.0), 3.4], [Vector3(2.7, 9.0, 1.1), 2.5], [Vector3(-2.4, 9.3, -1.5), 2.7], [Vector3(-0.8, 8.2, 2.6), 2.2], [Vector3(1.0, 8.1, -2.7), 2.2]]:
+		for i in 46:
+			var up := rng.randf_range(-0.45, 1.0)
+			var a := rng.randf() * TAU
+			var dir := Vector3(cos(a) * sqrt(1.0 - up * up), up, sin(a) * sqrt(1.0 - up * up))
+			var at: Vector3 = m[0] + dir * float(m[1]) * Vector3(1.0, 0.72, 1.0) * rng.randf_range(0.72, 1.05)
+			var u := dir.cross(Vector3(rng.randf() - 0.5, 1.0, rng.randf() - 0.5)).normalized() * rng.randf_range(0.55, 1.1)
+			var v := (dir.cross(u).normalized() + dir * rng.randf_range(-0.3, 0.5)).normalized() * rng.randf_range(0.5, 1.0)
+			# Shaded as the mass is, darker below.
+			crown.set_normal((dir + Vector3.UP * 0.55).normalized())
+			for q: Vector3 in [at - u, at + v, at + u, at - u, at + u, at - v, at + u, at + v, at - u, at - v, at + u, at - u]: crown.add_vertex(q)
+	return crown.commit(trunk.commit()) as ArrayMesh
+
+static func _palm_mesh() -> ArrayMesh:
+	var trunk := SurfaceTool.new()
+	trunk.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var stem := CylinderMesh.new()
+	stem.bottom_radius = 0.16; stem.top_radius = 0.10; stem.height = 9.0
+	stem.radial_segments = 6; stem.rings = 0; stem.cap_top = false; stem.cap_bottom = false
+	trunk.append_from(stem, 0, Transform3D(Basis(), Vector3(0.0, 4.5, 0.0)))
+	var crown := SurfaceTool.new()
+	crown.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 31
+	# Fans of leaf on stalks, all round: blades from one point, spread in a plane that faces outward.
+	for i in 26:
+		var up := rng.randf_range(-0.55, 0.95)
+		var out := Vector3(cos(i * 2.4), 0.0, sin(i * 2.4))
+		var dir := (out * sqrt(1.0 - up * up) + Vector3.UP * up).normalized()
+		var root := Vector3(0.0, 9.1, 0.0) + dir * 0.75
+		var side := dir.cross(Vector3.UP).normalized()
+		for j in 7:
+			var a := (j - 3) * 0.32
+			var tip := root + (dir * cos(a) + side * sin(a)) * rng.randf_range(0.8, 1.05) + Vector3.DOWN * 0.15
+			var w := (side * cos(a) - dir * sin(a)) * 0.07
+			var tris: Array[Vector3] = [root - w, root + w, tip]
+			crown.set_normal((dir * 0.5 + Vector3.UP * 0.7).normalized())
+			for v: Vector3 in tris: crown.add_vertex(v)
+			for q in range(2, -1, -1): crown.add_vertex(tris[q])
 	return crown.commit(trunk.commit()) as ArrayMesh
 
 ## Stones by the thousand near the view, fewer and larger farther out: [count, largest, m].
@@ -710,6 +779,8 @@ func light(sun_l: Vector3, eye: float, night := 0.0) -> void:
 	_mat.set_shader_parameter("uSunDir", sun_l)
 	_mat.set_shader_parameter("uEye", eye)
 	_lamps.light(sun_l.y)
+	for p: Dictionary in parts:
+		if String(p.stage).begins_with("ecl_"): _coelostat(p.nodes[0], String(p.stage), sun_l)
 	var gm := local.ground_mat
 	for p in ["uHaze", "uDensity", "uScaleH", "uHasAir", "uSkyI"]:
 		_mat.set_shader_parameter(p, gm.get_shader_parameter(p))

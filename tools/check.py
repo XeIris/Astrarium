@@ -186,6 +186,11 @@ CHANGED_RULES = (
       "sim/observatory/imager.gd", "sim/observatory/telescopes.gd", "sim/observatory/earthframe.gd"), ("sl9check-*",)),
     (("sim/events/kilonova/*", "sim/events/gw/*", "sim/observatory/deepsky.gd", "sim/observatory/space_vantage.gd", "sim/observatory/imager.gd",
       "sim/observatory/telescopes.gd", "sim/observatory/transients.gd"), ("kilonovacheck-*",)),
+    (("sim/observatory/solar*.gd", "sim/observatory/eclipse_*.gd", "sim/observatory/lunar*.gd", "sim/observatory/earthframe.gd", "sim/observatory/sites.gd",
+      "sim/planet_elevation.gd", "sim/observatory/planet_disc.gd", "assets/planet-relief/moon.elev", "tools/eclipse_sky_mc.c"), ("eclipsecheck",)),
+    (("sim/events/eclipse1919/*", "sim/events/sn1987a/astro_plate.gd", "sim/observatory/apparent_place.gd", "sim/observatory/solar*.gd", "sim/observatory/eclipse_*.gd",
+      "sim/observatory/lunar*.gd", "sim/observatory/earthframe.gd", "sim/observatory/telescopes.gd", "sim/observatory/sky_conditions.gd", "sim/observatory/sky_field.gd",
+      "sim/brightstars.gd", "assets/sky/*"), ("eclipse1919check-*",)),
     # The Observatory's sky as drawn: the dome it shares with flight and surface, its LUT, and the markers.
     (("shaders/flight/sky_dome.gdshader", "shaders/flight/sky_lut.glsl*", "render/sky_lut_pass.gd",
       "render/pipeline.gd", "sim/marker.gd", "shaders/bodies/marker_point.gdshader", "sim/rocky_visual.gd",
@@ -412,6 +417,9 @@ def checks(suite, godot, output, repeat, export_preset):
             yield script("sl9check", r"^SL9CHECK DONE checks=[1-9]\d* failures=0$", f"part={part}")._replace(name=f"sl9check-{part}")
         for part in ("light,gamma,hunt", "wave", "campaign"):
             yield script("kilonovacheck", r"^KILONOVACHECK DONE checks=[1-9]\d* failures=0$", f"only={part}", timeout=300)._replace(name=f"kilonovacheck-{part.split(',')[0]}")
+        yield script("eclipsecheck", r"^ECLIPSECHECK DONE checks=[1-9]\d* failures=0$")
+        for part in ("model", "weigh", "half", "play"):
+            yield script("eclipse1919check", r"^ECLIPSE1919CHECK DONE checks=[1-9]\d* failures=0$", f"part={part}")._replace(name=f"eclipse1919check-{part}")
         yield script("eventscheck", r"^EVENTSCHECK DONE checks=[1-9]\d* failures=0$", timeout=300)
         yield script("cloudcheck", r"^CLOUDCHECK DONE checks=[1-9]\d* failures=0$")
         yield script("plasmacheck", r"^PLASMACHECK DONE checks=[1-9]\d* failures=0$")

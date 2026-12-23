@@ -1,10 +1,11 @@
 # Cosmic events
 
-Five observed events of the last forty years, each run as an observing campaign on its own
+Six observed events, from 1919 to 2017, each run as an observing campaign on its own
 UTC clock. Title › Cosmic events opens the archive; `mode=events event=<id>` starts one.
 
 | Event | Clock counts from | Instruments | Physics |
 |---|---|---|---|
+| `eclipse1919` | totality at Sobral | a 4-inch lens and two 13-inch astrographics, on glass | [eclipse1919.md](physics/eclipse1919.md) |
 | `sn1987a` | IMB's first neutrino | Kamiokande-II, IMB, Las Campanas astrograph | [sn1987a.md](physics/sn1987a.md) |
 | `sl9` | fragment A's impact | Hubble WFPC2, Galileo SSI | [sl9.md](physics/sl9.md) |
 | `gw150914` | the merger at Earth's centre | LIGO Hanford and Livingston | [gravitational-waves.md](physics/gravitational-waves.md) |

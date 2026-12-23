@@ -87,8 +87,7 @@ func update(local: LocalView, e: SolarEclipse, seen: Dictionary, sky: EclipseSky
 	mat.set_shader_parameter("uMoon", moon)
 	mat.set_shader_parameter("uK", k)
 	mat.set_shader_parameter("uExtent", EXTENT)
-	var pole := EarthFrame.radec_vec(deg_to_rad(POLE[0]), deg_to_rad(POLE[1]))
-	mat.set_shader_parameter("uPole", atan2(pole.dot(axes[1]), pole.dot(axes[0])))
+	mat.set_shader_parameter("uPole", pole_angle(s))
 	# Against the overhead Sun's colour, which is what looks white by day.
 	mat.set_shader_parameter("uThrough", local.sun_extinction * exp(-float((local.sun_mat.get_shader_parameter("uTau") as Vector3).y)))
 	mat.set_shader_parameter("uDisc", DISC)
@@ -134,11 +133,15 @@ func _light(moon: Vector2, k: float, sky: EclipseSky) -> void:
 	from = c / sum if sum > 0.0 else Vector2.ZERO
 
 func _corona(tt: float) -> void:
+	var f := features(tt)
+	for k: String in f: mat.set_shader_parameter(k, f[k])
+
+## What the corona of the eclipse at `tt` is drawn with, as the shader's own uniforms: the same on the sky and on a plate.
+static func features(tt: float) -> Dictionary:
 	var q := quiet(EarthFrame.year_of(tt))
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash(["corona", roundi(tt)])
-	mat.set_shader_parameter("uQuiet", q)
-	mat.set_shader_parameter("uSeed", rng.randf() * 20.0)
+	var seed_ := rng.randf() * 20.0
 	# Few and near the equator on a quiet Sun, many and anywhere on an active one.
 	var rows := PackedVector4Array()
 	var count := roundi(lerpf(12.0, 5.0, q))
@@ -150,7 +153,6 @@ func _corona(tt: float) -> void:
 		var lat := rng.randfn(0.0, lerpf(0.75, 0.22, q))
 		lat = clampf(lat, -1.45, 1.45)
 		rows.append(Vector4(side * (PI * 0.5 - lat), rng.randf_range(0.16, 0.34) * lerpf(0.85, 1.5, q), rng.randf_range(0.5, 1.15), rng.randf_range(-1.0, 1.0)))
-	mat.set_shader_parameter("uStreamer", rows)
 	var prom := PackedVector4Array()
 	for i in 6:
 		var on := i < roundi(lerpf(5.0, 2.0, q))
@@ -160,4 +162,25 @@ func _corona(tt: float) -> void:
 	# The great prominence of 1919 May 29, which both expeditions photographed and which was seen to
 	# erupt a few hours later (Pettit 1919). Its place on the limb, size and shape here are guesses.
 	if absf(tt - 2422108.05) < 1.0: prom[0] = Vector4(PI * 0.5 + 0.35, 0.20, 0.17, 2.0)
-	mat.set_shader_parameter("uProminence", prom)
+	return {"uQuiet": q, "uSeed": seed_, "uStreamer": rows, "uProminence": prom}
+
+## The Sun's north pole on the sky towards `s`: its position angle, rad.
+static func pole_angle(s: DVec3) -> float:
+	var axes := LunarLimb.sky_axes(s)
+	var pole := EarthFrame.radec_vec(deg_to_rad(POLE[0]), deg_to_rad(POLE[1]))
+	return atan2(pole.dot(axes[1]), pole.dot(axes[0]))
+
+## The shader's corona() without its fine rays: brightness over the disc's centre at `r` Sun radii, position angle `a`.
+static func corona(f: Dictionary, r: float, a: float, pole: float) -> float:
+	var lat := asin(clampf(cos(a - pole), -1.0, 1.0))
+	var flat_ := lerpf(0.04, 0.30, float(f.uQuiet)) * smoothstep(1.0, 2.0, r)
+	var s := r * (1.0 + flat_ * sin(lat) * sin(lat) / (1.0 - flat_))
+	var k := 1.425 * pow(s, -7.0) + 2.565 * pow(s, -17.0)
+	var pull := 0.0
+	for h: Vector4 in f.uStreamer:
+		if h.z <= 0.0: continue
+		var w := h.y * (0.28 + 0.72 * exp(-1.5 * (r - 1.0)))
+		var d := wrapf(a - pole - h.x - h.w * (r - 1.0) * 0.12, -PI, PI) / w
+		pull += h.z * exp(-d * d)
+	k *= lerpf(1.0, 0.30 + 1.15 * pull, smoothstep(1.0, 1.7, r)) * (1.0 + 1.6 * pull * smoothstep(1.6, 3.5, r))
+	return (k + 0.0532 * pow(s, -2.5)) * 1.0e-6

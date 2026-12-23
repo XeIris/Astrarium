@@ -14,15 +14,13 @@ const INSTRUMENTS := {
 }
 const ORDER := ["lco_plate"]
 const PX := 256
-## B − V of the planets, to put their V on a blue plate (Mallama et al. 2017).
-const PLANET_BV := {"Mercury": 0.97, "Venus": 0.81, "Mars": 1.43, "Jupiter": 0.87, "Saturn": 1.04, "Uranus": 0.56, "Neptune": 0.41}
 
 static func request(desk: ObservatoryInstruments, _status: Dictionary, seed: int) -> Variant:
 	var c: DVec3 = desk.target_dir()
 	var bodies := []
 	for b: Dictionary in desk._bodies(c, {"kind": "plate", "pixel": 160.0 / desk.binning()}):
 		if b.name == "Moon": return "The Moon is on the plate and would blacken all of it."
-		if PLANET_BV.has(b.name) and b.has("v"): bodies.append({"name": b.name, "dir": b.dir, "b": float(b.v) + float(PLANET_BV[b.name])})
+		if BodyColour.BV.has(b.name) and b.has("v"): bodies.append({"name": b.name, "dir": b.dir, "b": float(b.v) + float(BodyColour.BV[b.name])})
 	AstroPlate.prepare()
 	return {"dir": c, "target": String(desk.target.name), "jd": desk.obs.civil(), "exposure": desk.exposure, "seed": seed,
 		"px": float(desk.row().pixel) * desk.binning(), "bodies": bodies, "stamp": "%s UTC" % TimeScales.stamp(desk.obs.civil()), "name": desk.row().name}

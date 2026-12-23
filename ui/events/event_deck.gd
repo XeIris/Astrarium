@@ -363,9 +363,11 @@ func _draw_labels() -> void:
 		var s := Vector2((p.x / (-p.z * tn * size.x / size.y) + 1.0) * 0.5 * size.x, (1.0 - p.y / (-p.z * tn)) * 0.5 * size.y)
 		if s.x < left.position.x + LEFT_W + 8.0 or s.x > right.position.x - 8.0 or s.y < TOP_H + 10.0 or s.y > size.y - FOOT_H - 10.0: continue
 		var col := Color(l.get("col", HudTheme.ACCENT_2), 0.95)
-		labels.draw_line(s + Vector2(5, -5), s + Vector2(20, -20), Color(col, 0.5), 1.0, true)
+		var side: Vector2 = l.get("side", Vector2(1, -1))
+		labels.draw_line(s + side * 5.0, s + side * 20.0, Color(col, 0.5), 1.0, true)
 		for part: Array in [[String(l.text), -20.0, n, col], [String(l.get("sub", "")), -7.0, n - 1, Color(1, 1, 1, 0.7)]]:
 			if part[0] == "": continue
 			# Outlined, since a source can be brighter than its label.
-			labels.draw_string_outline(f, s + Vector2(24, part[1]), part[0], HORIZONTAL_ALIGNMENT_LEFT, -1, part[2], 4, Color(0, 0, 0, 0.75))
-			labels.draw_string(f, s + Vector2(24, part[1]), part[0], HORIZONTAL_ALIGNMENT_LEFT, -1, part[2], part[3])
+			var at := s + Vector2(24.0 if side.x > 0.0 else -24.0 - f.get_string_size(part[0], HORIZONTAL_ALIGNMENT_LEFT, -1, part[2]).x, part[1] + (0.0 if side.y < 0.0 else 38.0))
+			labels.draw_string_outline(f, at, part[0], HORIZONTAL_ALIGNMENT_LEFT, -1, part[2], 4, Color(0, 0, 0, 0.75))
+			labels.draw_string(f, at, part[0], HORIZONTAL_ALIGNMENT_LEFT, -1, part[2], part[3])

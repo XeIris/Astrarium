@@ -138,7 +138,8 @@ func event(id: String) -> void:
 
 ## What to set going first, then a stretch and a step of it, seconds.
 const PACE := {"sn1987a": ["", 0.0, 40000.0, 25.0], "sl9": ["suggest", -1300.0, 2700.0, 2.0], "gw150914": ["", -600.0, 1200.0, 1.0],
-	"m87": ["call:go", 0.0, 30000.0, 15.0], "gw170817": ["", -60.0, 45000.0, 25.0]}
+	"m87": ["call:go", 0.0, 30000.0, 15.0], "gw170817": ["", -60.0, 45000.0, 25.0],
+	"eclipse1919": ["", -200.0, 9000.0, 5.0]}
 
 ## A stretch lived through at a playing pace leaves the same record as a jump over it.
 func pace(id: String) -> void:

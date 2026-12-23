@@ -397,6 +397,7 @@ func attach_visual(b: Body) -> void:
 		# bloom; reflectors only need to be seen.
 		"gain": gain,
 	})
+	b.marker.bv = float(BodyColour.BV.get(b.name, NAN))
 	pipe.world_root.add_child(b.marker.mesh)
 
 func detach_visual(b: Body) -> void:
@@ -2680,7 +2681,7 @@ func _observatory_cli() -> Dictionary:
 	if _cmd.has("site"): o.site = String(_cmd.site)
 	if _cmd.has("eclipse"): o.eclipse = String(_cmd.eclipse)
 	o.solar_filter = _cmd.get("solarfilter", "0") == "1"
-	if _cmd.has("place"): o.place = Array(String(_cmd.place).split_floats(","))
+	if _cmd.has("latlon"): o.latlon = Array(String(_cmd.latlon).split_floats(","))
 	if _cmd.has("rate"): o.rate = String(_cmd.rate)
 	if _cmd.has("date"): o.date = String(_cmd.date)
 	if _cmd.has("view"): o.view = String(_cmd.view).split(",", false)

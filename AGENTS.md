@@ -317,9 +317,10 @@ frozen numeric reference must be explained, never hidden by wider tolerances.
   moving parts (`SiteRelief`, `Facilities`, `SiteScene`): `tools/sitereliefcheck.gd`; how the mode meets the
   stage: `tools/observatorystagecheck.gd`; a telescope's frames: `tools/imagingcheck.gd`;
   how the sky looks: `tools/observatorylookcheck.tscn`
+- solar eclipses: where the shadow falls, the light it leaves, the Moon's edge, the finder: `tools/eclipsecheck.gd`
 - Cosmic events, their clock, deck or archive: `tools/eventscheck.gd`, and each event's own check
   for what it measures (`tools/sn1987acheck.gd`, `tools/vlbicheck.gd`, `tools/gwcheck.gd`,
-  `tools/kilonovacheck.gd`, and `tools/sl9check.gd`, which also
+  `tools/kilonovacheck.gd`, `tools/eclipse1919check.gd`, and `tools/sl9check.gd`, which also
   holds the space observatories' orbits, `SpaceVantage`, and Jupiter as a telescope sees it, `JupiterDisc`)
 - the galactic scene (`sim/galaxy/`): `tools/galaxycheck.gd` for its physics,
   `tools/galaxylookcheck.tscn` for how it draws; encounters and the live tree

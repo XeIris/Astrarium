@@ -18,6 +18,8 @@ const SITES := {
 	"hanford": {"sky_v": 20.9, "k_v": 0.22, "seeing": 2.0, "glow": 14.0},
 	"livingston": {"sky_v": 20.3, "k_v": 0.3, "seeing": 2.0, "glow": 15.0},
 	"cascina": {"sky_v": 19.9, "k_v": 0.3, "seeing": 2.0, "glow": 17.0},
+	"sobral": {"sky_v": 21.8, "k_v": 0.25, "seeing": 1.8, "glow": 12.0},
+	"principe": {"sky_v": 21.8, "k_v": 0.28, "seeing": 1.8, "glow": 12.0},
 	"custom": {"sky_v": 21.0, "k_v": 0.2, "seeing": 1.0},
 }
 

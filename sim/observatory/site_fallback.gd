@@ -13,6 +13,7 @@ const HEIGHTS := {"lovell": 89.0, "mark2": 37.0, "keck": 30.5, "keck_hall": 6.0,
 	"sma": 8.6, "sma_hangar": 14.0, "lmt": 51.6, "smt": 22.8, "spt": 21.4,
 	"lco_astrograph": 3.8, "lco_swope": 11.9, "lco_dupont": 20.7, "lco_magellan": 20.7,
 	"ligo_corner": 13.9, "ligo_arm": 3.0, "ligo_mid": 11.4, "ligo_end": 11.4, "virgo_corner": 18.1, "virgo_arm": 5.8, "virgo_end": 14.6,
+	"ecl_astrograph": 2.9, "ecl_four": 2.5, "ecl_table": 1.0, "ecl_grandstand": 6.3, "ecl_roca": 9.0,
 	"vatt": 14.0, "lbt": 48.0, "icecube_lab": 11.5, "pole_station": 10.7}
 ## Shown as blocks always: neighbours that are named but not modelled. Sizes by eye.
 const PLAIN := ["vatt", "lbt", "icecube_lab", "pole_station"]
@@ -154,6 +155,16 @@ static func build(stage: String) -> Node3D:
 			var roof := _pivot(root, "door_lco_astrograph_roof")
 			_box(roof, Vector3(6.3, 1.5, 6.6), 2.3, WHITE)
 			_polar(root, stage, 1.6, 0.18, 1.9)
+		"ecl_astrograph", "ecl_four":
+			var big := stage == "ecl_astrograph"
+			_box(root, Vector3(0.6, 0.75, 0.6), 0.0, Color(0.6, 0.35, 0.25))
+			var m := _pivot(root, "door_%s_mirror" % stage, 1.15)
+			_box(m, Vector3(0.45, 0.45, 0.05) if big else Vector3(0.24, 0.24, 0.05), -0.22 if big else -0.12, GREY)
+			_box(root, Vector3(0.4, 0.4, 3.5) if big else Vector3(0.3, 0.3, 5.8), 0.95 if big else 1.0, GREY, 0.0, 3.1 if big else 3.95)
+			_box(root, Vector3(2.5, HEIGHTS[stage], 3.0) if big else Vector3(2.0, HEIGHTS[stage], 2.3), 0.0, Color(0.82, 0.78, 0.68), 0.0, 5.1 if big else 7.3)
+		"ecl_table": _box(root, Vector3(1.2, HEIGHTS[stage], 0.65), 0.0, Color(0.6, 0.45, 0.3))
+		"ecl_grandstand": _box(root, Vector3(18.0, HEIGHTS[stage], 5.4), 0.0, WHITE)
+		"ecl_roca": _box(root, Vector3(21.0, HEIGHTS[stage], 9.0), 0.0, WHITE)
 		"lco_swope", "lco_dupont":
 			var r: float = {"lco_swope": 5.4, "lco_dupont": 10.5}[stage]
 			var foot: float = HEIGHTS[stage] - r

@@ -91,6 +91,8 @@ var eclipse: SolarEclipse = null
 var shadow := EclipseSky.new()
 var covered := EclipseView.new()
 var guide := EclipseGuide.new(self)
+## The cloud over the site, when an event says what the weather was.
+var veil := CloudVeil.new()
 ## A black-glass filter over the view: the Sun's disc is about white through it and nothing else shows.
 var solar_filter := false
 var _place := {}
@@ -126,7 +128,7 @@ func enter(opts: Dictionary = {}) -> void:
 	if site_scene == null: site_scene = SiteScene.new(stage.flight.local)
 	stage.flight.local.root.visible = true
 	set_site(String(opts.get("site", site_key)))
-	var at: Array = opts.get("place", [])
+	var at: Array = opts.get("latlon", [])
 	if at.size() >= 2: set_custom(at[0], at[1], at[2] if at.size() > 2 else 0.0)
 	set_civil(float(opts.jd) if opts.get("jd") != null else now_jd())
 	if opts.has("date") and not set_date_text(String(opts.date)):
@@ -181,6 +183,7 @@ func leave() -> void:
 	shadow.clear()
 	covered.hide(stage.flight.local)
 	covered.dispose()
+	veil.dispose()
 	var sun_b: Body = stage.state.body_named("Sun")
 	if sun_b != null and sun_b.viz != null: sun_b.viz.group.visible = true
 	stage.flight.local.daylight = 1.0
@@ -561,6 +564,8 @@ func _drive_craft(dt: float) -> void:
 	local.apply_origin(_local_basis)
 	shadow.clear()
 	covered.hide(local)
+	veil.clear()
+	veil.update(local, Vector3.UP, 1.0, 1.0)
 	if sun_b.viz != null: sun_b.viz.group.visible = true
 	local.daylight = 1.0
 	local.sky_mat.set_shader_parameter("uEclipse", 0.0)
@@ -632,6 +637,7 @@ func _drive_local(dt: float) -> void:
 	else: covered.hide(local)
 	sun_local = fr.sun_local
 	_light_site(local)
+	veil.update(local, sun_local, local.daylight, shadow.zenith)
 	shadow.apply(local.sky_mat)
 	site_scene.season(civil())
 	site_scene.animate(dt)
@@ -673,7 +679,8 @@ func _drive_local(dt: float) -> void:
 ## exposure the sky is seen under, so the site stays with its sky through twilight, and goes on
 ## to read as black: a building is no vehicle to keep track of.
 func _light_site(local: LocalView) -> void:
-	var left := Vector3(shadow.left.r, shadow.left.g, shadow.left.b)
+	var left := Vector3(shadow.left.r, shadow.left.g, shadow.left.b) * exp(-veil.depth)
+	if veil.depth > 0.0: local.flare_mat.set_shader_parameter("uSunRGB", local.flare_mat.get_shader_parameter("uSunRGB") * exp(-veil.depth))
 	var c := SkyConditions.sunlight(local.sun_extinction * left, sky_exposure)
 	var base := local.sun_tint.srgb_to_linear()
 	if shadow.on:

@@ -7,7 +7,8 @@ extends RefCounted
 ## [date, what the list calls it, latitude, longitude, height (m)] or [date, name, site key]. Those at a site
 ## are the eclipses total there from 1919 to 2126, found by trying every new moon.
 const PLACES := {
-	"principe": ["1919-05-29", "1919 · Príncipe, where Eddington went", 1.6667, 7.3833, 152.0],
+	"principe": ["1919-05-29", "1919 · Príncipe, where Eddington went", "principe"],
+	"sobral": ["1919-05-29", "1919 · Sobral, where Crommelin went", "sobral"],
 	"wallal": ["1922-09-21", "1922 · Wallal, Australia", -19.78, 120.64, 10.0],
 	"cascina": ["1961-02-15", "1961 · Cascina, Tuscany", "cascina"],
 	"hanford": ["1979-02-26", "1979 · Hanford, Washington", "hanford"],

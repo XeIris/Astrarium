@@ -1,9 +1,13 @@
 extends SceneTree
 
-# Solar eclipses (sim/observatory/solar_eclipse.gd) against NASA's catalogue and the timings observers
-# published, headless. docs/physics/eclipses.md.
+# Solar eclipses (sim/observatory/solar_eclipse.gd, docs/physics/eclipses.md):
+#   Godot --headless --path . --script res://tools/eclipsecheck.gd [-- verbose=1]
+# Dates, durations and places against NASA's catalogue, contacts against the 1919 paper, the light the Moon leaves
+# and the sky it darkens, the Moon's edge, and the places the finder offers.
 
-var fails := 0
+var checks := 0
+var failures := 0
+var verbose := OS.get_cmdline_user_args().has("verbose=1")
 
 # NASA, Five Millennium Catalog of Solar Eclipses (Espenak & Meeus; eclipse.gsfc.nasa.gov/SEcat5):
 # date, TD of greatest eclipse, type, gamma, magnitude, latitude and longitude, the Sun's altitude, path width (km), duration (s).
@@ -39,15 +43,26 @@ const CATALOGUE := [
 ]
 
 func check(ok: bool, what: String) -> void:
+	checks += 1
 	if ok: return
-	fails += 1
+	failures += 1
 	printerr("ECLIPSECHECK FAIL " + what)
+
+func near(a: float, b: float, tol: float, what: String) -> void:
+	check(absf(a - b) <= tol, "%s: %s against %s ± %s" % [what, snappedf(a, 0.00001), b, tol])
+
+func say(what: String) -> void:
+	if verbose: print("    " + what)
 
 func _initialize() -> void:
 	catalogue()
-	places()
-	print("ECLIPSECHECK %s" % ("PASS" if fails == 0 else "%d FAILED" % fails))
-	quit(1 if fails else 0)
+	contacts()
+	finder()
+	cover()
+	sky()
+	limb()
+	print("ECLIPSECHECK DONE checks=%d failures=%d" % [checks, failures])
+	quit(0 if failures == 0 else 1)
 
 static func jd(date: String, time: String) -> float:
 	var d := date.split("-")
@@ -75,21 +90,100 @@ func catalogue() -> void:
 		worst.d = maxf(worst.d, absf(dur - float(r[9])))
 		var off := maxf(absf(float(c.lat) - float(r[5])), absf(wrapf(float(c.lon) - float(r[6]), -180.0, 180.0)) * cos(deg_to_rad(c.lat)))
 		worst.p = maxf(worst.p, off)
-		print("ECLIPSECHECK %s %s %+.1f s, gamma %+.4f (%+.4f), %.1f° %.1f°, alt %.0f° (%d°), %.4f (%.4f), %.1f s (%d s)" % [
+		say("%s %s %+.1f s, gamma %+.4f (%+.4f), %.1f° %.1f°, alt %.0f° (%d°), %.4f (%.4f), %.1f s (%d s)" % [
 			r[0], e.kind, dt, e.gamma, r[3], c.lat, c.lon, c.alt, r[7], l.mag, r[4], dur, r[9]])
-	print("ECLIPSECHECK against NASA: rms %.1f s; worst %s" % [sqrt(sq / CATALOGUE.size()), worst])
+	print("    against NASA: rms %.1f s; worst %s" % [sqrt(sq / CATALOGUE.size()), worst])
+	# The catalogue's own Moon and Sun are an older theory's, and it prints whole degrees.
+	check(sqrt(sq / CATALOGUE.size()) < 10.0 and worst.t < 20.0, "greatest eclipse to a few seconds")
+	check(worst.d < 1.0, "the longest totality to a second: %.2f" % worst.d)
+	check(worst.g < 0.0012 and worst.m < 0.0008, "gamma and magnitude: %.5f, %.5f" % [worst.g, worst.m])
+	check(worst.p < 1.0, "the place of greatest eclipse to the degree printed: %.2f" % worst.p)
 
-# Contacts at places: [name, date, lat, lon, h, c2, c3 (UT), what they are].
-const PLACES := [
-	["Principe 1919", "1919-05-29", 1.0 + 40.0 / 60.0, (29.0 * 60.0 + 32.0) / 240.0, 152.0, "14:13:05", "14:18:07"],
-	["Sobral 1919", "1919-05-29", -(3.0 + 41.0 / 60.0 + 33.0 / 3600.0), -(2.0 * 3600.0 + 41.0 * 60.0 + 25.0) / 240.0, 70.0, "11:58:18", ""],
-	["Mauna Kea 1991", "1991-07-11", 19.8264, -155.4744, 4145.0, "", ""],
-	["Las Campanas 2019", "2019-07-02", -29.0120, -70.7002, 2282.0, "", ""],
-]
+## Dyson, Eddington & Davidson 1920: totality from 14:13:05 to 14:18:07 on Príncipe (calculated then), and from 11:58:18
+## for 5 m 13 s at Sobral (by the chronometer).
+func contacts() -> void:
+	for r: Array in [["principe", 14 * 3600 + 13 * 60 + 5, 302.0], ["sobral", 11 * 3600 + 58 * 60 + 18, 313.0]]:
+		var p: Dictionary = ObservatorySites.SITES[r[0]]
+		var l := SolarEclipse.at_new_moon(jd("1919-05-29", "12:00:00")).local(p.lat, p.lon, p.h)
+		near(fposmod(EarthFrame.civil_of_tt(l.c2) + 0.5, 1.0) * 86400.0, r[1], 15.0, "%s 1919, totality begins" % r[0])
+		near((float(l.c3) - float(l.c2)) * 86400.0, r[2], 2.5, "%s 1919, its length" % r[0])
 
-func places() -> void:
-	for r: Array in PLACES:
-		var e := SolarEclipse.at_new_moon(jd(r[1], "12:00:00"))
-		var l := e.local(r[2], r[3], r[4])
-		var at := func(t: float) -> String: return "—" if is_nan(t) else TimeScales.stamp(EarthFrame.civil_of_tt(t))
-		print("ECLIPSECHECK %s: %s mag %.4f alt %.1f° c1 %s c2 %s (%s) max %s c3 %s (%s) c4 %s, %.1f s" % [r[0], l.kind, l.mag, l.alt, at.call(l.c1), at.call(l.c2), r[5], at.call(l.max), at.call(l.c3), r[6], at.call(l.c4), (float(l.c3) - float(l.c2)) * 86400.0])
+## Every place the finder offers is in the shadow on its date, with the Sun up; and the search goes on from each to the next.
+func finder() -> void:
+	for key: String in EclipseGuide.PLACES:
+		var r: Array = EclipseGuide.PLACES[key]
+		var at := [r[2], r[3], r[4]] if r[2] is float else [ObservatorySites.SITES[r[2]].lat, ObservatorySites.SITES[r[2]].lon, ObservatorySites.SITES[r[2]].h]
+		var e := SolarEclipse.at_new_moon(jd(r[0], "12:00:00"))
+		var l := e.local(at[0], at[1], at[2])
+		check(l.kind == "total" and l.alt > 0.0 and String(r[1]).begins_with(String(r[0]).left(4)), "%s is total: %s at %.0f°" % [r[1], l.kind, l.alt])
+		say("%s: %.0f s, Sun at %.0f°" % [r[1], (float(l.c3) - float(l.c2)) * 86400.0, l.alt])
+	# The seven eclipses of any kind from 2026 to 2028, NASA's list.
+	var got := []
+	var t := jd("2026-01-01", "00:00:00")
+	for i in 7:
+		var e := SolarEclipse.find(t, 1)
+		got.append("%s %s" % [TimeScales.stamp(EarthFrame.civil_of_tt(e.tt)).left(10), e.kind])
+		t = e.tt + 1.0
+	check(got == ["2026-02-17 annular", "2026-08-12 total", "2027-02-06 annular", "2027-08-02 total", "2028-01-26 annular", "2028-07-22 total", "2029-01-14 partial"], "seven in a row: %s" % [got])
+	check(TimeScales.stamp(EarthFrame.civil_of_tt(SolarEclipse.find(t - 20.0, -1).tt)).left(10) == "2028-07-22", "and back again")
+
+## The light left, against the overlap of two circles where the Sun has no limb darkening, and its own limits.
+func cover() -> void:
+	var flat := [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+	for r: Array in [[1.03, 0.5], [1.03, 1.0], [0.96, 1.5], [1.0, 0.2]]:
+		var k: float = r[0]
+		var x: float = r[1]
+		var a := k * k * acos((x * x + k * k - 1.0) / (2.0 * x * k)) + acos((x * x + 1.0 - k * k) / (2.0 * x)) \
+			- 0.5 * sqrt((-x + k + 1.0) * (x + k - 1.0) * (x - k + 1.0) * (x + k + 1.0))
+		near(EclipseSky.uncovered(k, x, flat, 4000).g, 1.0 - a / PI, 2e-4, "two circles, k %.2f at %.1f" % [k, x])
+	var ld := EclipseSky.coefficients()
+	near(EclipseSky.uncovered(1.03, 0.02, ld).g, 0.0, 1e-9, "nothing in totality")
+	near(EclipseSky.uncovered(1.03, 2.1, ld).g, 1.0, 1e-9, "all of it clear of the Moon")
+	near(EclipseSky.uncovered(0.95, 0.0, flat, 4000).g, 1.0 - 0.95 * 0.95, 2e-4, "the ring of an annular one")
+	var thin := EclipseSky.uncovered(1.03, 0.1, ld, 4000)
+	check(thin.r > thin.g and thin.g > thin.b and thin.b > 0.0, "the last crescent is the limb's red")
+
+## The zenith in mid-totality against tools/eclipse_sky_mc.c (400 000 photons a direction): [Sun's altitude, the umbra's radius, m, share
+## of the day's green light].
+const MONTE_CARLO := [[44.0, 112e3, 2.20e-4], [44.0, 60e3, 5.00e-4], [44.0, 30e3, 8.18e-4], [14.0, 72e3, 3.83e-4], [70.0, 112e3, 2.28e-4]]
+
+func sky() -> void:
+	for r: Array in MONTE_CARLO:
+		var s := EclipseSky.new()
+		var up := deg_to_rad(r[0])
+		var to_sun := DVec3.new(0.0, sin(up), cos(up))
+		s.update(to_sun.scaled(1.496e11), _moon(to_sun, r[1]))
+		check(s.on and s.left.g == 0.0, "the eye is in the shadow")
+		check(s.zenith / float(r[2]) > 0.65 and s.zenith / float(r[2]) < 1.55, "the zenith under a shadow of %d km at %d°: %.6f against %.6f" % [r[1] / 1e3, r[0], s.zenith, r[2]])
+		say("sun %d°, umbra %d km: zenith %.6f, Monte Carlo %.6f" % [r[0], r[1] / 1e3, s.zenith, r[2]])
+	var away := EclipseSky.new()
+	away.update(DVec3.new(0.0, 1.496e11, 0.0), DVec3.new(3.8e8, 1.0e7, 0.0))
+	check(not away.on and away.zenith == 1.0 and away.left == Color(1, 1, 1), "no eclipse, no shadow")
+
+## The Moon dead centre, as far off as gives the shadow that radius at the eye.
+static func _moon(to_sun: DVec3, umbra: float) -> DVec3:
+	var rs := asin(SolarEclipse.SUN_M / 1.496e11)
+	return to_sun.scaled((SolarEclipse.MOON_M - umbra) / rs)
+
+## The Moon's edge: heights of the right size, the same each time (its workers share one array), and not a circle.
+func limb() -> void:
+	var p: Dictionary = ObservatorySites.SITES.principe
+	var e := SolarEclipse.at_new_moon(jd("1919-05-29", "12:00:00"))
+	var l := e.local(p.lat, p.lon, p.h)
+	var m: DVec3 = e.seen(e.place(p.lat, p.lon, p.h), l.max).moon
+	var a := LunarLimb.seen(m, l.max)
+	if PlanetElevation.of("Moon") == null:
+		check(false, "the Moon's measured heights are in the project")
+		return
+	for i in 3: check(LunarLimb.seen(m, l.max).edge == a.edge, "the same edge again")
+	var lo := INF
+	var hi := -INF
+	var sum := 0.0
+	for x: float in a.edge:
+		lo = minf(lo, x)
+		hi = maxf(hi, x)
+		sum += x / a.edge.size()
+	say("limb: %.2f″ to %.2f″, mean %.2f″" % [lo * 1000.0, hi * 1000.0, sum * 1000.0])
+	# Watts' charts of the whole edge run from about −3″ to +3″ on a radius of 940″.
+	check(lo > -0.004 and lo < -0.0006 and hi < 0.004 and hi > 0.0006, "valleys and mountains of a second or two of arc: %.5f to %.5f" % [lo, hi])
+	near(sum, 0.0, 0.0008, "about the mean circle")

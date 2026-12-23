@@ -3,6 +3,8 @@ extends Node
 # Frames of eclipses, several in one run and without the HUD:
 #   Godot --path . --resolution 1280x800 res://tools/eclipseshots.tscn -- shots=/abs/dir [set=1919|sky|beads]
 #         ["list=name;date;lat,lon,h or site;fov;Sun or az,alt|…"]
+# or states of the 1919 event with its panels, one after another in one campaign:
+#   … -- shots=/abs/dir seed=7 "event=name;view;act:arg,act:arg;frames|…"
 # A shot's date is UT. The stage is stepped, not waited for, so a frame does not depend on the machine.
 
 const SETS := {
@@ -22,16 +24,19 @@ func _ready() -> void:
 	stage = load("res://main.tscn").instantiate()
 	add_child(stage)
 	for i in 4: await get_tree().process_frame
+	var arg := {}
+	for a in OS.get_cmdline_user_args():
+		var kv := a.split("=", true, 1)
+		if kv.size() == 2: arg[kv[0]] = kv[1]
+	if arg.has("event"):
+		await _event(arg)
+		return
 	stage._start("observatory")
 	stage.observatory.observe()
 	stage.hud.visible = false
 	var o: Observatory = stage.observatory
 	o.overlay.visible = false
 	o.set_rate("pause")
-	var arg := {}
-	for a in OS.get_cmdline_user_args():
-		var kv := a.split("=", true, 1)
-		if kv.size() == 2: arg[kv[0]] = kv[1]
 	var list: Array = SETS.get(String(arg.get("set", "beads")), [])
 	if arg.has("list"): list = Array(String(arg.list).split("|", false)).map(func(l: String) -> Array: return Array(l.split(";")))
 	for s: Array in list:
@@ -58,6 +63,24 @@ func _ready() -> void:
 		while got.is_empty(): await get_tree().process_frame
 		var path := "%s/%s.png" % [arg.get("shots", "/tmp"), s[0]]
 		(got[0] as Image).save_png(path)
+		print("ECLIPSESHOTS %s" % path)
+	get_tree().quit()
+
+func _event(arg: Dictionary) -> void:
+	stage._start("events")
+	var ev: CosmicEvents = stage.events
+	ev.start("eclipse1919", {"seed": arg.get("seed", "7"), "rate": "1"})
+	for row: String in String(arg.event).split("|", false):
+		var s := row.split(";")
+		for a: String in s[2].split(",", false):
+			if not ev.run.act(a.get_slice(":", 0), a.substr(a.find(":") + 1) if a.contains(":") else ""): push_error("eclipseshots: cannot do %s" % a)
+		ev.set_view(s[1])
+		ev.deck.mount_console()
+		_step(int(s[3]) if s.size() > 3 else 30)
+		for i in 20: await get_tree().process_frame
+		await RenderingServer.frame_post_draw
+		var path := "%s/%s.png" % [arg.get("shots", "/tmp"), s[0]]
+		get_viewport().get_texture().get_image().save_png(path)
 		print("ECLIPSESHOTS %s" % path)
 	get_tree().quit()
 
