@@ -13,7 +13,7 @@ const EVENTS := {
 		"title": "The eclipse that weighed light", "year": "1919", "date": "29 May 1919", "where": "Sobral, Brazil, and the island of Príncipe",
 		"epoch": [1919, 5, 29], "epoch_s": 43097.0, "zero": " from totality at Sobral",
 		"run": "res://sim/events/eclipse1919/eclipse1919_run.gd", "doc": "docs/physics/eclipse1919.md",
-		"kind": "Total solar eclipse", "with": "Three cameras at two camps, and a microscope",
+		"kind": "Total solar eclipse", "with": "three cameras at two camps, and a microscope",
 		"blurb": "Einstein said the Sun bends starlight by 1.75 arcseconds at its edge; Newton's law would give half. For five minutes the Moon hides the Sun in front of the Hyades. Photograph the stars beside it through the cloud, measure them against plates of the bare sky, and decide.",
 	},
 	"sn1987a": {

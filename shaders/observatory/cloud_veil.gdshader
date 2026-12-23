@@ -12,11 +12,7 @@ uniform vec3 uGlow = vec3(0.0);   // what the ring of day round the shadow adds 
 uniform float uSilver = 1.0;      // light thrown forward round the Sun
 
 varying vec3 vDir;
-
-void vertex() {
-	vDir = VERTEX;
-	POSITION = PROJECTION_MATRIX * (VIEW_MATRIX * vec4(VERTEX * 2.0e6, 1.0));
-}
+varying flat float vThere;   // the pattern before the Sun, the same for every pixel
 
 float h(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float n2(vec2 p) {
@@ -32,13 +28,18 @@ float fbm(vec2 p) {
 // The layer is flat, a kilometre and a half up; `d` meets it here, in units of 600 m.
 vec2 on_layer(vec3 d) { return d.xz / max(d.y + 0.03, 0.03) * 2.5; }
 
+void vertex() {
+	vDir = VERTEX;
+	vThere = fbm(on_layer(uSunDir) + uDrift);
+	POSITION = PROJECTION_MATRIX * (VIEW_MATRIX * vec4(VERTEX * 2.0e6, 1.0));
+}
+
 void fragment() {
 	vec3 d = normalize(vDir);
 	if (d.y < -0.02) discard;
 	float here = fbm(on_layer(d) + uDrift);
-	float there = fbm(on_layer(uSunDir) + uDrift);
 	// Gaps and banks round what lies before the Sun.
-	float tau = max(uTau + uMean * 4.5 * (here - there), 0.0);
+	float tau = max(uTau + uMean * 4.5 * (here - vThere), 0.0);
 	// A slant look goes through more of it.
 	tau *= 1.0 / max(d.y, 0.12) * max(uSunDir.y, 0.12);
 	float cover = 1.0 - exp(-tau);

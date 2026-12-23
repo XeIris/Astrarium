@@ -94,7 +94,7 @@ def hut(k, z0, z1, half, eave, ridge, hole):
             sag = lambda z: 0.035 * abs(math.sin(TAU * (z - z0) / (z1 - z0)))
             x0, x1 = s * (half + 0.045 - sag(a)), s * (half + 0.045 - sag(b))
             k.plate([(x0, 0.03, a), (x1, 0.03, b), (x1, eave + 0.03, b), (x0, eave + 0.03, a)], 0.012, 'canvas')
-            y = lambda z, u: eave + (ridge - eave) * u + 0.05 - 0.05 * abs(math.sin(TAU * (z - z0) / (z1 - z0))) * math.sin(math.pi * u)
+            y = lambda z, u: eave + (ridge - eave) * u + 0.09 - 0.045 * abs(math.sin(TAU * (z - z0) / (z1 - z0))) * math.sin(math.pi * u)
             for j in range(3):
                 u, v = j / 3, (j + 1) / 3
                 e = half + 0.12
