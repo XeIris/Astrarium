@@ -3,6 +3,8 @@
 shader_type spatial;
 render_mode unshaded, blend_premul_alpha, depth_draw_never, cull_disabled, fog_disabled;
 
+#include "res://shaders/common/temp_pass.gdshaderinc"
+
 uniform float uSize = 9.0;
 uniform float uMoon = 0.0;   // the Moon's radius over the Sun's; 0 leaves the Sun bare
 uniform float uGain = 1.0;   // the corona's exposure
@@ -34,6 +36,13 @@ void fragment() {
 	float k = (0.0532 * pow(o, -2.5) + 1.425 * pow(o, -7.0) + 2.565 * pow(o, -17.0)) * (0.8 + 0.4 * n2(vec2(a * 9.0, o * 0.4)));
 	vec3 cor = vec3(1.0, 0.95, 0.88) * 0.55 * k * pow(1.0 + k / 0.03, -0.65) * 3.0 * smoothstep(uSize, uSize * 0.5, r);
 	float moon = uMoon > 0.0 ? 1.0 - smoothstep(uMoon - px, uMoon + px, r) : 0.0;
-	ALBEDO = mix(mix(cor * uGain, sun, disc), vec3(0.0), moon);
-	ALPHA = max(disc, moon);
+	if (is_temp_pass(CAMERA_VISIBLE_LAYERS)) {
+		// The bare photosphere. What is seen of the corona is its light scattered, so it is left out, as star_corona's is.
+		if (disc * (1.0 - moon) < 0.5) discard;
+		ALBEDO = vec3(temp_code(5772.0), 0.0, 0.0);
+		ALPHA = 1.0;
+	} else {
+		ALBEDO = mix(mix(cor * uGain, sun, disc), vec3(0.0), moon);
+		ALPHA = max(disc, moon);
+	}
 }

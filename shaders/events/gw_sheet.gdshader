@@ -3,6 +3,8 @@ shader_type spatial;
 // Every point shows the wave that left the middle r/c earlier.
 render_mode unshaded, blend_add, cull_disabled, depth_draw_never, shadows_disabled;
 
+#include "res://shaders/common/temp_pass.gdshaderinc"
+
 uniform sampler2D wave : filter_linear, repeat_disable;  // cos and sin parts of h·r, in sheet units
 uniform float t = 0.0;          // s as received, from the peak
 uniform float t0 = -3.0;        // the texture's first time and length
@@ -35,6 +37,8 @@ void vertex() {
 }
 
 void fragment() {
+	// A drawing of the strain, with no temperature.
+	if (is_temp_pass(CAMERA_VISIBLE_LAYERS)) discard;
 	float r = length(at);
 	vec2 g = at / 4.0;
 	vec2 w = fwidth(g);

@@ -4,6 +4,8 @@
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, fog_disabled;
 
+#include "res://shaders/common/temp_pass.gdshaderinc"
+
 uniform vec2 uDir = vec2(1.0, 0.0);   // from the Sun, across the line of sight
 uniform float uB = 2.0;               // Sun radii
 uniform float uBend = 0.0;            // A·b: 4GM/c² in Sun radii, the law's share, times the exaggeration
@@ -34,6 +36,8 @@ void vertex() {
 }
 
 void fragment() {
+	// A drawing of a path, with no temperature.
+	if (is_temp_pass(CAMERA_VISIBLE_LAYERS)) discard;
 	float across = 1.0 - pow(abs(UV.y - 0.5) * 2.0, 2.0);
 	float ends = smoothstep(0.0, 0.12, UV.x) * smoothstep(1.0, 0.92, mix(UV.x, 0.5, uStraight));
 	float on = uStraight > 0.5 ? step(0.5, fract(vZ * 0.5)) * 0.35 : 0.30;

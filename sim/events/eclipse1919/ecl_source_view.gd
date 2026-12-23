@@ -6,6 +6,7 @@ extends EventView
 
 const RAY := preload("res://shaders/events/ecl_ray.gdshader")
 const CORONA := preload("res://shaders/events/ecl_corona.gdshader")
+const MARK := preload("res://shaders/bodies/pin_marker.gdshader")
 const REACH := 60.0
 ## 4GM/c² in Sun radii.
 const FOUR_M := 4.0 * ApparentPlace.SUN_M / 6.957e8
@@ -87,9 +88,8 @@ func build() -> void:
 			b.radial_segments = 16
 			b.rings = 8
 			m.mesh = b
-			var mat := StandardMaterial3D.new()
-			mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-			mat.albedo_color = Color(0.7, 1.4, 2.6) if k == "dot" else Color(2.2, 1.2, 0.45)
+			var mat := _mat(MARK)
+			mat.set_shader_parameter("uColor", RockyVisual.v3((Color(0.7, 1.4, 2.6) if k == "dot" else Color(2.2, 1.2, 0.45)).srgb_to_linear()))
 			m.material_override = mat
 			root.add_child(m)
 			row[k] = m
