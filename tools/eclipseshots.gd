@@ -1,7 +1,7 @@
 extends Node
 
 # Frames of eclipses, several in one run and without the HUD:
-#   Godot --path . --resolution 1280x800 res://tools/eclipseshots.tscn -- shots=/abs/dir [set=1919|sky|beads]
+#   Godot --path . --resolution 1280x800 res://tools/eclipseshots.tscn -- shots=/abs/dir [set=beads|sky|places]
 #         ["list=name;date;lat,lon,h or site;fov;Sun or az,alt|…"]
 # or states of the 1919 event with its panels, one after another in one campaign:
 #   … -- shots=/abs/dir seed=7 "event=name;view;act:arg,act:arg;frames|…"
@@ -24,6 +24,8 @@ func _ready() -> void:
 	stage = load("res://main.tscn").instantiate()
 	add_child(stage)
 	for i in 4: await get_tree().process_frame
+	# From here _step() alone moves the clock.
+	stage.set_process(false)
 	var arg := {}
 	for a in OS.get_cmdline_user_args():
 		var kv := a.split("=", true, 1)
@@ -72,13 +74,26 @@ func _event(arg: Dictionary) -> void:
 	ev.start("eclipse1919", {"seed": arg.get("seed", "7"), "rate": "1"})
 	for row: String in String(arg.event).split("|", false):
 		var s := row.split(";")
+		# An action may need the view, and may move to another station, which changes it.
+		ev.set_view(s[1])
 		for a: String in s[2].split(",", false):
 			if not ev.run.act(a.get_slice(":", 0), a.substr(a.find(":") + 1) if a.contains(":") else ""): push_error("eclipseshots: cannot do %s" % a)
 		ev.set_view(s[1])
 		ev.deck.mount_console()
 		_step(int(s[3]) if s.size() > 3 else 30)
-		for i in 20: await get_tree().process_frame
+		# The event stands still while its worker finishes and the panels are laid out and drawn.
+		var held := ev.run.clock.held
+		ev.run.clock.held = true
+		for i in 20:
+			_step(1)
+			await RenderingServer.frame_post_draw
+		while not ev.run.idle():
+			await RenderingServer.frame_post_draw
+			_step(1)
+		ev.deck.sync()
+		_step(1)
 		await RenderingServer.frame_post_draw
+		ev.run.clock.held = held
 		var path := "%s/%s.png" % [arg.get("shots", "/tmp"), s[0]]
 		get_viewport().get_texture().get_image().save_png(path)
 		print("ECLIPSESHOTS %s" % path)
