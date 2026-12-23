@@ -140,6 +140,19 @@ static func take(camera: String, where: String, when: float, length: float, thro
 	p.place_stars(flaws, rng)
 	return p
 
+## [east, north, middle] of a plate pointed at `c`.
+static func _aimed(c: DVec3) -> Array[DVec3]:
+	var east := DVec3.new(-c.y, c.x, 0.0).normalized()
+	return [east, c.cross(east), c]
+
+## Whether any of a disc of angular radius `r` (rad) towards `d` falls on `camera`'s glass when it points at `c`.
+static func reaches(camera: String, c: DVec3, d: DVec3, r: float) -> bool:
+	if d.dot(c) <= 0.0: return false
+	var p := EclPlate.new()
+	p.spec = EclData.CAMERAS[camera]
+	var past := (project(d, _aimed(c)).abs() - p.half_size()).max(Vector2.ZERO)
+	return past.length() < r * 206264.806
+
 ## The same camera on any field by night, for the desk: `list` [[direction, B, name], …], `trans` the air's share and
 ## `sky` its brightness in B = 0 stars per ″², as the plate gets it.
 static func of_field(camera: String, c: DVec3, list: Array, when: float, length: float, trans: float, sky: float, plate_seed: int) -> EclPlate:
@@ -151,8 +164,7 @@ static func of_field(camera: String, c: DVec3, list: Array, when: float, length:
 	p.light = length * trans
 	p.glow = sky / maxf(trans, 1e-6)
 	p.seed = plate_seed
-	var east := DVec3.new(-c.y, c.x, 0.0).normalized()
-	var ax: Array[DVec3] = [east, c.cross(east), c]
+	var ax := _aimed(c)
 	var half := p.half_size()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = plate_seed

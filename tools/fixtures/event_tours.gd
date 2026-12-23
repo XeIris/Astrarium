@@ -121,7 +121,7 @@ const TOURS := {
 		["say", "Your numbers beside the published ones"], ["wait", 4.0],
 	],
 	"sn1987a": [
-		["wait", 0.8], ["press", "Cosmic events"], ["wait", 1.0], ["seed", 7],
+		["wait", 0.8], ["press", "Cosmic events"], ["wait", 0.8], ["press", "Supernova 1987A"], ["wait", 1.0], ["seed", 7],
 		["say", "Supernova 1987A: the nearest exploding star seen since 1604"], ["wait", 2.5], ["press", "Observe"], ["wait", 2.0],
 		["say", "23 February 1987, 07:20 UTC. The clock is running,\nand nothing on screen says that a star is about to die"], ["wait", 4.0],
 		["say", "Our telescope is a 10-inch camera at Las Campanas in Chile.\nWait for dark, then photograph the Large Magellanic Cloud"], ["press", "Wait for dark"], ["wait", 3.0], ["shot", "site"],

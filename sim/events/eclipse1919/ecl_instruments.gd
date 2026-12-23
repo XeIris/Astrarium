@@ -29,7 +29,7 @@ static func request(desk: ObservatoryInstruments, _status: Dictionary, seed: int
 	var c: DVec3 = desk.target_dir()
 	var list := []
 	for b: Dictionary in desk._bodies(c, {"kind": "plate", "pixel": 40.0 / desk.binning()}):
-		if b.name == "Moon": return "The Moon is on the plate and would blacken all of it."
+		if b.name == "Moon" and EclPlate.reaches(row.camera, c, b.dir, b.radius): return "The Moon is on the plate and would blacken all of it."
 		if BodyColour.BV.has(b.name) and b.has("v"): list.append([b.dir, float(b.v) + float(BodyColour.BV[b.name]), b.name])
 	SkyField.prepare()
 	Transients.prepare()

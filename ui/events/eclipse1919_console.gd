@@ -11,6 +11,7 @@ var r: Eclipse1919Run:
 var _page := ""
 var _cam := ""
 var _src := false
+var _have := []
 var _plots := {}
 var _shown := {}
 var _tex := {}
@@ -20,6 +21,7 @@ func build() -> void:
 	_shown.clear()
 	_tex.clear()
 	_cam = r.cam
+	_have = _there()
 	_src = r.view == "source"
 	if _src:
 		_page = "source"
@@ -53,10 +55,14 @@ func _plot(parent: Node, key: String, title: String, asp: float, xl: String, yl:
 
 func sync() -> void:
 	if r == null: return
-	if (r.view == "source") != _src or not _src and (r.page != _page or r.cam != _cam):
+	if (r.view == "source") != _src or not _src and (r.page != _page or r.cam != _cam or r.page != "shoot" and _there() != _have):
 		r.events.deck.mount_console()
 		return
 	call("_sync_" + _page)
+
+## What the pages past the first wait for: plates developed, and plates to lay them against.
+func _there() -> Array:
+	return [r.plate_now() != null, not r.others[r.cam].is_empty()]
 
 # THE BENT LIGHT
 

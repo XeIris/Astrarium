@@ -40,6 +40,7 @@ func _initialize() -> void:
 		if only == "" or only == id:
 			await event(id)
 			await pace(id)
+			if id == "eclipse1919": await waiting()
 	await leaving()
 	root.remove_child(stage)
 	stage.free()
@@ -85,6 +86,13 @@ func catalogue() -> void:
 		var m: Dictionary = EventCatalog.EVENTS[id]
 		check(EventCatalog.available(id), "%s has its run" % id)
 		check(FileAccess.file_exists("res://" + String(m.doc)), "%s has its physics page" % id)
+	# The archive opens on whichever event is first in it.
+	var tours: Dictionary = load("res://tools/fixtures/event_tours.gd").TOURS
+	for id: String in tours:
+		if not EventCatalog.EVENTS.has(id): continue
+		var pressed := (tours[id] as Array).filter(func(s): return s[0] == "press").map(func(s): return String(s[1]))
+		var go := pressed.find("Observe")
+		check(go > 0 and String(EventCatalog.EVENTS[id].title).to_lower().contains(pressed[go - 1].to_lower()), "the walkthrough of %s chooses it before observing" % id)
 	check(EventRun.off_by({"published": 10.0, "sigma": [1.0, 2.0]}, {"value": 14.0, "sigma": 0.0}) == 2.0, "asymmetric errors take the side they are on")
 
 func event(id: String) -> void:
@@ -164,6 +172,22 @@ func pace(id: String) -> void:
 		ev.open_archive()
 		await frames(2)
 	check(got[0] == got[1], "%s: the same record at a playing pace\n  jump: %s\n  steps: %s" % [id, got[0], got[1]])
+
+## A page opened before there is anything for it fills in when there is, without being left and opened again.
+func waiting() -> void:
+	var ev: CosmicEvents = stage.events
+	for r: Array in [["plates", "darkroom", "whole"], ["measure", "july", "loupe_e"], ["fit", "darkroom", "bend"]]:
+		ev.start("eclipse1919", {"seed": 7})
+		ev.set_view("data")
+		if r[0] == "measure": ev.run.act("to", "darkroom")
+		ev.run.page = r[0]
+		ev.deck.sync()
+		check(not ev.deck.console._plots.has(r[2]), "1919: %s has nothing to show yet" % r[0])
+		ev.run.act("to", r[1])
+		ev.deck.sync()
+		check(ev.deck.console._plots.has(r[2]), "1919: %s shows its plots once they exist" % r[0])
+		ev.open_archive()
+		await frames(2)
 
 func leaving() -> void:
 	stage.set_app_mode("sandbox")

@@ -29,10 +29,11 @@ var _sky := {}
 var plate_at := {"four": 0, "sobral": 0, "principe": 0}
 var star_at := -1               # EclPlate.stars' `i`
 var readings := {}              # camera → plate → star i → {e, c}: where the wire was set, ″
+var laid := {}                  # camera → plate → the plate in `others` its readings were made against
 var dropped := {}               # camera → {"p<n>" or "s<i>": true}
 var held := {"four": false, "sobral": false, "principe": true}
 var sums := {}                  # camera → {fits, mean, points}
-var told := {}
+var told := {}                  # camera → the mean it was last reported with
 
 var _task := -1
 var _box := {}
@@ -53,6 +54,7 @@ func begin() -> void:
 	for c: String in EclData.CAMERAS:
 		rolls[c] = {"plan": theirs(c), "shut": {}, "free": -INF, "secs": {"four": 28.0, "sobral": 10.0, "principe": 10.0}[c], "plates": []}
 		readings[c] = {}
+		laid[c] = {}
 		dropped[c] = {}
 		others[c] = []
 	for i in 7: _night_plate("principe", "oxford", Observatory.julian_day(1919, 1, 16 + i * 3) + EclData.at(20, 30 - i * 11) / DAY, 10.0, i)
@@ -266,9 +268,9 @@ func plate_now() -> EclPlate:
 	var p := developed()
 	return p[clampi(int(plate_at[cam]), 0, p.size() - 1)] if not p.is_empty() else null
 
-## The plate without the Sun that an eclipse plate is laid against.
+## The plate without the Sun that an eclipse plate is laid against: the one it was read with, however many July adds.
 func other_of(c: String, n: int) -> EclPlate:
-	return others[c][n % others[c].size()] if not others[c].is_empty() else null
+	return others[c][laid[c].get(n, n % others[c].size())] if not others[c].is_empty() else null
 
 # WORK OFF THE MAIN THREAD
 
@@ -311,8 +313,9 @@ func _weather() -> void:
 
 ## The stars on both an eclipse plate and its partner: [star there, star here].
 func pairs(c: String, n: int) -> Array:
-	var p: EclPlate = rolls[c].plates[n]
-	var o := other_of(c, n)
+	return shared(rolls[c].plates[n], other_of(c, n))
+
+static func shared(p: EclPlate, o: EclPlate) -> Array:
 	if o == null: return []
 	var out := []
 	for s: Dictionary in p.stars:
@@ -323,8 +326,14 @@ func pairs(c: String, n: int) -> Array:
 
 ## The wire set by the player: `side` "e" (the eclipse plate) or "c", at `at` ″.
 func set_wire(i: int, side: String, at: Vector2) -> void:
+	# What the measurer hands over would replace it.
+	if busy == "measuring":
+		_toast("The plates are being measured. Set the wire once that is done.")
+		return
 	var n: int = plate_at[cam]
-	if not readings[cam].has(n): readings[cam][n] = {}
+	if not readings[cam].has(n):
+		readings[cam][n] = {}
+		laid[cam][n] = n % others[cam].size()
 	if not readings[cam][n].has(i): readings[cam][n][i] = {}
 	readings[cam][n][i][side] = at
 	reduce(cam)
@@ -339,7 +348,10 @@ func _measure(c: String, list: Array) -> void:
 	if developed(c).is_empty() or others[c].is_empty():
 		_toast("There is nothing to lay the plates against yet: Sobral photographs the bare stars in July." if clock.t >= DARKROOM else "The plates are developed after dark.")
 		return
-	var todo := list.map(func(n): return [n, rolls[c].plates[n], other_of(c, n), pairs(c, n)])
+	# All read anew, so each may have a partner that was not there the last time.
+	var with := {}
+	for n: int in list: with[n] = n % others[c].size()
+	var todo := list.map(func(n): return [n, rolls[c].plates[n], others[c][with[n]], shared(rolls[c].plates[n], others[c][with[n]])])
 	_job("measuring", func(b):
 		for t: Array in todo:
 			b[t[0]] = {}
@@ -348,7 +360,9 @@ func _measure(c: String, list: Array) -> void:
 				var o := (t[2] as EclPlate).centre(Vector2(q[1].x, q[1].y))
 				if e.is_finite() and o.is_finite(): b[t[0]][q[0].i] = {"e": e, "c": o},
 		func(b):
-			for n: int in b: readings[c][n] = b[n]
+			for n: int in b:
+				readings[c][n] = b[n]
+				laid[c][n] = with[n]
 			reduce(c))
 
 # THE REDUCTION
@@ -391,7 +405,6 @@ func reduce(c: String) -> void:
 		for q: Array in rows[i]: v += pow(q[1] - m.y, 2.0)
 		points.append({"i": i, "r": m.x, "d": m.y, "e": sqrt(v / maxf(rows[i].size() - 1, 1) / rows[i].size()) if rows[i].size() > 1 else 0.3})
 	sums[c] = {"fits": fits, "mean": EclFit.mean(fits, WANDER * sqrt(2.0), SCALE_ERR[c]) if held[c] else EclFit.mean(fits), "points": points}
-	told.erase(c)
 	events.deck_dirty()
 
 func toggle_drop(key: String) -> void:
@@ -408,13 +421,14 @@ func report() -> void:
 	if m.is_empty():
 		_toast("Measure some plates first.")
 		return
-	told[cam] = true
+	told[cam] = m
 	measure(cam, m.alpha, m.sigma)
+	# Of the results as taken, which the deck shows beside it, and not of what has been tried since.
 	var w := 0.0
 	var a := 0.0
 	for c: String in told:
 		if bent(c): continue
-		var q: Dictionary = sums[c].mean
+		var q: Dictionary = told[c]
 		w += pow(q.sigma, -2.0)
 		a += float(q.alpha) * pow(q.sigma, -2.0)
 	if w > 0.0: measure("all", a / w, 1.0 / sqrt(w))

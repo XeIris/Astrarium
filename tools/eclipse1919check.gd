@@ -207,6 +207,11 @@ func desk() -> void:
 		check(f.image.get_width() == inst.PX and f.kind == "plate", "a plate from the desk")
 		got.append(f.limit)
 	check(got[0] > 5.0 and got[1] > got[0] + 1.0 and got[1] < 14.0, "longer reaches fainter: B %s" % [got])
+	# The 4-inch's glass is 2.0° by 2.5° and the Moon a quarter of a degree in radius: on it, over its edge, clear of it.
+	var up := EarthFrame.radec_vec(deg_to_rad(250.42), deg_to_rad(36.46))
+	for r: Array in [[0.0, true], [1.4, true], [1.6, false], [2.5, false], [180.0, false]]:
+		var moon := EarthFrame.radec_vec(deg_to_rad(250.42), deg_to_rad(36.46 + float(r[0])))
+		check(EclPlate.reaches("four", up, moon, deg_to_rad(0.26)) == r[1], "the Moon %.1f° away %s the plate" % [r[0], "is on" if r[1] else "is off"])
 
 # WEIGHING LIGHT
 
@@ -314,7 +319,27 @@ func play() -> void:
 	check(absf(float(run.sums.four.mean.alpha) - before) > 1e-6, "a plate left out changes the answer")
 	run.act("drop", "p0")
 	near(run.sums.four.mean.alpha, before, 1e-9, "and put back restores it")
+	# What the plates say together is made of the results shown beside it, whatever is tried afterwards.
+	var together := func(what: String) -> void:
+		var w := 0.0
+		var a := 0.0
+		for c: String in ["four", "sobral", "principe"]:
+			if not run.measured.has(c) or run.bent(c): continue
+			var q := pow(float(run.measured[c].sigma), -2.0)
+			w += q
+			a += float(run.measured[c].value) * q
+		near(run.measured.all.value, a / w, 1e-9, "the plates together, %s" % what)
+	together.call("as first taken")
+	run.act("hold", "1")
+	run.act("cam", "principe")
+	run.act("report", "")
+	together.call("with a reduction tried and not taken")
+	run.act("cam", "four")
+	run.act("report", "")
+	together.call("with it taken")
 	run.finish()
+
+	pairing()
 
 	# By hand, and badly: open through third contact, and the Sun fogs the plate.
 	run = fly(3)
@@ -340,6 +365,32 @@ func play() -> void:
 	for r: Eclipse1919Run in [a, b]:
 		check(r.through_cloud("sobral", 30.0) > 0.85 and r.through_cloud("principe", 8130.0) < 0.2, "clear at Sobral, thick on Príncipe as totality began")
 		r.finish()
+
+## Readings keep the plate they were set against as July's come in, and nobody sets a wire on a plate being measured.
+func pairing() -> void:
+	var run := fly(5)
+	run.act("cam", "four")
+	for d in range(10, 18):
+		go(run, run.clock.at(1919, 7, d, 9))
+		if run.others.four.size() == 1: break
+	check(run.others.four.size() == 1, "one plate of the bare stars so far")
+	run.act("measure", "")
+	var first := range(8).map(func(n): return run.shifts("four", n))
+	go(run, run.clock.at(1919, 7, 19))
+	check(run.others.four.size() > 3, "and more by the 18th: %d" % run.others.four.size())
+	check(range(8).map(func(n): return run.shifts("four", n)) == first, "later plates change no reading already made")
+	run.act("measure", "")
+	check(run.other_of("four", 1) != run.other_of("four", 0), "measured again, each has a partner of its own")
+	run.measure_all()
+	var i: int = run.readings.four[0].keys()[0]
+	var was: Vector2 = run.readings.four[0][i].e
+	run.act("plate", "0")
+	run.set_wire(i, "e", was + Vector2(3.0, 0.0))
+	check(run.readings.four[0][i].e == was, "a wire set on a plate being measured is refused, not lost later")
+	run._settle()
+	run.set_wire(i, "e", was + Vector2(3.0, 0.0))
+	check(run.readings.four[0][i].e == was + Vector2(3.0, 0.0), "and taken once it is done")
+	run.finish()
 
 static func _sorted(a: Array) -> Array:
 	var out := a.duplicate()
