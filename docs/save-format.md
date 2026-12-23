@@ -105,6 +105,7 @@ original. A loaded flight comes back bit for bit, and under power it stays withi
   **interstellar cruise**, a **mission skip** in progress, a **rollout**, a **booster
   returning to its tower** and a **Sky Crane mid-lowering** cannot be saved; Settings ›
   Saves says which.
+- A **Cosmic events** campaign is not saved: leaving it, or loading a game over it, ends it.
 - **Dropped stages** still falling, and a **deployed rover or rotorcraft**, are not saved.
   After a load the rover or rotorcraft is back aboard its lander.
 - A **vehicle at a pin** is not saved. A save made at its controls stands at the pin, on the

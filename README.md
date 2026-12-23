@@ -18,7 +18,7 @@ double-precision build).
    and are gitignored; without them the vehicles, launchpads, site buildings and
    observatories use their procedural fallbacks.
    ```sh
-   model_sources/blender/build.sh       # needs Blender 4.1+; 9 craft, 4 pads, facilities, observatories
+   model_sources/blender/build.sh       # needs Blender 4.1+; craft, pads, facilities, observatories
    tools/sync_assets.sh /abs/source     # optional: import existing GLBs from elsewhere
    ```
 2. Open `project.godot` in the Godot editor and press **Play** (F5).
@@ -28,10 +28,21 @@ The app opens on a title screen over a reel of live scenes rendered by the game
 itself: the Hail Mary passing a lensed black hole, a Saturn V clearing its tower,
 and Jupiter seen past Io at true scale, both drawn from Cassini and Galileo
 maps ([sim/titlereel.gd](sim/titlereel.gd), [map sources](assets/planet-maps/README.md)).
-Choose **Sandbox**, **Explore**, **Learn** or **Observatory**, or **Settings**.
+Choose **Sandbox**, **Explore**, **Learn**, **Observatory** or **Cosmic events**, or **Settings**.
 **Sandbox** offers **New game** or **Load game**. **Explore** holds the two ways to
 explore, **Spaceflight** and **Planetary exploration**, each with its own **New game**
 and **Load game**. Esc goes back a menu.
+
+**Cosmic events** is five things that happened, to be observed when they happened:
+Supernova 1987A, Shoemaker–Levy 9 falling on Jupiter, the black-hole merger GW150914,
+the Event Horizon Telescope's week on M87, and the neutron-star merger GW170817. Each
+runs on its own UTC clock from the published record, and it happens whether or not you
+are looking. **Station** is where the instrument stands, **Source** is the event close
+up, and **Instrument** is the console you take the data with. What you measure from your
+own data is then set beside the published value. **Follow** slows the clock where the
+event is quick and hurries it where nothing happens; the timeline jumps ahead, never
+back. The instruments also work in the Observatory, on any date and target.
+[How it works](docs/events.md).
 
 **Planetary exploration** opens on a map of the Solar System seen from above the
 ecliptic, with the worlds that have ground listed down the left. The map keeps its
@@ -195,11 +206,12 @@ and its `SIM` console handle:
 | option | effect |
 |---|---|
 | `preset=vega` | start in a scenario (the web build's `#vega`) |
-| `mode=sandbox\|learn\|flight\|observatory\|explore` | skip the start screen and load that mode (`explore` is Planetary exploration's world map) |
+| `mode=sandbox\|learn\|flight\|observatory\|events\|explore` | skip the start screen and load that mode (`explore` is Planetary exploration's world map) |
 | `mode=showcase`, `body=Earth`, `pin=3`, `stand=1` | a world in full focus, starting at that pin of its sequence (`seed=` moves the sequence), and optionally standing there |
 | `vehicle=lrv\|perseverance\|ingenuity\|dragonfly\|quadcopter` | with `stand=1`: take that vehicle at the pin once the ground is ready (an error is printed if this pin does not offer it) |
-| `site=jodrell\|maunakea\|paranal`, `date=2026-12-21T00:00`, `look=180,30`, `rate=pause\|1x\|60x\|3600x`, `view=lines,names,bounds\|none`, `point=Jupiter`, `picker=1 orbit=0.3` | with `mode=observatory`: the site, the UTC date and time, the compass azimuth and altitude to face (degrees), the clock rate, the overlays shown, the body to follow at its true size, and opening on the picker at a point in its film |
-| `inst=fors2\|deimos\|omegacam\|lovell_l`, `target=Saturn`, `exposure=30`, `seeing=0.7`, `field=pixels\|wide\|full`, `nd=0\|5\|10`, `expose=1` | with `mode=observatory`: the instrument desk. `target` is a body, a bright star, a radio source or coordinates; `expose=1` takes a frame |
+| `site=jodrell\|maunakea\|paranal\|hubble`…, `date=2026-12-21T00:00`, `look=180,30`, `rate=pause\|1x\|60x\|3600x`, `view=lines,names,bounds\|none`, `point=Jupiter`, `picker=1 orbit=0.3` | with `mode=observatory`: the site, the UTC date and time, the compass azimuth and altitude to face (degrees), the clock rate, the overlays shown, the body to follow at its true size, and opening on the picker at a point in its film |
+| `inst=fors2\|deimos\|omegacam\|lovell_l\|alma\|iram30\|eht\|wfpc2_pc`…, `filter=F336W`, `target=Saturn`, `exposure=30`, `seeing=0.7`, `field=pixels\|wide\|full`, `nd=0\|5\|10`, `expose=1` | with `mode=observatory`: the instrument desk. `target` is a body, a bright star, a radio source or coordinates; `expose=1` takes a frame |
+| `event=sn1987a\|sl9\|gw150914\|m87\|gw170817`, `view=site\|source\|data`, `station=<key>`, `t=-3`, `rate=0`, `seed=7`, `do=<action>:<arg>;…` | with `mode=events`: the event, what fills the frame, the station, the clock in seconds from the event's zero, its rate, the seed of the run's noise and weather, and the run's own actions (`EventRun.act`) |
 | `title=hole\|launch\|jupiter` | hold the title on one reel shot (for screenshots); `title=0` shows it over the bare sky |
 | `craft=saturnv\|falcon9\|shuttle\|starship` | select a launcher when starting flight mode |
 | `scenario=shuttle:peak_heating` | jump straight into a flight scenario (`vehicle:id`, listed in [sim/flight/scenarios.gd](sim/flight/scenarios.gd)); with `frames=… out=…` the frames count from the hand-over, and an unknown or failed scenario exits 1 |
@@ -458,8 +470,16 @@ fail explicitly. Multiple requested methods run in order.
 | `tools/build_starcat.py` | builds `assets/sky/bsc5.bin` (the Yale Bright Star Catalogue, V < 6.5) for the `solar` sky from HEASARC's BSC5P table, or from a local copy given as its argument; rejects a parse of fewer than 9000 stars |
 | `tools/imagingcheck.gd` | the simulated instruments (headless): the first dark ring at 1.22 λ/D in a frame's pixels, seeing against 0.98 λ/r0, the annular OTF against the pupil's autocorrelation, SNR against the CCD equation by Monte Carlo, noise statistics, saturation and bleed, the sky models, the Moon's orientation, radio fluxes and the radiometer equation ([instruments.md](docs/physics/instruments.md#checks)) |
 | `tools/instruments_demo.tscn` | a scripted tour of the instruments for video: `--write-movie /abs/demo.avi --fixed-fps 30` records it |
-| `tools/observatorycheck.gd` | the Observatory's sky on a date (headless): the IAU SOFA test vectors for the obliquity, precession angles, IAU 2000B nutation, Earth rotation angle and GMST; ΔT's seams, badges and uncertainty; civil time through TT and back; Polaris's mean altitude equal to each site's latitude in 1926, 2026 and 2126; the solstice noon Sun at the three sites; a bright star's rise and transit and the orrery's bodies against published values ([observatory.md](docs/physics/observatory.md#checks)) |
+| `tools/observatorycheck.gd` | the Observatory's sky on a date (headless): the IAU SOFA test vectors for the obliquity, precession angles, IAU 2000B nutation, Earth rotation angle and GMST; ΔT's seams, badges and uncertainty; civil time through TT and back; Polaris's mean altitude equal to each site's latitude in 1926, 2026 and 2126; the solstice noon Sun at every site on the ground; a bright star's rise and transit and the orrery's bodies against published values ([observatory.md](docs/physics/observatory.md#checks)) |
 | `tools/observatorystagecheck.gd` | the Observatory on the real stage (headless): the scenario list and view keys, what leaving restores, star epochs on re-entry, and the Moon staying on its theory over 30 days at the clock ([observatory.md](docs/physics/observatory.md#checks)) |
+| `tools/vlbicheck.gd` | the Event Horizon Telescope event (headless): the ray tracer against the critical curve and an integrated geodesic, the 2017 array's baselines and noise, closures under different air, the imaging's bias and scatter over eight nights, whole campaigns, careful and careless, and the desk's millimetre dishes, ALMA and the whole array on other targets; `part=physics\|pipeline\|campaign\|desk` runs one of the four ([vlbi.md](docs/physics/vlbi.md)) |
+| `tools/gwcheck.gd` | gravitational waves and the GW150914 event (headless): the waveform, detector noise and geometry against published numbers, the matched filter, masses and sky position over simulated events, time slides, GW170817 through its glitch, a whole campaign, careless ones, repeated seeds, and the desk's detectors; `only=<part>` runs one, `only=campaigns seeds=16` prints the recovered values and their scatter in some four minutes ([gravitational-waves.md](docs/physics/gravitational-waves.md)) |
+| `tools/sn1987acheck.gd` | the Supernova 1987A event (headless): the neutrino events expected against published counts, the light on the tubes, the burst search over 25 tapes, the temperature and energy fits over 120 simulated bursts, the plate's magnitudes, the half-life, nickel, ring and distance over several seeds, whole campaigns, and the desk's astrograph ([sn1987a.md](docs/physics/sn1987a.md)) |
+| `tools/sl9check.gd` | the Shoemaker–Levy 9 event and the space observatories (headless; `-- part=model\|plumes\|rings\|play`): the published impact table against the planet's own geometry, plume and scar sizes, WFPC2's zero points and exposures, Hubble's, Fermi's and Galileo's places on their dates, the bias and scatter of plume heights and ring speeds over seeds, and a week played well, badly and twice ([sl9.md](docs/physics/sl9.md)) |
+| `tools/kilonovacheck.gd` | the GW170817 event (headless; `-- only=light,gamma,wave,hunt,campaign`): the published light curves, blackbodies and ejecta model, the burst monitor's geometry, trigger and pulse fits, the chirp mass and the sky maps with and without Virgo, what cutting the glitch costs, the Swope's night and its photometry, then whole campaigns, careless ones and repeated seeds; `seeds=12` judges the bias ([kilonova.md](docs/physics/kilonova.md)) |
+| `tools/eventscheck.gd` | Cosmic events on the real stage (headless): the clock, the timeline and the plots' axes, then every event started, shown in each view and station, run to its end in jumps and left with nothing behind ([events.md](docs/events.md)) |
+| `tools/events_tour.tscn` | walkthroughs of the events for video, played by a drawn cursor with real mouse events: `--write-movie /abs/tour.avi --fixed-fps 30 … -- settings=default tour=<id>`; a control it cannot find fails the run |
+| `tools/event_stills.py` | renders the archive's pictures (`assets/events/*.webp`) from the events' own source views |
 | `tools/observatory_demo.tscn` | a scripted tour of the Observatory for video: `--write-movie /abs/demo.avi --fixed-fps 30` records it |
 | `tools/build_site_terrain.py` | packs `assets/sites/<site>.terrain` from Copernicus GLO-30 tiles |
 | `tools/build_planet_relief.py` | packs `assets/planet-relief/<world>.elev`, Earth's, Mars's and the Moon's measured height, from ETOPO 2022, MOLA and LOLA |
@@ -482,6 +502,7 @@ fail explicitly. Multiple requested methods run in order.
 | `tools/galaxylookcheck.tscn` | the galactic scene in the frame: every framing drawn, the glow against the CPU's integral along the same rays (face-on, and through the dust lane edge-on and from the Sun), and the flux of the drawn stars against the glow they replace. `dump=/abs/dir` saves each frame |
 | `tools/encountercheck.gd` | galaxy encounters (headless): van der Marel et al.'s (2012b) semi-analytic orbits against their numbers and Kepler, the restricted stars, M33's spin from its sky geometry, warm discs' Q, the Eddington sampler against Hernquist's closed forms, the live tree against its GDScript twin, one thread and direct summation, a live Milky Way left alone, and going live ([galaxies.md](docs/physics/galaxies.md#encounters-phase-4)) |
 | `tools/encounterlivecheck.gd` | the Milky Way–M31 encounter as the scene runs it, 10 Gyr live, against van der Marel et al.'s N-body pericentre, merger time and remnant profile (~6 min) |
+| `tools/sitereliefcheck.gd` | the observing sites with no surveyed tile (headless): published summits and datums met by the reconstructed ground, the same ground on every build, no spikes or open seams, landmarks at their place on the skyline, LIGO's and Virgo's arm azimuths and seating, ALMA's spacing, and every mount pointing where it is told ([observatory.md](docs/physics/observatory.md#reconstructed-ground)) |
 | `tools/observatorylookcheck.tscn` | the Observatory's sky measured in the final frame: a crescent Moon by day and at a 70° field, a bright starless sky at sunrise, Saturn's disc at 1°, the constellation figures behind the buildings, and the buildings darkening with the sky at Medium and High. `dump=/abs/dir` saves each frame |
 | `tools/flightlightcheck.tscn` | a vehicle's light measured in the final frame at Medium and High: lit by day and past the local horizontal while the Sun is over the limb, reddening at sunset, going out steadily through twilight, and a dim shape at night and in eclipse. As numbers: no air's colour above the atmosphere, the Sun lit around a star parent and with no star, and a second star's share of the fill. `dump=/abs/dir` saves each frame |
 | `tools/skycost.tscn` | frame cost of each sky component (point tiers, dust, clusters, galaxies, nebulae, cache, constant sky) by editing the shader source; a renamed component fails. Options `preset=`, `band=`, `view=WxH`, `scale=`, `samples=` |

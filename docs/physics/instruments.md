@@ -10,6 +10,9 @@ screen. `expose()` runs on a worker thread, since a Moon-filling frame takes a n
 fraction of a second in GDScript. The clock doesn't advance during an exposure, and the
 target is treated as perfectly tracked.
 
+The millimetre dishes, ALMA and the Event Horizon Telescope take their frames elsewhere: see
+[vlbi.md](vlbi.md#free-play).
+
 ## From a star to electrons
 
 ```
@@ -120,6 +123,12 @@ refused below the limit, with the Sun up or within 30° of it. Radio frames need
 | Paranal | sky V 21.61 | [ESO NSB](https://www.hq.eso.org/sci/facilities/paranal/astroclimate/Obsconditions/NSB.html) (Patat 2003) |
 | Paranal | seeing 0.72″ | ESO's 2016–2023 median. k_V 0.12 is **from memory** (Patat et al. 2011) |
 | Mauna Kea | sky V 21.9, k_V 0.11 | Krisciunas 1997; CFHT. Seeing 0.6″ is **an estimate** from CFHT's 0.40″ free atmosphere plus a dome |
+| Las Campanas | seeing 0.63″ | The GMT site survey's medians are 0.62″ to 0.67″ over the property ([arXiv:1101.2340](https://arxiv.org/abs/1101.2340)). Sky V and k_V are **estimates** |
+| Chajnantor | seeing 1.1″ | [Giovanelli et al. 2001](https://arxiv.org/abs/astro-ph/0103345): the plain at 5000 m, from 7 nights only. The rest **estimates** |
+| Sierra Negra | seeing 0.73″ | DIMM, 127 nights, 2000 to 2003 ([arXiv:astro-ph/0412528](https://arxiv.org/abs/astro-ph/0412528)). The rest **estimates** |
+| Mount Graham | sky V 21.5 | Taylor et al. 2004 at the VATT, mean 21.49 ([arXiv:astro-ph/0406495](https://arxiv.org/abs/astro-ph/0406495)). The rest **estimates** |
+| South Pole | seeing 1.86″ | Marks et al. 1999: mean of 15 balloon flights in 1997, 0.37″ of it above the surface layer. The rest **estimates** |
+| Pico Veleta, LIGO, Virgo | the whole row | **Estimates**: no published site testing was found |
 | Jodrell Bank | the optical row | **Placeholder**: only its radio receiver is modelled |
 | Radio | Baars spectra, Cas A's fade; thermal temperatures; Jupiter 4.8 Jy at 4 AU; quiet Sun 40 sfu | Baars **from memory**, then checked against 1.4 GHz values also from memory. The rest are **estimates**. Cas A's fade is extrapolated 60 years from 1965 and is probably too steep by now |
 

@@ -87,7 +87,7 @@ func otf() -> void:
 
 ## Diffraction with no air, measured from the frame's pixels: the first dark ring at 1.22 λ/D.
 func airy() -> void:
-	var row := Telescopes.INSTRUMENTS.fors2.duplicate()
+	var row: Dictionary = Telescopes.INSTRUMENTS.fors2.duplicate()
 	row.eps = 0.0
 	row.pixel = 0.001
 	row.read = 0.0
@@ -150,7 +150,7 @@ func seeing() -> void:
 	var small := Optics.psf(0.05, 0.0, 550e-9, 0.15)
 	near(small.fwhm * 0.05 / 550e-9, 1.029, 0.08, "a 5 cm aperture sees its Airy disc")
 	# And the frame's own pixels show it.
-	var row := Telescopes.INSTRUMENTS.deimos.duplicate()
+	var row: Dictionary = Telescopes.INSTRUMENTS.deimos.duplicate()
 	row.read = 0.0
 	row.dark = 0.0
 	row.full = 1e30
@@ -196,13 +196,13 @@ func zero_points() -> void:
 	for k: String in Telescopes.ORDER:
 		var row: Dictionary = Telescopes.INSTRUMENTS[k]
 		check(Facilities.DATA.has(row.site), "%s stands at a modelled site" % k)
-		check(int(row.part) < (Facilities.DATA[row.site].parts as Array).size(), "%s names a part of its site" % k)
+		check(SpaceVantage.has(row.site) or int(row.part) < (Facilities.DATA[row.site].parts as Array).size(), "%s names a part of its site" % k)
 	check(Telescopes.at_site("paranal") == ["fors2", "omegacam"], "Paranal's instruments")
 	check(Telescopes.at_site("custom").is_empty(), "no instrument at a custom site")
 
 ## Every electron is on the frame: a star's total against the rate, air included.
 func flux() -> void:
-	var row := Telescopes.INSTRUMENTS.fors2.duplicate()
+	var row: Dictionary = Telescopes.INSTRUMENTS.fors2.duplicate()
 	row.read = 0.0
 	row.dark = 0.0
 	row.full = 1e30

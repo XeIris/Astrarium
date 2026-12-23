@@ -420,12 +420,12 @@ func _soak_check() -> void:
 				stage.set_app_mode("sandbox")
 				for i in 5: stage.animate(1.0 / 60.0),
 		"observatory": func():
-			# Enter, every site, dates at both ends of the range and past it, the overlays,
-			# a running clock, and back out.
+			# Enter, every site and its instruments, dates at both ends of the range and past
+			# it, the overlays, a running clock, and back out.
 			stage.set_app_mode("observatory")
 			var o: Observatory = stage.observatory
 			# Round the picker, its fades and each site's film.
-			for step in 3:
+			for step in ObservatorySites.ORDER.size():
 				o.picker_step(1)
 				for i in 40: stage.animate(1.0 / 60.0)
 				await _drawn_frame()
@@ -435,6 +435,10 @@ func _soak_check() -> void:
 				for d in ["1926-01-01 03:00", "2126-12-31 22:00", "2400-06-21 00:00"]:
 					o.set_date_text(d)
 					for i in 3: stage.animate(1.0 / 60.0)
+				for k in Telescopes.at_site(key):
+					o.desk.set_instrument(k)
+					o.desk.set_target_text("Jupiter")
+					stage.animate(1.0 / 60.0)
 			o.set_custom(10.0, 20.0, 100.0)
 			for i in 3: stage.animate(1.0 / 60.0)
 			for v in ["lines", "names", "bounds"]: stage._on_obs_action("view", v)
@@ -461,6 +465,25 @@ func _soak_check() -> void:
 			for i in 3: stage.animate(1.0 / 60.0)
 			await _drawn_frame()
 			o.desk.release_hold()
+			stage.set_app_mode("sandbox"),
+		"events": func():
+			# Each event, seen from every station, at its console and at the source, then left.
+			stage.set_app_mode("events")
+			var ev: CosmicEvents = stage.events
+			for id: String in EventCatalog.ORDER:
+				ev.start(id, {"seed": 7})
+				var keys: Array = ev.run.stations().map(func(st): return st.key)
+				for view in ["site", "data", "source"]:
+					for k in keys if view != "source" else keys.slice(0, 1):
+						ev.select_station(k)
+						ev.set_view(view)
+						for i in 4: stage.animate(1.0 / 60.0)
+						# A view left before its workers finish keeps nothing of theirs until a later round.
+						for i in 20: await stage.get_tree().process_frame
+						await _drawn_frame()
+			ev.open_archive()
+			for i in 4: stage.animate(1.0 / 60.0)
+			await _drawn_frame()
 			stage.set_app_mode("sandbox"),
 		"galaxy": func():
 			# In from the orrery, every framing, layer and rate, the tracers stepping, and

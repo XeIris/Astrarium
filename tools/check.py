@@ -35,7 +35,7 @@ ALONE = {"perf", "m5-budget", "m5-medium", "stability", "stability-study", "clea
 # The soak's features in runtime_checks.gd's order, one process each.
 SOAK_FEATURES = ("spawn_remove", "edit_mass", "true_scale", "editor", "paint", "xsec", "cam_modes", "quality",
                  "lessons", "voyager", "model_viewer", "eva_pod", "ranger", "discovery", "docking", "kerr",
-                 "flight_stage", "flight_catch", "scenario", "showcase", "surface", "observatory", "galaxy", "encounter", "join", "start_screen")
+                 "flight_stage", "flight_catch", "scenario", "showcase", "surface", "observatory", "events", "galaxy", "encounter", "join", "start_screen")
 # The full launches sharedflightcheck flies, one process each.
 SHARED_FLIGHTS = ("saturnv", "falcon9", "shuttle", "starship")
 # The descent gates, one flightcheck process each.
@@ -176,6 +176,16 @@ CHANGED_RULES = (
       "tools/build_starcat.py", "tools/build_gaia.py", "tools/build_constellations.py", "tools/build_deltat.py",
       "tools/build_nutation.py", "tools/build_site_terrain.py"),
      ("observatorycheck", "observatorycheck-assets", "observatorystagecheck", "observatorylookcheck", "imagingcheck", "hud*", "_soak_check-observatory")),
+    (("sim/observatory/site_*.gd", "sim/observatory/sites.gd", "sim/observatory/facilities.gd", "sim/planet_elevation.gd",
+      "assets/planet-relief/earth.elev", "assets/sites/*"), ("sitereliefcheck",)),
+    (("sim/events/*", "ui/events/*", "shaders/events/*", "sim/observatory/observatory.gd", "sim/observatory/instruments.gd"), ("eventscheck", "_soak_check-events")),
+    (("sim/events/vlbi/*", "sim/observatory/earthframe.gd", "sim/observatory/facilities.gd", "sim/observatory/telescopes.gd"), ("vlbicheck-*",)),
+    (("sim/events/gw/*", "ui/events/gw*", "sim/observatory/earthframe.gd", "sim/observatory/instruments.gd"), ("gwcheck-*",)),
+    (("sim/events/sn1987a/*", "sim/observatory/earthframe.gd", "sim/observatory/sky_conditions.gd", "sim/observatory/transients.gd"), ("sn1987acheck",)),
+    (("sim/events/sl9/*", "sim/observatory/space_vantage.gd", "sim/observatory/jupiter_disc.gd", "sim/observatory/body_colour.gd",
+      "sim/observatory/imager.gd", "sim/observatory/telescopes.gd", "sim/observatory/earthframe.gd"), ("sl9check-*",)),
+    (("sim/events/kilonova/*", "sim/events/gw/*", "sim/observatory/deepsky.gd", "sim/observatory/space_vantage.gd", "sim/observatory/imager.gd",
+      "sim/observatory/telescopes.gd", "sim/observatory/transients.gd"), ("kilonovacheck-*",)),
     # The Observatory's sky as drawn: the dome it shares with flight and surface, its LUT, and the markers.
     (("shaders/flight/sky_dome.gdshader", "shaders/flight/sky_lut.glsl*", "render/sky_lut_pass.gd",
       "render/pipeline.gd", "sim/marker.gd", "shaders/bodies/marker_point.gdshader", "sim/rocky_visual.gd",
@@ -388,8 +398,21 @@ def checks(suite, godot, output, repeat, export_preset):
         yield script("flightphysicscheck", r"^flightphysicscheck: PASS$", timeout=420)
         yield script("spinframecheck", r"^SPINFRAMECHECK DONE checks=[1-9]\d* failures=0$")
         yield script("observatorycheck", r"^OBSERVATORYCHECK DONE checks=[1-9]\d* failures=0$")
+        yield script("sitereliefcheck", r"^SITERELIEFCHECK DONE checks=[1-9]\d* failures=0$")
         yield script("imagingcheck", r"^IMAGINGCHECK DONE checks=[1-9]\d* failures=0$")
         yield script("observatorystagecheck", r"^OBSERVATORYSTAGECHECK DONE checks=[1-9]\d* failures=0$")
+        # Cosmic events: the shell, and every event run to its end through it.
+        for part in ("physics", "pipeline", "campaign", "desk"):
+            yield Check(f"vlbicheck-{part}", base + ["--headless", "--script", "res://tools/vlbicheck.gd", "--", f"part={part}"], r"^VLBICHECK DONE checks=[1-9]\d* failures=0$", 180)
+        # About 30 s: the fits over 120 simulated bursts and four campaigns.
+        for part in ("library", "weighing", "campaign", "repeat", "rest"):
+            yield script("gwcheck", r"^GWCHECK DONE checks=[1-9]\d* failures=0$", f"only={part}")._replace(name=f"gwcheck-{part}")
+        yield script("sn1987acheck", r"^SN1987ACHECK DONE checks=[1-9]\d* failures=0$", timeout=300)
+        for part in ("model", "plumes", "rings", "play"):
+            yield script("sl9check", r"^SL9CHECK DONE checks=[1-9]\d* failures=0$", f"part={part}")._replace(name=f"sl9check-{part}")
+        for part in ("light,gamma,hunt", "wave", "campaign"):
+            yield script("kilonovacheck", r"^KILONOVACHECK DONE checks=[1-9]\d* failures=0$", f"only={part}", timeout=300)._replace(name=f"kilonovacheck-{part.split(',')[0]}")
+        yield script("eventscheck", r"^EVENTSCHECK DONE checks=[1-9]\d* failures=0$", timeout=300)
         yield script("cloudcheck", r"^CLOUDCHECK DONE checks=[1-9]\d* failures=0$")
         yield script("plasmacheck", r"^PLASMACHECK DONE checks=[1-9]\d* failures=0$")
         # ~30 s: a Gyr of 6000 tracers in MWPotential2014.
