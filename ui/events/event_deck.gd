@@ -52,6 +52,7 @@ var result_box: HudStack
 var log_box: HudStack
 var _log_n := -1
 var _station_key := ""
+var _station_b := {}
 var _result_key := ""
 var _acc := 0.0
 var _wide := false
@@ -133,6 +134,7 @@ func open(r: EventRun) -> void:
 	timeline.clock = r.clock
 	_log_n = -1
 	_station_key = ""
+	_station_b.clear()
 	_result_key = ""
 	for c in rate_row.get_children():
 		rate_row.remove_child(c)
@@ -282,19 +284,33 @@ func _sync_stations() -> void:
 	var key := str(rows) + run.station
 	if key == _station_key: return
 	_station_key = key
+	# A countdown changes every second, and a click lost with its button would do nothing.
+	if _station_b.size() == rows.size() and rows.all(func(s): return _station_b.has(String(s.key))):
+		for s: Dictionary in rows:
+			var had: Array = _station_b[String(s.key)]
+			(had[0] as BoxButton).set_active(String(s.key) == run.station)
+			_station_status(had[1], s)
+		return
 	_clear(station_box)
+	_station_b.clear()
 	for s: Dictionary in rows:
 		var content := VBoxContainer.new()
 		content.add_theme_constant_override("separation", 1)
 		content.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		var b := BoxButton.new("Craft", content, String(s.get("tip", s.where)))
 		Hud.label(content, String(s.name), {"fs": 11.0, "c": HudTheme.ACCENT})
-		var l := Hud.label(content, String(s.status), {"fs": 9.5, "c": HudTheme.TEXT_DIM if s.get("ok", true) else HudTheme.WARN})
+		var l := Hud.label(content, "", {"fs": 9.5})
+		_station_status(l, s)
+		_station_b[String(s.key)] = [b, l]
 		l.clip_text = true
 		l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		b.set_active(String(s.key) == run.station)
 		b.pressed.connect(func(): station_chosen.emit(String(s.key)))
 		station_box.add_child(HudStack.m(b, 0.0, 5.0))
+
+static func _station_status(l: Label, s: Dictionary) -> void:
+	l.text = String(s.status)
+	HudTheme.apply_label(l, {"fs": 9.5, "c": HudTheme.TEXT_DIM if s.get("ok", true) else HudTheme.WARN})
 
 func _sync_results() -> void:
 	var rows := run.results()
@@ -305,7 +321,7 @@ func _sync_results() -> void:
 	for r: Dictionary in rows:
 		var m: Dictionary = run.measured.get(r.key, {})
 		var h := Hud.hbox(result_box, 6.0, 0.0, 1.0)
-		var k := Hud.label(h, String(r.label), {"fs": 10.0, "c": HudTheme.TEXT_DIM})
+		var k := Hud.label(h, String(r.label), {"fs": 10.0, "c": HudTheme.TEXT_DIM}, true)
 		k.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		k.mouse_filter = Control.MOUSE_FILTER_PASS
 		k.tooltip_text = String(r.get("tip", r.get("source", "")))
@@ -363,9 +379,11 @@ func _draw_labels() -> void:
 		var s := Vector2((p.x / (-p.z * tn * size.x / size.y) + 1.0) * 0.5 * size.x, (1.0 - p.y / (-p.z * tn)) * 0.5 * size.y)
 		if s.x < left.position.x + LEFT_W + 8.0 or s.x > right.position.x - 8.0 or s.y < TOP_H + 10.0 or s.y > size.y - FOOT_H - 10.0: continue
 		var col := Color(l.get("col", HudTheme.ACCENT_2), 0.95)
-		labels.draw_line(s + Vector2(5, -5), s + Vector2(20, -20), Color(col, 0.5), 1.0, true)
+		var side: Vector2 = l.get("side", Vector2(1, -1))
+		labels.draw_line(s + side * 5.0, s + side * 20.0, Color(col, 0.5), 1.0, true)
 		for part: Array in [[String(l.text), -20.0, n, col], [String(l.get("sub", "")), -7.0, n - 1, Color(1, 1, 1, 0.7)]]:
 			if part[0] == "": continue
 			# Outlined, since a source can be brighter than its label.
-			labels.draw_string_outline(f, s + Vector2(24, part[1]), part[0], HORIZONTAL_ALIGNMENT_LEFT, -1, part[2], 4, Color(0, 0, 0, 0.75))
-			labels.draw_string(f, s + Vector2(24, part[1]), part[0], HORIZONTAL_ALIGNMENT_LEFT, -1, part[2], part[3])
+			var at := s + Vector2(24.0 if side.x > 0.0 else -24.0 - f.get_string_size(part[0], HORIZONTAL_ALIGNMENT_LEFT, -1, part[2]).x, part[1] + (0.0 if side.y < 0.0 else 38.0))
+			labels.draw_string_outline(f, at, part[0], HORIZONTAL_ALIGNMENT_LEFT, -1, part[2], 4, Color(0, 0, 0, 0.75))
+			labels.draw_string(f, at, part[0], HORIZONTAL_ALIGNMENT_LEFT, -1, part[2], part[3])

@@ -44,7 +44,8 @@ const BASE_ORDER := ["lovell_l", "deimos", "fors2", "omegacam"]
 ## Further tables, each a script with INSTRUMENTS and ORDER. Beyond "optical" and "radio", a
 ## row's `backend` names the script that takes its frames (docs/events.md).
 const TABLES := ["res://sim/events/sl9/space_instruments.gd", "res://sim/events/sn1987a/sn_instruments.gd",
-	"res://sim/events/kilonova/kn_instruments.gd", "res://sim/events/vlbi/mm_instruments.gd", "res://sim/events/gw/gw_instruments.gd"]
+	"res://sim/events/kilonova/kn_instruments.gd", "res://sim/events/vlbi/mm_instruments.gd", "res://sim/events/gw/gw_instruments.gd",
+	"res://sim/events/eclipse1919/ecl_instruments.gd"]
 ## A row with a filter wheel has `filters`, {key: {name (the button), note, photons (the band's
 ## zero point, photons/s/cm²/Å), band (Å), lambda (m), tau, band_name (Transients' band)}}, and
 ## `filter0`, the one it starts on; `start` (s), if given, is the exposure the desk begins with. `with_filter` lays the chosen one over the row, so everything
@@ -85,6 +86,8 @@ const SERVED := {
 	"wfpc2_wf": [1993.93, 2009.37, "astronauts fitted it in December 1993", "it came home in May 2009"],
 	"ssi": [1989.8, 2003.0, "Galileo was launched in October 1989", "Galileo's last pictures were in 2002"],
 	"lco_plate": [1969.0, INF, "the observatory was founded in 1969"],
+	"ecl_four": [1919.35, 1919.6, "the expedition landed in 1919", "the camp was struck in July 1919"], "ecl_sobral": [1919.35, 1919.6, "the expedition landed in 1919", "the camp was struck in July 1919"],
+	"ecl_principe": [1919.35, 1919.5, "the expedition landed in 1919", "the camp was struck in June 1919"],
 	"swope": [2013.5, INF, "this camera was fitted in 2013"], "fermi_gbm": [2008.45, INF, "Fermi was launched in June 2008"],
 	"alma": [2011.75, INF, "ALMA began observing in 2011"], "apex": [2005.5, INF, "APEX began observing in 2005"],
 	"iram30": [1985.0, INF, "the dish began work in 1985"], "lmt": [2011.4, INF, "it saw first light in 2011"],

@@ -17,6 +17,8 @@ const RATIO := {
 	"Moon": [[255.0, 0.5], [336.0, 0.65], [439.0, 0.83], [555.0, 1.0], [675.0, 1.17], [953.0, 1.4]],
 	"Mercury": [[255.0, 0.5], [336.0, 0.65], [439.0, 0.83], [555.0, 1.0], [675.0, 1.17], [953.0, 1.4]],
 }
+## B − V of each planet as a whole (Mallama et al. 2017).
+const BV := {"Mercury": 0.97, "Venus": 0.81, "Mars": 1.43, "Jupiter": 0.87, "Saturn": 1.04, "Uranus": 0.56, "Neptune": 0.41}
 ## In the 890 nm methane band against V: Karkoschka's giants, nearly black there.
 const METHANE := {"Jupiter": 0.12, "Saturn": 0.27, "Uranus": 0.02, "Neptune": 0.03}
 

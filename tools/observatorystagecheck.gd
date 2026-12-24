@@ -48,6 +48,7 @@ func _initialize() -> void:
 	await face_buttons()
 	await moon_exposure()
 	await site_light()
+	await eclipses()
 	await a_frame()
 	# Last, as it frees the stage: a frame in flight is waited out on the way down.
 	var desk: ObservatoryInstruments = stage.observatory.desk
@@ -326,6 +327,88 @@ func site_light() -> void:
 	check(local.night_bounce == LocalView.NIGHT_BOUNCE, "leaving gives flight its own fill back")
 	stage.set_render_quality(quality)
 	await sandbox()
+
+# Solar eclipses on the stage: what the filter's button, the Sun's and the finder's do, and what
+# has to follow at once when the place changes with the clock stopped.
+func eclipses() -> void:
+	stage.set_app_mode("sandbox")
+	await frames(2)
+	stage._start("observatory", true)
+	var o: Observatory = stage.observatory
+	o.leave()
+	o.enter({"site": "principe", "rate": "pause", "solar_filter": true})
+	check((stage.hud._targets("obsEclFilter")[0] as HudButton).active, "arriving with the filter on lights its button")
+	o.solar_filter = false
+
+	o.set_date_text("1919-05-29 23:00")
+	await frames(2)
+	stage.observer.fov = 50.0
+	stage._on_obs_action("eclipse_sun", null)
+	check(stage.observer.fov == 50.0, "a Sun that has set does not zoom the view: %.1f°" % stage.observer.fov)
+	o.set_date_text("1919-05-29 13:05")
+	await frames(2)
+	stage._on_obs_action("eclipse_sun", null)
+	check(o.tracking == "Sun" and stage.observer.fov == 2.4, "one that is up fills it")
+
+	# The Moon's edge belongs to the place it is seen from.
+	o.set_custom(4.0, -17.0, 0.0)
+	await frames(2)
+	check(o.shadow.on and o.covered.limb != null, "an eclipse is on")
+	var want := LunarLimb.seen(o.eclipse_now().moon, EarthFrame.tdb_of_tt(o.tt())).edge
+	var worst := 0.0
+	for i in want.size(): worst = maxf(worst, absf(want[i] - o.covered.limb.edge[i]))
+	check(worst < 1e-6, "the edge is the new place's: %.5f off" % worst)
+
+	# A spacecraft reached from under the shadow is lit as if there had been none.
+	var local: LocalView = stage.flight.local
+	o.guide.go("luxor")
+	o.set_rate("pause")
+	o.set_date_text("2027-08-02 10:05:00")
+	await frames(2)
+	check(local.daylight < 0.5, "it is dark in the shadow: %.3f" % local.daylight)
+	o.set_site("hubble")
+	await frames(1)
+	check(o.sun_local.y > 0.3, "the Sun shines on Hubble just then: %.2f" % o.sun_local.y)
+	var first := [local.sky_ambient, stage.pipe.env_local.ambient_light_energy]
+	await frames(2)
+	check(first == [local.sky_ambient, stage.pipe.env_local.ambient_light_energy], "a spacecraft's first frame has its own light: %s" % [first])
+
+	await steps()
+	await sandbox()
+
+# The finder's next and last eclipse, by this place's own times: here the Moon may come hours before or
+# after the greatest eclipse. On Mauna Kea in 1991 it was all over before that.
+func steps() -> void:
+	var o: Observatory = stage.observatory
+	var day := func() -> String: return TimeScales.stamp(o.civil()).left(10)
+	for r: Array in [["32.78,-96.8", "2024-04-08 15:00", 1, "2024-04-08", "two hours before it begins"], ["32.78,-96.8", "2024-04-08 22:00", -1, "2024-04-08", "two hours after it ends"],
+			["19.82,-155.47", "1991-07-11 18:55", -1, "1991-07-11", "after it ended here, before the greatest"]]:
+		var at := String(r[0]).split_floats(",")
+		o.set_custom(at[0], at[1], 0.0)
+		o.set_date_text(r[1])
+		await frames(1)
+		check(o.guide.step(r[2]) and day.call() == r[3], "from %s: %s, %s" % [r[4], day.call(), r[3]])
+	o.set_date_text("1991-07-11 18:55")
+	await frames(1)
+	check(o.guide.step(1) and day.call() > "1991-07-12", "one that is over here is not the next: %s" % day.call())
+	# Under way counts as this one, so pressing goes on; and every stop is inside its eclipse.
+	for dir: int in [1, -1]:
+		o.set_custom(51.5, 0.0, 0.0)
+		o.set_date_text("2024-01-01 12:00")
+		var last := o.tt()
+		for i in 8:
+			check(o.guide.step(dir), "there is another")
+			await frames(1)
+			var l := o.guide.here()
+			check((o.tt() - last) * dir > 20.0 and o.tt() >= float(l.c1) and o.tt() <= float(l.c4), "stop %d, %s, is a new eclipse and under way" % [i + 1, day.call()])
+			last = o.tt()
+	# The next total one anywhere is today's until its shadow is on the Earth.
+	o.set_date_text("2024-04-08 08:00")
+	o.guide.total(1)
+	check(day.call() == "2024-04-08", "today's total eclipse is the next: %s" % day.call())
+	await frames(1)
+	o.guide.total(1)
+	check(day.call() == "2026-08-12", "then the one after: %s" % day.call())
 
 # The season follows the surface as drawn. Held to Earth's real axis, as a flight or the
 # Observatory holds a world, uDecl is the Sun's real declination; once the hold lapses it is

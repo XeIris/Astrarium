@@ -40,6 +40,7 @@ var items: Array = []
 var pad := [8.0, 10.0, 26.0, 40.0]   # top, right, bottom, left
 var _sel := [NAN, NAN]
 var _press := false
+var _names: Array[Rect2] = []
 
 func _init(asp := 0.6, h := -1.0) -> void:
 	super(asp, h, Color(0, 0, 0, 0.35), HudTheme.CLEAR)
@@ -152,7 +153,23 @@ func _text(p: Vector2, s: String, fs: float, col: Color, align := 0, up := false
 	else:
 		draw_string(f, at, s, HORIZONTAL_ALIGNMENT_LEFT, -1, n, col)
 
+## A point's name on whichever side of it is still free of other names.
+func _clear_text(p: Vector2, it: Dictionary) -> void:
+	var fs := float(it.get("fs", 8.5))
+	var n := HudTheme.px(fs * HudTheme.UI_SCALE)
+	var size := HudTheme.text_font(HudTheme.style({"fs": fs, "ls": 0.4})).get_string_size(String(it.text), HORIZONTAL_ALIGNMENT_LEFT, -1, n)
+	var pick := Rect2()
+	for at: Vector2 in [Vector2(7, -5), Vector2(7, 5 + n), Vector2(-7 - size.x, -5), Vector2(-7 - size.x, 5 + n), Vector2(7, -7 - n), Vector2(7, 7 + 2 * n)]:
+		var r := Rect2(p + at - Vector2(0.0, n), Vector2(size.x, n + 1.0))
+		if pick.size == Vector2.ZERO: pick = r
+		if box().encloses(r) and not _names.any(func(q: Rect2): return q.intersects(r)):
+			pick = r
+			break
+	_names.append(pick)
+	_text(pick.position + Vector2(0.0, n), String(it.text), fs, it.get("col", INK))
+
 func _draw_content() -> void:
+	_names.clear()
 	var r := box()
 	for v: float in ticks(x0, x1, maxi(int(r.size.x / 70.0), 2), log_x):
 		var x := roundf(px(v)) + 0.5
@@ -233,7 +250,8 @@ func _draw_item(it: Dictionary, r: Rect2) -> void:
 			var b := to_px(Vector2(d.end.x, d.position.y))
 			draw_texture_rect(it.tex, Rect2(a, b - a).abs(), false, it.get("tint", Color.WHITE))
 		"text":
-			_text(to_px(it.at) + it.get("off", Vector2.ZERO), String(it.text), float(it.get("fs", 8.5)), it.get("col", INK), int(it.get("align", 0)))
+			if it.get("clear", false): _clear_text(to_px(it.at), it)
+			else: _text(to_px(it.at) + it.get("off", Vector2.ZERO), String(it.text), float(it.get("fs", 8.5)), it.get("col", INK), int(it.get("align", 0)))
 
 func clear_selection() -> void:
 	_sel = [NAN, NAN]

@@ -4,7 +4,7 @@ Code: `sim/observatory/` (`earthframe.gd`, `lunar.gd`, `observatory.gd`, `sites.
 `facilities.gd`, `site_scene.gd`, `site_fallback.gd`, `constellation_overlay.gd`, and the
 generated `deltat.gd` and `nutation2000b.gd`), `ui/site_picker.gd`, and the models in
 `model_sources/blender/observatories.py`. Check: `tools/observatorycheck.gd`. Its simulated
-telescopes are in [instruments.md](instruments.md).
+telescopes are in [instruments.md](instruments.md); solar eclipses are in [eclipses.md](eclipses.md).
 
 The Observatory mode is the `solar` preset seen from the ground. It sets a civil date,
 stands the camera on Earth's WGS-84 surface at a site, and turns the observer with
@@ -22,15 +22,18 @@ from the date and the site.
 2. **The Solar System on the date** (`Observatory.solar_state`, `main.restate_solar`).
    Planets and the Earth–Moon barycentre come from the solar preset's own builder, JPL's
    mean elements (Standish, table 1). The Moon's offset from Earth is
-   `LunarTheory.position`: the leading terms of ELP-2000/82 as Meeus truncates them
-   (25 terms in longitude and distance, 15 in latitude, and the A1–A3 terms), in the
+   `LunarTheory.position`: ELP-2000/82 as Meeus truncates it (all of his tables: 60 terms in
+   longitude and distance, 60 in latitude, and the A1–A3 terms), in the
    ecliptic of date, carried to J2000 by the IAU 2006 precession; its velocity is a
    ±30 min central difference. The mean elements alone leave out evection,
-   variation and the annual equation and are 0.5°–2.2° off; this is 0.007° rms. The
+   variation and the annual equation and are 0.5°–2.2° off; this is within 0.0005° at the three
+   epochs checked. The Earth's own place round the Sun is VSOP87's (`SolarTheory`, Meeus's
+   terms), without the mean elements' 11″. The
    clock then runs the orrery's N-body integration (1PN, Yoshida) from that state,
    and each simulated day (`RESTATE_DAYS`) the bodies are set from these sources again.
    The integration alone is not this theory: the Moon leaves it by 0.18° in 30 days and
-   2.25° in a year. With the restatement it stays within 0.005° over a 30-day run.
+   2.25° in a year. With the restatement it stays within 0.005° over a 30-day run. During a solar
+   eclipse the bodies are set every 0.004 days (`RESTATE_ECLIPSE`).
    Setting a date is a new epoch, so `sim_years` is assigned and its compensated
    remainder restarts (AGENTS.md).
 3. **Earth's orientation** (`EarthFrame.site`). The GCRS → true-of-date matrix is
@@ -108,8 +111,8 @@ month or two behind the present.
 | precession and nutation | IAU 2006 + IAU 2000B | ≈ 1 mas (IAU 2000B's own accuracy); the SOFA test vectors are reproduced to 1e-12 rad |
 | Earth rotation | measured ΔT, then forecast | ≈ 0.1 s (1.5″) measured; 51 s (13′) at 2126 |
 | star places | BSC5 / Gaia DR3 + linear proper motion | Barnard's Star moves 10.4″/yr; linear motion is good to well under 1″ over the range |
-| Sun | mean elements | ≤ 0.003° against Horizons |
-| Moon | truncated ELP-2000/82 | 0.007° rms, 0.023° worst over 41 dates; ≤ 0.005° at the three epochs below |
+| Sun | VSOP87, Meeus's terms | ≤ 0.0001° against Horizons at the three epochs below |
+| Moon | ELP-2000/82, Meeus's terms | ≤ 0.0005° at the same epochs; Meeus gives 10″ (0.003°) in longitude at worst |
 | planets | JPL mean elements, table 1 | Mercury–Mars ≤ 0.002°; Jupiter 0.14°, Saturn 0.47°, Uranus 0.15° by 2126 (table 1 is fitted to 1800–2050 and has no great inequality) |
 
 ## Constellations
@@ -164,7 +167,7 @@ Airglow and zodiacal light are not scaled.
 
 The stars dim with the same sky. `SkyConditions.star_gain` is √(L_dark / L_sky), a threshold
 under the square root of the background, floored at the flight view's 1/400. That leaves the limit near
-V 1–2 with the Sun at −6°.
+V 1–2 with the Sun at −6°. Planets dim by the same factor: by day Jupiter is a speck, Venus a faint point.
 
 The site's direct light passes through the same exposure. `LocalView` has already taken the disc's
 extinction relative to overhead (`LocalView.sun_extinction`, airmass from Kasten & Young) and cut the
@@ -212,8 +215,8 @@ repository. Without `build.sh observatories` the same datums and pivots come fro
 
 ### Reconstructed ground
 
-Nine sites have no surveyed tile: Las Campanas, Chajnantor, Pico Veleta, Sierra Negra, Mount
-Graham, the South Pole, LIGO Hanford, LIGO Livingston and Virgo. Their ground is **a
+Eleven sites have no surveyed tile: Las Campanas, Chajnantor, Pico Veleta, Sierra Negra, Mount
+Graham, the South Pole, LIGO Hanford, LIGO Livingston, Virgo, and the two camps of 1919. Their ground is **a
 reconstruction, not a survey** (`SiteRelief`), and each site's card says so. Published heights are
 met; everything between them is modelled. Do not read a slope or a gully off it.
 
@@ -239,9 +242,9 @@ and the picker prepares the next site on a worker.
 |---|---|
 | OpenStreetMap (© OpenStreetMap contributors, ODbL) | most summits and spot heights near a site, building offsets, ALMA's pads, the roads at ALMA, Las Campanas and Mount Graham |
 | checked against a second source | Sairecabur, Láscar, Aguas Calientes, Miñiques, Putana, Zapaleri |
-| **from memory** | Acamarachi, Uturuncu, Colachi, Miscanti, Quimal, El Toro, El Potro, La Silla, the other Mexican volcanoes, the far Arizona ranges, the Apuan peaks, Rattlesnake Mountain's neighbours |
+| **from memory** | Acamarachi, Uturuncu, Colachi, Miscanti, Quimal, El Toro, El Potro, La Silla, the other Mexican volcanoes, the far Arizona ranges, the Apuan peaks, Rattlesnake Mountain's neighbours, the peaks of Príncipe |
 | a compromise | Cerro Manqui at 2400 m: sources give 2380 to 2450 m |
-| **estimates** | every valley floor, saddle and plain, the feet of the volcanoes, unnamed crest heights, the roads at Pico Veleta, Sierra Negra, the pole, LIGO and Virgo, snow lines by month, tree cover |
+| **estimates** | every valley floor, saddle and plain, the feet of the volcanoes, unnamed crest heights, the roads at Pico Veleta, Sierra Negra, the pole, LIGO and Virgo, snow lines by month, tree cover, the Serra da Meruoca near Sobral and Príncipe's coast |
 
 Compared by eye with photographs: ALMA's plain with Cerro Chajnantor and Cerro Toco, and Las
 Campanas' ridge. The other horizons were checked only against the geometry of their peaks.
@@ -304,6 +307,7 @@ Reconstructed ones. Heights are above sea level.
 | South Pole (SPT) | 2835 m | the same table; NSF's height for the station |
 | LIGO Hanford, Livingston | 162.7 m, 19.4 m | [LAL's constants](https://gwosc.org/static/param/position.txt); heights from LIGO-T970117 |
 | Virgo | 5 m | LAL's constants |
+| Sobral, Roça Sundy (the camps of 1919, drawn on any date) | 70 m, 152 m | Dyson, Eddington & Davidson 1920 and its errata |
 
 The positions are in `sites.gd`. JCMT and SMA on Mauna Kea come from the same EHT table.
 

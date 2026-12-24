@@ -16,6 +16,13 @@ const MIN_FOV := 1.0
 ## Simulated days the integration runs before the bodies are restated from their sources.
 ## Unchecked, the Moon leaves LunarTheory by 0.18° in 30 days; a day leaves 0.003° at most.
 const RESTATE_DAYS := 1.0
+## The same through an eclipse, where the Moon has to stand in front of the Sun to a second of arc.
+const RESTATE_ECLIPSE := 0.004
+## An eclipse is drawn a little brighter than a dusk of the same depth, by this power of the light left:
+## the eye is open for minutes, not adapted for the night. By eye.
+const ECLIPSE_EYE := 0.1
+## What the solar filter passes, as drawn: the disc's centre is drawn at EclipseView.DISC.
+const FILTER := 1.0 / 2400.0
 ## The drawn Moon's mean lit radiance per unit uGain, measured from its map and the Sun.
 const MOON_RADIANCE_PER_GAIN := 0.22
 ## After dark: a disc this many pixels wide or larger sits at the shared exposure, rising as it
@@ -79,6 +86,16 @@ var visitors := TransientStars.new()
 var _prev_clock := {}
 var _prev_fov := 0.0
 var _restated_tt := NAN
+## The new moon nearest the clock, and what its shadow does to this place's sky.
+var eclipse: SolarEclipse = null
+var shadow := EclipseSky.new()
+var covered := EclipseView.new()
+var guide := EclipseGuide.new(self)
+## The cloud over the site, when an event says what the weather was.
+var veil := CloudVeil.new()
+## A black-glass filter over the view: the Sun's disc is about white through it and nothing else shows.
+var solar_filter := false
+var _place := {}
 ## The sky's exposure relative to day (SkyConditions.twilight_exposure), set each frame.
 var sky_exposure := 1.0
 ## The spacecraft beside the camera at a site in space (SpaceVantage), null on the ground.
@@ -94,7 +111,7 @@ func _init(main) -> void:
 	set_site(site_key)
 
 ## Load the solar preset if needed and stand at the site on `jd` (civil, UTC from
-## 1972; null = now). `opts`: site, jd or date (set_date_text), az (deg from north),
+## 1972; null = now). `opts`: site or latlon ([lat, lon, height]), jd or date (set_date_text), az (deg from north),
 ## alt (deg), rate, view (the overlays to show: "lines", "names", "bounds").
 func enter(opts: Dictionary = {}) -> void:
 	if stage.state.preset_key != "solar": stage.load_preset("solar")
@@ -103,6 +120,7 @@ func enter(opts: Dictionary = {}) -> void:
 		_prev_clock = {"speed": stage.state.speed, "paused": stage.state.paused, "time_scale": stage.state.time_scale}
 		_prev_fov = stage.observer.fov
 	active = true
+	solar_filter = opts.get("solar_filter", false)
 	# The solar preset has no home world; the surface view stands on one.
 	var earth: Body = stage.state.body_named("Earth")
 	if earth != null: stage.state.home_id = earth.id
@@ -111,6 +129,8 @@ func enter(opts: Dictionary = {}) -> void:
 	if site_scene == null: site_scene = SiteScene.new(stage.flight.local)
 	stage.flight.local.root.visible = true
 	set_site(String(opts.get("site", site_key)))
+	var at: Array = opts.get("latlon", [])
+	if at.size() >= 2: set_custom(at[0], at[1], at[2] if at.size() > 2 else 0.0)
 	set_civil(float(opts.jd) if opts.get("jd") != null else now_jd())
 	if opts.has("date") and not set_date_text(String(opts.date)):
 		push_error("observatory: not a date: %s" % opts.date)
@@ -130,8 +150,9 @@ func enter(opts: Dictionary = {}) -> void:
 	if opts.get("picker", false):
 		open_picker()
 		_orbit = float(opts.get("orbit", 0.0))
-	elif opts.has("point"):
-		_point_next = String(opts.point)
+	else:
+		if EclipseGuide.PLACES.has(opts.get("eclipse", "")): guide.go(opts.eclipse)
+		if opts.has("point"): _point_next = String(opts.point)
 	_desk_next = opts
 
 func leave() -> void:
@@ -139,6 +160,7 @@ func leave() -> void:
 	desk.finish()
 	visitors.clear()
 	stage.observer.min_fov = SkyView.SurfaceObserver.MIN_FOV
+	solar_filter = false
 	if picking: _close_picker()
 	# Only while it is the home world does the stage hide or show it.
 	var earth: Body = stage.state.body_named("Earth")
@@ -157,6 +179,14 @@ func leave() -> void:
 	mat.set_shader_parameter("uSkyExposure", 1.0)
 	mat.set_shader_parameter("uMoonR", 0.0)
 	mat.set_shader_parameter("uCoverMax", 1.0)
+	mat.set_shader_parameter("uEclipse", 0.0)
+	shadow.clear()
+	covered.hide(stage.flight.local)
+	covered.dispose()
+	veil.dispose()
+	var sun_b: Body = stage.state.body_named("Sun")
+	if sun_b != null and sun_b.viz != null: sun_b.viz.group.visible = true
+	stage.flight.local.daylight = 1.0
 	stage.flight.local.night_bounce = LocalView.NIGHT_BOUNCE
 	stage.flight.local.sky_mat.set_shader_parameter("uEmitGrey", 0.0)
 	stage.flight.local.ground_mat.set_shader_parameter("uDarkNight", 0.0)
@@ -430,8 +460,8 @@ func set_year(y: int) -> void:
 	set_civil(julian_day(y, int(c[1]), d) + fposmod(civil() + 0.5, 1.0))
 
 ## The Solar System at TT `tt`, name → [position (AU), velocity (AU/yr)], orrery axes:
-## the solar preset's builder (JPL mean elements), with the Earth–Moon pair split about
-## its barycentre by LunarTheory's Moon instead of the Moon's mean elements.
+## the solar preset's builder (JPL mean elements), with the Earth set from SolarTheory and the
+## Moon from LunarTheory instead of their mean elements.
 static func solar_state(tt: float) -> Dictionary:
 	var out := {}
 	var mass := {}
@@ -444,6 +474,8 @@ static func solar_state(tt: float) -> Dictionary:
 		var emb: DVec3 = out.Earth[k].scaled(1.0 - f).add(out.Moon[k].scaled(f))
 		out.Earth[k] = emb.sub(rel[k].scaled(f))
 		out.Moon[k] = emb.add(rel[k].scaled(1.0 - f))
+	out.Earth[0] = out.Sun[0].sub(SolarTheory.position(tt))
+	out.Moon[0] = out.Earth[0].add(rel[0])
 	return out
 
 # THE OBSERVER
@@ -452,7 +484,8 @@ static func solar_state(tt: float) -> Dictionary:
 ## the site with Earth's orientation on this date.
 func place(observer: SkyView.SurfaceObserver, earth: Body, camera: Camera3D) -> void:
 	# Before the eye is taken from Earth, so the whole frame sees the same bodies.
-	if absf(tt() - _restated_tt) >= RESTATE_DAYS:
+	_follow_eclipse()
+	if absf(tt() - _restated_tt) >= (RESTATE_ECLIPSE if eclipse.covers(tt()) else RESTATE_DAYS):
 		_restated_tt = tt()
 		stage.restate_solar(tdb())
 	if in_space():
@@ -492,6 +525,19 @@ func place(observer: SkyView.SurfaceObserver, earth: Body, camera: Camera3D) -> 
 	else:
 		_local_basis = _frame_basis.transposed() * camera.transform.basis
 
+func _follow_eclipse() -> void:
+	if eclipse == null or absf(tt() - eclipse.tt) > SolarEclipse.SYNODIC * 0.5 + 1.0: eclipse = SolarEclipse.at_new_moon(tt())
+
+## What this place sees of the eclipse now (SolarEclipse.seen), or {} with none under way.
+func eclipse_now() -> Dictionary:
+	if in_space() or eclipse == null or not eclipse.covers(tt()): return {}
+	if _place.is_empty() or _place.key != Vector3(lat, lon, h):
+		_place = eclipse.place(lat, lon, h)
+		_place.key = Vector3(lat, lon, h)
+		# Each place sees a little past another side of the Moon.
+		covered.limb = null
+	return eclipse.seen(_place, tt())
+
 ## A GCRS direction in the site's own axes: x west, y up, z north.
 func _to_local(d: DVec3) -> Vector3:
 	return Vector3(-d.dot(frame.east), d.dot(frame.up), d.dot(frame.north))
@@ -508,6 +554,7 @@ func _drive_craft(dt: float) -> void:
 	var far := site_key == "galileo"
 	# LocalView's own axes are any right-handed set here: up, north and the Sun in this frame.
 	local.night_bounce = 0.10 if not far else 0.22
+	local.daylight = 1.0
 	local.update({"env": _env, "altitude": 1.0e9 if far else h, "surfaceR": SpaceVantage.RE,
 		"sunDirWorld": DVec3.from_v3(sun_local), "upWorld": DVec3.new(0, 1, 0), "northWorld": DVec3.new(0, 0, 1),
 		"starFlux": 1.0, "planetSpin": 0.0, "dt": dt, "frame": Basis(), "cloudWind": Vector3.ZERO, "cloudCover": 0.0,
@@ -517,7 +564,13 @@ func _drive_craft(dt: float) -> void:
 	local.camera.fov = stage.cam_fov
 	local.camera.far = 2.0e4
 	local.camera.near = 0.2
+	shadow.clear()
+	shadow.apply(local.sky_mat)
 	local.apply_origin(_local_basis)
+	covered.hide(local)
+	veil.clear()
+	veil.update(local, Vector3.UP, 1.0, 1.0)
+	if sun_b.viz != null: sun_b.viz.group.visible = true
 	sky_exposure = 1.0
 	_sky_gain = 0.55
 	SkyModel.apply_day_gain(stage.pipe.sky_materials, _sky_gain)
@@ -547,7 +600,24 @@ func _drive_local(dt: float) -> void:
 	var north: DVec3 = to_flight.call(frame.north)
 	var sun_b: Body = stage.state.body_named("Sun")
 	var earth: Body = stage.state.body_named("Earth")
-	var sun: DVec3 = to_flight.call(EarthFrame.from_scene(sun_b.pos.sub(earth.pos)).normalized())
+	var ecl := eclipse_now()
+	# Where the Sun appears: from this place, with the aberration of the Earth's motion.
+	var apart := EarthFrame.from_scene(sun_b.pos.sub(earth.pos)).sub(frame.offset.scaled(1.0 / Rocketry.AU_M))
+	var carried := EarthFrame.from_scene(earth.vel.sub(sun_b.vel)).scaled(apart.length() / Physics.C)
+	var sun: DVec3 = to_flight.call((ecl.sun if not ecl.is_empty() else apart.add(carried)).normalized())
+	var u := up.normalized()
+	var e := u.cross(north).normalized()
+	var n := e.cross(u)
+	# LocalView's own axes, before it has made them.
+	var turn := func(v: DVec3) -> DVec3:
+		var f: DVec3 = to_flight.call(v)
+		return DVec3.new(f.dot(e), f.dot(u), f.dot(n))
+	if ecl.is_empty(): shadow.clear()
+	else: shadow.update(turn.call(ecl.sun), turn.call(ecl.moon))
+	var sun_alt := rad_to_deg(asin(clampf(sun.dot(up.normalized()), -1.0, 1.0)))
+	sky_exposure = SkyConditions.twilight_exposure(sun_alt, shadow.zenith) * pow(shadow.zenith, -ECLIPSE_EYE)
+	# As the exposure shows it: an eye follows the dark most of the way down.
+	local.daylight = minf(shadow.zenith * EclipseSky.GROUND * sky_exposure / SkyConditions.twilight_exposure(sun_alt), 1.0)
 	var R: float = Rocketry.figure_radius(_env.get("figure"), float(_env.radius), up)
 	local.night_bounce = NIGHT_BOUNCE
 	var fr: Dictionary = local.update({"env": _env, "altitude": _local_pos.y, "surfaceR": R, "sunDirWorld": sun,
@@ -560,11 +630,18 @@ func _drive_local(dt: float) -> void:
 	local.camera.fov = stage.cam_fov
 	local.camera.far = 4.0e6
 	local.camera.near = local.camera.far * 1.0e-7
+	# First, because apply_origin works out the sky's table from the material.
+	shadow.apply(local.sky_mat)
 	local.apply_origin(_local_basis)
+	# The orrery's own Sun would shine round the Moon through a sky this dark.
+	if sun_b.viz != null: sun_b.viz.group.visible = not shadow.on
+	if solar_filter:
+		stage.pipe.postfx.flight_exposure = FILTER
+	if shadow.on: covered.update(local, eclipse, ecl, shadow, turn, tt(), sky_exposure)
+	else: covered.hide(local)
 	sun_local = fr.sun_local
-	var sun_alt := rad_to_deg(asin(clampf(sun_local.y, -1.0, 1.0)))
-	sky_exposure = SkyConditions.twilight_exposure(sun_alt)
 	_light_site(local)
+	veil.update(local, sun_local, local.daylight, shadow.zenith)
 	site_scene.season(civil())
 	site_scene.animate(dt)
 	local.sky_mat.set_shader_parameter("uSkyExposure", sky_exposure)
@@ -590,7 +667,7 @@ func _drive_local(dt: float) -> void:
 	local.sky_mat.set_shader_parameter("uEmitGrey", 1.0 if lift > 1.0 else 0.0)
 	local.ground_mat.set_shader_parameter("uDarkNight", 1.0)
 	site_scene.light(fr.sun_local, maxf(_local_pos.y - site_scene.patch_y, 1.0), glow * NIGHT_LEVEL if lift > 1.0 else 0.0)
-	var want := SkyConditions.star_gain(row, sun_alt)
+	var want := SkyConditions.star_gain(row, sun_alt, shadow.zenith)
 	_sky_gain += (want - _sky_gain) * (1.0 - exp(-maxf(dt, 0.0) / 0.8))
 	SkyModel.apply_day_gain(stage.pipe.sky_materials, maxf(_sky_gain / sqrt(moonlit), SkyConditions.DAY_STAR_GAIN))
 	if moon == null: return
@@ -605,8 +682,15 @@ func _drive_local(dt: float) -> void:
 ## exposure the sky is seen under, so the site stays with its sky through twilight, and goes on
 ## to read as black: a building is no vehicle to keep track of.
 func _light_site(local: LocalView) -> void:
-	var c := SkyConditions.sunlight(local.sun_extinction, sky_exposure)
+	var left := Vector3(shadow.left.r, shadow.left.g, shadow.left.b) * exp(-veil.depth)
+	if veil.depth > 0.0: local.flare_mat.set_shader_parameter("uSunRGB", local.flare_mat.get_shader_parameter("uSunRGB") * exp(-veil.depth))
+	var c := SkyConditions.sunlight(local.sun_extinction * left, sky_exposure)
 	var base := local.sun_tint.srgb_to_linear()
+	if shadow.on:
+		var gm := local.ground_mat
+		gm.set_shader_parameter("uSunTint", Vector3(c.r, c.g, c.b))
+		gm.set_shader_parameter("uSkyI", float(gm.get_shader_parameter("uSkyI")) * local.daylight)
+		gm.set_shader_parameter("uHaze", gm.get_shader_parameter("uHaze") * local.daylight)
 	# A light's colour is sRGB and these are linear ratios: raw, the red sunset goes neon.
 	local.sun.light_color = Color(base.r * c.r, base.g * c.g, base.b * c.b).linear_to_srgb()
 
@@ -647,13 +731,13 @@ func target_azalt(name: String, eye: DVec3) -> Dictionary:
 	return {"az": rad_to_deg(EarthFrame.azimuth(frame, d)), "alt": rad_to_deg(EarthFrame.altitude(frame, d))}
 
 ## Slew to `name` and follow it, its disc a third of the frame's height at most. Refuses
-## a body below the horizon, with the reason as a toast.
-func point_at(name: String) -> void:
+## a body below the horizon, with the reason as a toast; returns whether it turned.
+func point_at(name: String) -> bool:
 	var d := target_azalt(name, stage.cam_pos)
-	if d.is_empty(): return
+	if d.is_empty(): return false
 	if not in_space() and float(d.alt) < 0.0:
 		stage.toast("%s is below the horizon (%+.0f°) at this site and time." % [name, d.alt], 3500)
-		return
+		return false
 	tracking = name
 	tracking_dir = null
 	var b: Body = stage.state.body_named(name)
@@ -661,6 +745,7 @@ func point_at(name: String) -> void:
 	var ang_deg := rad_to_deg(atan(b.radius / maxf(dist, 1e-9)))
 	# Most planets stop at the camera's floor, where Jupiter's true disc is about 10 pixels.
 	stage.observer.fov = clampf(ang_deg * 2.0 * 3.0, MIN_FOV, 70.0)
+	return true
 
 ## Slew to J2000 direction `d` and follow it, at `fov_deg`. Refuses it below the horizon.
 func point_dir(d: DVec3, fov_deg := 4.0) -> void:
@@ -749,6 +834,7 @@ func sync_hud() -> void:
 	hud.set_slider("obsElev", h, "%d m" % int(roundf(h)) if not in_space() else "%d km" % roundi(h / 1000.0) if site_key != "galileo" else "—")
 	for k in ["lines", "names", "bounds"]:
 		hud.set_active("[data-obs-view=%s]" % k, get("show_" + k))
+	hud.set_active("obsEclFilter", solar_filter)
 	var c := TimeScales.calendar(civil())
 	var date_box: LineEdit = hud.get_el("obsDate")
 	if date_box != null and not date_box.has_focus():
@@ -782,6 +868,12 @@ func _readouts() -> void:
 		var d: DVec3 = b.scene_pos.sub(stage.cam_pos).normalized()
 		hud.set_text("obs" + n, "%+.1f°" % rad_to_deg(altitude_of(d)))
 	_badge(y, era)
+	var ecl := guide.lines()
+	hud.set_text("obsEclipse", ecl.title)
+	hud.set_text("obsEclHead", ecl.head)
+	for k in ["times", "now"]:
+		hud.set_text("obsEcl_" + k, ecl[k])
+		hud.set_shown("obsEcl_" + k, ecl[k] != "")
 
 ## Two significant figures.
 static func _sig(x: float) -> String:

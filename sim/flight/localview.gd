@@ -85,6 +85,8 @@ var _sun2_day := 0.0
 ## _set_ambient's colour. That sky is black once its sun has set, whatever its air is doing, and
 ## it only knows the key star.
 var sky_ambient := 1.0
+## The share of the day's light an eclipse leaves on the scene as it is drawn; 1 outside the Observatory.
+var daylight := 1.0
 ## Sun's altitude (°) over which High's ambient goes from the colour fill to the physical sky.
 const SKY_AMBIENT_FROM := 0.0
 const SKY_AMBIENT_TO := 10.0
@@ -752,11 +754,11 @@ func _light_local(flux: float, sun_vis: float, sun_l: Vector3, h: float) -> void
 	# A light's colour is sRGB and these are linear ratios: raw, the red sunset goes neon.
 	sun.light_color = Color(tint.r * sun_extinction.x, tint.g * sun_extinction.y, tint.b * sun_extinction.z).linear_to_srgb()
 	ground_mat.set_shader_parameter("uSunTint", sun_extinction)
-	sky_ambient = smoothstep(SKY_AMBIENT_FROM, SKY_AMBIENT_TO, rad_to_deg(asin(clampf(sun_l.y, -1.0, 1.0))))
+	sky_ambient = smoothstep(SKY_AMBIENT_FROM, SKY_AMBIENT_TO, rad_to_deg(asin(clampf(sun_l.y, -1.0, 1.0)))) * daylight
 	# Planetshine: strong in low orbit over a bright planet, gone in deep space, and from the
 	# night side. Most of it comes from under the vehicle, so it follows the Sun there.
 	var shine := clampf(0.75 * (1.0 - h / 8e5), 0.04, 0.75)
-	var day := clampf(planet_day(sun_l.y) + _sun2_day, 0.0, 1.0)
+	var day := clampf(planet_day(sun_l.y) + _sun2_day, 0.0, 1.0) * daylight
 	_set_ambient(lerpf(minf(night_bounce, shine), shine, day))
 
 ## How much of the planet under the vehicle a star at height `y` (sine) lights, 0..1.

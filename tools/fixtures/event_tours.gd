@@ -4,7 +4,7 @@ extends RefCounted
 
 const TOURS := {
 	"archive": [
-		["wait", 1.0], ["say", "Cosmic events: five things that happened,\nto be observed at the time they did"],
+		["wait", 1.0], ["say", "Cosmic events: six things that happened,\nto be observed at the time they did"],
 		["press", "Cosmic events"], ["wait", 1.5], ["press", "Shoemaker"], ["wait", 1.2],
 		["press", "GW150914"], ["wait", 1.2], ["press", "first image"], ["wait", 1.2], ["press", "GW170817"], ["wait", 1.2],
 	],
@@ -16,6 +16,28 @@ const TOURS := {
 		["say", "The Event Horizon Telescope, turned to the Milky Way's own black hole instead"], ["type", "obsDate", "2017-04-07 04:00"], ["choose", "obsElsewhere", "eht"], ["wait", 2.0], ["type", "obsTarget", "Sgr A*"], ["wait", 1.0], ["slide", "Exposure", 2.6], ["wait", 1.0], ["expose"], ["wait", 4.5], ["shot", "sgra"],
 		["say", "LIGO, listening for a merger that you make up"], ["choose", "obsElsewhere", "ligo_l"], ["wait", 2.0], ["type", "obsDate", "2015-10-20 09:00"], ["wait", 1.0], ["choose", "obsFilter", "add"], ["wait", 0.8], ["slide", "First mass", 36.0], ["slide", "Second mass", 29.0], ["slide", "Distance", 1.5], ["slide", "Exposure", 0.3], ["wait", 0.5], ["expose"], ["wait", 4.5], ["shot", "ligo"],
 		["say", "And the 1 m in Chile, on a galaxy eleven million light years off"], ["choose", "obsElsewhere", "swope"], ["wait", 2.0], ["type", "obsDate", "2026-10-15 04:00"], ["wait", 1.0], ["type", "obsTarget", "NGC 253"], ["wait", 2.0], ["slide", "Exposure", 2.3], ["press", "Full field"], ["wait", 0.5], ["expose"], ["wait", 4.5], ["shot", "galaxy"],
+	],
+	"eclipse1919": [
+		["wait", 0.8], ["press", "Cosmic events"], ["wait", 1.0], ["press", "weighed light"], ["wait", 1.0],
+		["say", "29 May 1919. Einstein says the Sun bends starlight by 1.75 arcseconds at its edge.\nNewton's gravity would give half"], ["wait", 4.0], ["seed", 7], ["press", "Observe"], ["wait", 2.5],
+		["say", "Sobral, Brazil: two cameras lying flat on a racecourse, fed by turning mirrors.\nThe Moon has an hour and a quarter to go"], ["wait", 4.0], ["shot", "camp"],
+		["press", "Source"], ["wait", 2.0], ["say", "Starlight on its way to Earth passes the Sun, and gravity turns it.\nThe bending is drawn 2,500 times too large, or nobody could see it"], ["wait", 5.0], ["shot", "rays"],
+		["press", "Newton"], ["wait", 2.0], ["press", "Einstein"], ["wait", 1.5], ["press", "From Earth"], ["wait", 1.5], ["say", "From Earth: amber is where each star is, blue is where it seems to be.\nWith the Sun covered, a camera can catch the difference"], ["wait", 5.0], ["shot", "earth"],
+		["press", "Station"], ["wait", 1.0], ["jump", -45.0], ["press", "1×"], ["say", "Under a minute left. The cloud has just parted"], ["until", "clock.t > -9.0", 60.0], ["say", ""], ["until", "clock.t > 9.0", 40.0], ["shot", "totality"],
+		["say", "Totality, for 5 minutes and 13 seconds. The programme of 1919 works the shutters.\nVenus and Mercury stand above the Sun"], ["wait", 6.0], ["press", "10×"], ["until", "clock.t > 306.0", 60.0], ["press", "1×"], ["say", ""], ["until", "clock.t > 319.0", 30.0], ["shot", "back"],
+		["press", "Roça Sundy"], ["wait", 1.5], ["jump", 8085.0], ["press", "1×"], ["say", "Two hours on, the island of Príncipe. Eddington has rained-out skies"], ["until", "clock.t > 8112.0", 60.0], ["shot", "cloud"],
+		["press", "10×"], ["until", "clock.t > 8352.0", 60.0], ["press", "1×"], ["say", "In the last minute it thins. The plates taken now are the ones that count"], ["until", "clock.t > 8385.0", 60.0], ["shot", "thin"],
+		["press", "Instrument"], ["wait", 0.8], ["press", "Sobral"], ["jump", 36400.0], ["wait", 0.8], ["press", "4-inch"], ["press", "Plates"], ["until", "plate_now() != null and plate_now().image != null", 30.0], ["wait", 0.6],
+		["say", "That night, the darkroom. On a negative black is light: the corona,\nand round it seven stars, the same seven they caught"], ["wait", 5.0], ["shot", "plate"],
+		["press", "Roça Sundy"], ["wait", 0.5], ["press", "K"], ["until", "plate_now().image != null", 30.0], ["wait", 1.0], ["say", "Eddington's first plates show nothing but cloud"], ["wait", 2.5], ["press", "V"], ["until", "plate_now().image != null", 30.0], ["wait", 1.0], ["say", "One of his last shows a few stars"], ["wait", 3.0], ["shot", "few-stars"],
+		["press", "Sobral"], ["jump", 4313000.0], ["wait", 1.0], ["press", "4-inch"], ["press", "Measure"], ["until", "plate_now().image != null", 30.0], ["wait", 1.0],
+		["say", "In July the same stars stand in the night sky, with no Sun near them.\nUnder the microscope, set the wire on a star in both plates"], ["wait", 3.5],
+		["plot_at", "Beside the Sun", "plate_now().centre(Vector2(plate_now().stars[0].x, plate_now().stars[0].y)) - Vector2(plate_now().stars[0].x, plate_now().stars[0].y).snapped(Vector2(12, 12))"], ["wait", 1.0],
+		["plot_at", "Without it", "other_of(cam, plate_at[cam]).centre(Vector2(other_of(cam, plate_at[cam]).stars[0].x, other_of(cam, plate_at[cam]).stars[0].y)) - Vector2(other_of(cam, plate_at[cam]).stars[0].x, other_of(cam, plate_at[cam]).stars[0].y).snapped(Vector2(12, 12))"], ["wait", 2.0], ["shot", "wire"],
+		["say", "Or have every star on every plate measured"], ["press", "Measure every plate"], ["until", "busy == \"\" and sums.has(\"four\") and sums.four.fits.size() > 4", 60.0], ["wait", 1.0],
+		["press", "Weigh"], ["wait", 1.5], ["say", "How far each star moved out from the Sun, with the camera's own faults solved for\nand taken off. Amber is the best fit"], ["wait", 5.5], ["shot", "weigh"], ["press", "Take this as the result"], ["wait", 2.0],
+		["press", "Roça Sundy"], ["wait", 0.5], ["press", "Measure"], ["wait", 1.0], ["press", "Measure every plate"], ["until", "busy == \"\" and sums.has(\"principe\")", 60.0], ["press", "Weigh"], ["wait", 1.0], ["say", "Eddington's few stars say much less. His error is large here, as it was in 1919"], ["wait", 4.0], ["shot", "few"], ["press", "Take this as the result"], ["wait", 1.5],
+		["say", "Your numbers beside theirs. Another run has other weather and other noise"], ["wait", 4.5], ["shot", "results"],
 	],
 	"sl9": [
 		["wait", 0.8], ["press", "Cosmic events"], ["wait", 0.8], ["press", "Shoemaker"], ["wait", 1.0], ["seed", 7],
@@ -99,7 +121,7 @@ const TOURS := {
 		["say", "Your numbers beside the published ones"], ["wait", 4.0],
 	],
 	"sn1987a": [
-		["wait", 0.8], ["press", "Cosmic events"], ["wait", 1.0], ["seed", 7],
+		["wait", 0.8], ["press", "Cosmic events"], ["wait", 0.8], ["press", "Supernova 1987A"], ["wait", 1.0], ["seed", 7],
 		["say", "Supernova 1987A: the nearest exploding star seen since 1604"], ["wait", 2.5], ["press", "Observe"], ["wait", 2.0],
 		["say", "23 February 1987, 07:20 UTC. The clock is running,\nand nothing on screen says that a star is about to die"], ["wait", 4.0],
 		["say", "Our telescope is a 10-inch camera at Las Campanas in Chile.\nWait for dark, then photograph the Large Magellanic Cloud"], ["press", "Wait for dark"], ["wait", 3.0], ["shot", "site"],

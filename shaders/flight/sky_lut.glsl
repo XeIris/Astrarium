@@ -19,7 +19,11 @@ layout(set = 0, binding = 4, std140) uniform Params {
 	vec4 p5; // (uBetaMExt.xyz, 0)
 	vec4 p6; // (uBetaO.xyz, 0)
 	vec4 p7; // (uMieG.xyz, 0)
+	vec4 p8; // the Moon's centre from the Sun's, Sun radii: towards the Sun, up, across; w 1 in an eclipse
+	vec4 p9; // separations with the Sun least and wholly uncovered, shift per metre, 0
 } P;
+// The light an eclipse leaves (sim/observatory/eclipse_sky.gd).
+layout(set = 0, binding = 5) uniform sampler2D uEclTab;
 
 const float PI = 3.14159265359;
 const float HALF_PI = 1.57079632679;
@@ -52,6 +56,27 @@ vec3 sun_depth_fast(float rp2, float bs, float R, float R2, float top2, float in
 	}
 	acc *= t1;
 	return P.p3.xyz * acc.x + P.p5.xyz * acc.y + P.p6.xyz * acc.z;
+}
+
+// As sky_dome.gdshader's sun_left() and air_left(), with x towards the Sun and z across.
+vec3 sun_left(vec3 q, vec3 s) {
+	float x = length(P.p8.xyz - (q - s * dot(q, s)) * P.p9.z);
+	float u = sqrt(clamp((x - P.p9.x) / (P.p9.y - P.p9.x), 0.0, 1.0));
+	return textureLod(uEclTab, vec2((0.5 + u * 127.0) / 128.0, 0.5), 0.0).rgb;
+}
+vec3 air_left(vec3 q, vec3 s) {
+	const float RING[5] = float[5](5.096e3, 14.704e3, 42.426e3, 122.417e3, 353.222e3);
+	vec3 acc = vec3(0.0);
+	vec3 sum = vec3(0.0);
+	for (int i = 0; i < 5; i++) {
+		vec3 w = exp(-RING[i] / vec3(137e3, 118e3, 102e3));
+		for (int j = 0; j < 6; j++) {
+			float a = (float(j) + 0.5) * PI / 3.0;
+			acc += w * sun_left(q + vec3(cos(a), 0.0, sin(a)) * RING[i], s);
+		}
+		sum += w * 6.0;
+	}
+	return acc / sum;
 }
 
 vec3 deep_haze(float h, float sy) {
@@ -101,7 +126,9 @@ void main() {
 	}
 	float dy = sin(el);
 	float cos_el = cos(el);
+	bool ecl = P.p8.w > 0.5;
 	float az = (float(px.x) / float(sz.x - 1)) * PI;
+	if (ecl) az = 2.0 * az - PI;
 	float sy = P.p2.y;
 	float cos_els = sqrt(max(1.0 - sy * sy, 0.0));
 	float mu = clamp(dy * sy + cos_el * cos_els * cos(az), -1.0, 1.0);
@@ -152,8 +179,12 @@ void main() {
 	vec3 I_m = vec3(0.0);  // Mie direct without phase pm(mu)
 	float span = t1 - t0;
 	float prev = 0.0;
-	for (int i = 1; i <= 16; i++) {
-		float u = float(i) * (1.0 / 16.0);
+	vec3 s = vec3(cos_els, sy, 0.0);
+	vec3 d = vec3(cos_el * cos(az), dy, cos_el * sin(az));
+	// The shadow's edge crosses the ray a hundred kilometres out, where the steps are longest.
+	int steps = ecl ? 32 : 16;
+	for (int i = 1; i <= steps; i++) {
+		float u = float(i) / float(steps);
 		float f = u * u;
 		float tm = t0 + span * 0.5 * (f + prev);
 		float ds = span * (f - prev);
@@ -170,9 +201,14 @@ void main() {
 		vec3 ms = textureLod(uMS, uv * ms_scale + ms_bias, 0.0).rgb;
 		vec3 scat_r = betaR * dn.x;
 		vec3 scat_m = betaM * dn.y;
+		vec3 once = vec3(1.0);
+		if (ecl) {
+			once = sun_left(d * tm, s);
+			ms *= air_left(d * tm, s);
+		}
 		L_rm += tr_v * (scat_r + scat_m) * ms * ds;
 		if (!shadowed) {
-			vec3 tr = tr_v * exp(-sd);
+			vec3 tr = tr_v * exp(-sd) * once;
 			L_rm += tr * (scat_r * pr) * ds;
 			I_m += tr * scat_m * ds;
 		}

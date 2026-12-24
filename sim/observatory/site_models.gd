@@ -2,7 +2,7 @@ class_name SiteModels
 extends RefCounted
 
 # The authored structures (model_sources/blender/*_sites.py, observatory_craft.py), one
-# stage_<name> node each in five libraries under assets/sites/. Those files are built, not
+# stage_<name> node each in six libraries under assets/sites/. Those files are built, not
 # committed: a caller that gets null stands up its own blocks (SiteFallback).
 
 const DIR := "res://assets/sites/%s.glb"
@@ -10,6 +10,7 @@ const STAGES := {
 	"radio_sites": ["alma12a", "alma12b", "alma12c", "alma7", "alma_aos", "apex", "iram30", "jcmt", "sma", "sma_hangar", "lmt", "smt", "spt", "spt_dsl", "maser_rack"],
 	"gw_sites": ["ligo_corner", "ligo_arm", "ligo_mid", "ligo_end", "virgo_corner", "virgo_arm", "virgo_end", "quad", "bsc", "bsc_cut", "beamtube", "beamsplitter_table"],
 	"sn_sites": ["kamiokande", "pmt20", "pmt20_lod", "imb", "pmt8", "pmt8_lod", "lco_astrograph", "lco_swope", "lco_dupont", "lco_magellan", "blink", "plate"],
+	"eclipse_sites": ["ecl_astrograph", "ecl_four", "ecl_table", "ecl_grandstand", "ecl_roca"],
 	"observatory_craft": ["hubble", "galileo", "fermi"],
 }
 

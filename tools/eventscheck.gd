@@ -40,6 +40,9 @@ func _initialize() -> void:
 		if only == "" or only == id:
 			await event(id)
 			await pace(id)
+			if id == "eclipse1919":
+				await waiting()
+				await partners()
 	await leaving()
 	root.remove_child(stage)
 	stage.free()
@@ -85,6 +88,13 @@ func catalogue() -> void:
 		var m: Dictionary = EventCatalog.EVENTS[id]
 		check(EventCatalog.available(id), "%s has its run" % id)
 		check(FileAccess.file_exists("res://" + String(m.doc)), "%s has its physics page" % id)
+	# The archive opens on whichever event is first in it.
+	var tours: Dictionary = load("res://tools/fixtures/event_tours.gd").TOURS
+	for id: String in tours:
+		if not EventCatalog.EVENTS.has(id): continue
+		var pressed := (tours[id] as Array).filter(func(s): return s[0] == "press").map(func(s): return String(s[1]))
+		var go := pressed.find("Observe")
+		check(go > 0 and String(EventCatalog.EVENTS[id].title).to_lower().contains(pressed[go - 1].to_lower()), "the walkthrough of %s chooses it before observing" % id)
 	check(EventRun.off_by({"published": 10.0, "sigma": [1.0, 2.0]}, {"value": 14.0, "sigma": 0.0}) == 2.0, "asymmetric errors take the side they are on")
 
 func event(id: String) -> void:
@@ -116,6 +126,12 @@ func event(id: String) -> void:
 		ev.select_station(String(s.key))
 		await frames(3)
 		check(run.station == s.key, "%s: at %s" % [id, s.key])
+	# A countdown on a button changes every second; a click must not lose the button it began on.
+	var buttons: Array = ev.deck.station_box.get_children()
+	for i in 3:
+		ev.skip_to(run.clock.t + 1.0)
+		ev.deck.sync()
+	check(ev.deck.station_box.get_children() == buttons, "%s keeps its station buttons as the clock runs" % id)
 	for m: Dictionary in tl.marks:
 		if float(m.t) > run.clock.t: ev.skip_to(float(m.t) + 1e-3)
 		await frames(1)
@@ -138,7 +154,8 @@ func event(id: String) -> void:
 
 ## What to set going first, then a stretch and a step of it, seconds.
 const PACE := {"sn1987a": ["", 0.0, 40000.0, 25.0], "sl9": ["suggest", -1300.0, 2700.0, 2.0], "gw150914": ["", -600.0, 1200.0, 1.0],
-	"m87": ["call:go", 0.0, 30000.0, 15.0], "gw170817": ["", -60.0, 45000.0, 25.0]}
+	"m87": ["call:go", 0.0, 30000.0, 15.0], "gw170817": ["", -60.0, 45000.0, 25.0],
+	"eclipse1919": ["", -200.0, 9000.0, 5.0]}
 
 ## A stretch lived through at a playing pace leaves the same record as a jump over it.
 func pace(id: String) -> void:
@@ -157,6 +174,59 @@ func pace(id: String) -> void:
 		ev.open_archive()
 		await frames(2)
 	check(got[0] == got[1], "%s: the same record at a playing pace\n  jump: %s\n  steps: %s" % [id, got[0], got[1]])
+
+## A page opened before there is anything for it fills in when there is, without being left and opened again.
+func waiting() -> void:
+	var ev: CosmicEvents = stage.events
+	for r: Array in [["plates", "darkroom", "whole"], ["measure", "july", "loupe_e"], ["fit", "darkroom", "bend"]]:
+		ev.start("eclipse1919", {"seed": 7})
+		ev.set_view("data")
+		if r[0] == "measure": ev.run.act("to", "darkroom")
+		ev.run.page = r[0]
+		ev.deck.sync()
+		check(not ev.deck.console._plots.has(r[2]), "1919: %s has nothing to show yet" % r[0])
+		ev.run.act("to", r[1])
+		ev.deck.sync()
+		check(ev.deck.console._plots.has(r[2]), "1919: %s shows its plots once they exist" % r[0])
+		ev.open_archive()
+		await frames(2)
+
+## July brings an unmeasured plate another partner while the first is under the microscope: the picture follows, and a
+## click made on the old one is not set down against the new.
+func partners() -> void:
+	var ev: CosmicEvents = stage.events
+	ev.start("eclipse1919", {"seed": 7})
+	ev.set_view("data")
+	var run := ev.run as Eclipse1919Run
+	run.page = "measure"
+	var until := func(n: int) -> void:
+		for d in range(10, 19):
+			if run.others.four.size() < n: ev.skip_to(run.clock.at(1919, 7, d, 9))
+	until.call(1)
+	run.act("plate", "1")
+	ev.deck.sync()
+	var c: Eclipse1919Console = ev.deck.console
+	var look := func(n: int) -> bool:
+		var o := run.other_of("four", n)
+		return c._plots.loupe_c.items[0].tex.get_image().get_data() == o.loupe(c._about(c._star(o))).get_data()
+	var first := run.other_of("four", 1)
+	check(look.call(1), "1919: the microscope shows the first July plate")
+	until.call(2)
+	ev.deck.sync()
+	check(run.other_of("four", 1) != first and look.call(1), "1919: and the second, once that is the partner")
+	run.act("plate", "2")
+	ev.deck.sync()
+	until.call(3)
+	c._wire("c", Vector2.ZERO)
+	check(run.readings.four.is_empty(), "1919: a click on a plate no longer there sets no wire")
+	check(look.call(2), "1919: but brings its successor")
+	c._wire("c", Vector2.ZERO)
+	check(run.readings.four.get(2, {}).size() == 1, "1919: on which one does")
+	until.call(5)
+	ev.deck.sync()
+	check(look.call(2) and run.other_of("four", 2) == run.others.four[2], "1919: and which it keeps")
+	ev.open_archive()
+	await frames(2)
 
 func leaving() -> void:
 	stage.set_app_mode("sandbox")

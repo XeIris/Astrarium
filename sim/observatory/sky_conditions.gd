@@ -18,6 +18,8 @@ const SITES := {
 	"hanford": {"sky_v": 20.9, "k_v": 0.22, "seeing": 2.0, "glow": 14.0},
 	"livingston": {"sky_v": 20.3, "k_v": 0.3, "seeing": 2.0, "glow": 15.0},
 	"cascina": {"sky_v": 19.9, "k_v": 0.3, "seeing": 2.0, "glow": 17.0},
+	"sobral": {"sky_v": 21.8, "k_v": 0.25, "seeing": 1.8, "glow": 12.0},
+	"principe": {"sky_v": 21.8, "k_v": 0.28, "seeing": 1.8, "glow": 12.0},
 	"custom": {"sky_v": 21.0, "k_v": 0.2, "seeing": 1.0},
 }
 
@@ -68,8 +70,12 @@ static func _x(z_deg: float) -> float:
 	return pow(1.0 - 0.96 * s * s, -0.5)
 
 ## The Sun's sky at the zenith, V mag/arcsec²: Patat et al. (2006) for a solar zenith
-## distance of 95–105°; above that a straight run to a clear day's ≈ 4; INF once dark.
-static func twilight_v(sun_alt: float) -> float:
+## distance of 95–105°; above that a straight run to a clear day's ≈ 4; INF once dark. `shade` is the
+## share of it an eclipse leaves (EclipseSky.zenith).
+static func twilight_v(sun_alt: float, shade := 1.0) -> float:
+	return _sunlit_v(sun_alt) - (2.5 * U.log10(shade) if shade < 1.0 else 0.0)
+
+static func _sunlit_v(sun_alt: float) -> float:
 	var z := 90.0 - sun_alt
 	if z >= 108.0: return INF
 	if z >= 105.0: return 11.84 + 1.518 * 10.0 - 0.057 * 100.0 + (z - 105.0) * 2.0
@@ -84,8 +90,8 @@ static func twilight_v(sun_alt: float) -> float:
 ## the light: the sky at sunset is about 70 times dimmer than by day but still looks bright.
 ## The exponent is by eye. Capped near the end of civil twilight: past it, more exposure
 ## would only show how little sunlit air is left.
-static func twilight_exposure(sun_alt: float) -> float:
-	var tw := twilight_v(sun_alt)
+static func twilight_exposure(sun_alt: float, shade := 1.0) -> float:
+	var tw := twilight_v(sun_alt, shade)
 	if not is_finite(tw): return EXPOSURE_MAX
 	return minf(pow(nl_of_v(DAY_V) / nl_of_v(tw), EXPOSURE_POWER), EXPOSURE_MAX)
 
@@ -106,9 +112,9 @@ static func night_glow(c: Dictionary, spot := {}) -> float:
 ## How far a star's drawn flux falls with the sky's brightness: a threshold under the
 ## square root of the background (de Vries–Rose) puts the limit near V 1–2 at the Sun's −6°,
 ## down to the flight view's daylight exposure. `c` is a SITES row.
-static func star_gain(c: Dictionary, sun_alt: float) -> float:
+static func star_gain(c: Dictionary, sun_alt: float, shade := 1.0) -> float:
 	var dark := nl_of_v(float(c.sky_v))
-	var tw := twilight_v(sun_alt)
+	var tw := twilight_v(sun_alt, shade)
 	return maxf(sqrt(dark / (dark + (nl_of_v(tw) if is_finite(tw) else 0.0))), DAY_STAR_GAIN)
 
 ## How many times brighter the Moon makes the zenith than the night, or twilight, does alone.
@@ -119,12 +125,12 @@ static func moonlit(c: Dictionary, sun_alt: float, alpha: float, alt_moon: float
 
 ## V mag/arcsec² at a target: the dark sky brightened along the slant (airglow's van
 ## Rhijn law, mostly), then twilight and moonlight added. `c` is a SITES row.
-static func sky_v(c: Dictionary, alt_target: float, sun_alt: float, moon_alpha: float, moon_rho: float, alt_moon: float) -> float:
+static func sky_v(c: Dictionary, alt_target: float, sun_alt: float, moon_alpha: float, moon_rho: float, alt_moon: float, shade := 1.0) -> float:
 	var x := airmass(alt_target)
 	# Half the dark sky brightens with the slant (Patat 2008's f ≈ 0.5, in V).
 	var dark: float = float(c.sky_v) - 2.5 * U.log10(0.5 + 0.5 * x)
 	var nl := nl_of_v(dark)
-	var tw := twilight_v(sun_alt)
+	var tw := twilight_v(sun_alt, shade)
 	if is_finite(tw): nl += nl_of_v(tw)
 	nl += moon_nl(float(c.k_v), moon_alpha, moon_rho, alt_moon, alt_target)
 	return v_of_nl(nl)

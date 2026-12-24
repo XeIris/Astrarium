@@ -30,13 +30,16 @@ const SITES := {
 	"hanford": {"name": "Hanford", "where": "Washington, USA", "lat": 46.4551468, "lon": -119.4076571, "h": 162.7},
 	"livingston": {"name": "Livingston", "where": "Louisiana, USA", "lat": 30.5628943, "lon": -90.7742404, "h": 19.4},
 	"cascina": {"name": "Cascina", "where": "Tuscany, Italy", "lat": 43.6314145, "lon": 10.5044966, "h": 5.0},
+	# The camps of the 1919 eclipse: Dyson, Eddington & Davidson 1920, with Sobral's longitude from its errata.
+	"sobral": {"name": "Sobral", "where": "Ceará, Brazil", "lat": -(3.0 + 41.0 / 60.0 + 33.0 / 3600.0), "lon": -15.0 * (2.0 + 41.0 / 60.0 + 25.0 / 3600.0), "h": 70.0},
+	"principe": {"name": "Roça Sundy", "where": "Príncipe, Gulf of Guinea", "lat": 1.0 + 40.0 / 60.0, "lon": 15.0 * (29.0 / 60.0 + 32.0 / 3600.0), "h": 152.0},
 	# In space (SpaceVantage): the place under them comes from the orbit, each frame.
 	"hubble": {"name": "Hubble", "where": "low Earth orbit", "lat": 0.0, "lon": 0.0, "h": 594500.0, "space": true},
 	"fermi": {"name": "Fermi", "where": "low Earth orbit", "lat": 0.0, "lon": 0.0, "h": 540000.0, "space": true},
 	"galileo": {"name": "Galileo", "where": "on the way to Jupiter", "lat": 0.0, "lon": 0.0, "h": 0.0, "space": true},
 }
 const ORDER := ["jodrell", "maunakea", "paranal", "lascampanas", "chajnantor", "picoveleta", "sierranegra", "mtgraham", "southpole",
-	"hanford", "livingston", "cascina", "hubble", "fermi", "galileo"]
+	"hanford", "livingston", "cascina", "sobral", "principe", "hubble", "fermi", "galileo"]
 
 ## "53.236° N, 2.307° W, 78 m".
 static func describe(lat: float, lon: float, h: float) -> String:

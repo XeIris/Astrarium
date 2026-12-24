@@ -484,6 +484,14 @@ CORE = {
     "ground-cell-split": ([("sim/observatory/site_scene.gd", "if tx + ty <= 1.0: return h00 + tx * (h10 - h00) + ty * (h01 - h00)",
                             "if tx <= ty: return h00 + tx * (h10 - h00) + ty * (h01 - h00)")], ["groundcheck"],
                           "contact read across the other diagonal of a cell than the mesh draws", ["drawn_height is the mesh"]),
+    "light-bends-by-half": ([("sim/observatory/apparent_place.gd", "scaled((1.0 + gamma) * SUN_M / r / (1.0 - c))", "scaled(SUN_M / r / (1.0 - c))")],
+                            ["eclipse1919check-model"], "starlight bent by Newton's half whatever the law asked for", ["falls as 1/r at"]),
+    "light-bends-inward": ([("sim/observatory/apparent_place.gd", "return n.add(n.scaled(c).sub(s)", "return n.sub(n.scaled(c).sub(s)")],
+                           ["eclipse1919check-model"], "stars drawn toward the Sun instead of away from it", ["falls as 1/r at", "at 90° from the Sun"]),
+    "eclipse-sun-without-aberration": ([("sim/observatory/solar_eclipse.gd", " - ABERRATION / e[2]", "")], ["eclipsecheck"],
+                                       "the Sun's geometric place in an eclipse, 20″ and half a minute off", ["greatest eclipse to a few seconds"]),
+    "shadow-parallax": ([("sim/observatory/eclipse_sky.gd", "per_m = 1.0 / (m.length() * rs)", "per_m = 2.0 / (m.length() * rs)")], ["eclipsecheck"],
+                        "the Moon's shadow half as wide in the air as on the ground", ["the zenith under a shadow"]),
 }
 GROUPS = {"core": list(CORE), "galaxy": list(GALAXY) + list(KNOWN_MISSES)}
 TABLE = {**CORE, **GALAXY, **KNOWN_MISSES}

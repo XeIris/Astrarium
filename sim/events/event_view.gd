@@ -51,7 +51,7 @@ func dispose() -> void:
 func lens() -> Variant:
 	return null
 
-## Labels pinned to the scene: [{at (Vector3, in root's space), text, sub}].
+## Labels pinned to the scene: [{at (Vector3, in root's space), text, sub, side (which way it stands off, up and right by default)}].
 func labels() -> Array:
 	return []
 
