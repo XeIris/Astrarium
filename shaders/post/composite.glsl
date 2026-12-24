@@ -8,7 +8,7 @@ layout(set = 0, binding = 1) uniform sampler2D tBloom;
 layout(rgba8, set = 0, binding = 2) uniform restrict writeonly image2D outImg;
 layout(push_constant, std430) uniform PC {
 	float bloomStrength, exposure, vignette, grain;
-	float time, pad0, pad1, pad2;
+	float time, photo, pad1, pad2;
 } pc;
 
 // ACES RRT+ODT, Stephen Hill's fit. Unlike the cheap Narkowicz curve this
@@ -45,10 +45,18 @@ void main(){
 	vec2 fragCoord = vec2(float(p.x) + 0.5, float(sz.y - p.y) - 0.5);
 
 	vec3 col = texture(tScene, vUv).rgb;
-	col += texture(tBloom, vUv).rgb * pc.bloomStrength;
+	col += texture(tBloom, vUv).rgb * pc.bloomStrength * mix(1.0, 0.045, pc.photo);
 
 	col *= pc.exposure;
-	col = acesFitted(col);
+	if (pc.photo > 0.0) {
+		// Lupton et al. (2004): one stretch of intensity keeps the colours of bright arms.
+		float y = max(dot(col, vec3(0.2126, 0.7152, 0.0722)), 1e-7);
+		vec3 rgb = max(col, vec3(0.0)) * (asinh(2.2 * y) / (6.5 * y));
+		rgb /= max(1.0, max(rgb.r, max(rgb.g, rgb.b)));
+		col = mix(acesFitted(col), rgb, pc.photo);
+	} else {
+		col = acesFitted(col);
+	}
 
 	// Optical vignette — a real lens falls off toward the corners, and the
 	// darker frame edge makes the bright centre read as brighter still.
@@ -57,7 +65,7 @@ void main(){
 
 	// Sensor grain, scaled down in the highlights the way shot noise really is.
 	float n = hash(fragCoord + fract(pc.time) * 137.0) - 0.5;
-	col += n * pc.grain * (1.0 - 0.7 * dot(col, vec3(0.333)));
+	col += n * pc.grain * mix(1.0, 0.06, pc.photo) * (1.0 - 0.7 * dot(col, vec3(0.333)));
 
 	// linear → sRGB
 	col = max(col, vec3(0.0));

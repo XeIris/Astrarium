@@ -72,6 +72,10 @@ RULES = (
     Rule("lessons-data-only", "sim/lessons.gd is data with no scene access; lessonui.gd executes its requests",
          ("sim/lessons.gd",), r"\b(?:get_tree|get_node|get_parent|Engine\.get_main_loop|add_child)\s*\(|(?<![\w\"'])\$[A-Za-z_\"]",
          ("get_tree().paused = true", "var hud = $HUD"), ('"do": {"focus": "earth"}', 'var cost := "$5"')),
+    Rule("workers-share", "workers that enter new GDScript together can crash the engine; U.share and GwJobs let the first go alone",
+         ("sim/*.gd", "core/*.gd", "ui/*.gd", "render/*.gd", "tools/*.gd", "main.gd"), r"\badd_group_task\s*\(",
+         ("var id := WorkerThreadPool.add_group_task(f, n, -1, true)",), ('U.share(n, f, "rows")', "WorkerThreadPool.add_task(f)"),
+         exclude=("core/u.gd", "sim/events/gw/gw_jobs.gd")),
     Rule("no-native-fma", "native kernels must match GDScript bit for bit; explicit FMA breaks IEEE rounding parity",
          ("native/*",), r"\b(?:vfmaq?_\w+|vfmsq?_\w+|fma[fl]?|__builtin_fma\w*)\s*\(",
          ("acc = vfmaq_f64(acc, a, b);", "double x = fma(a, b, c);", "double y = __builtin_fma(a, b, c);"),
@@ -244,8 +248,28 @@ def check_packed_alias_mutations(code):
     return hits
 
 
+# Shaders of the world the temperature camera draws a second time.
+TEMP_PASS_SHADERS = ("shaders/bodies/*.gdshader", "shaders/events/*.gdshader", "shaders/galaxy/*.gdshader", "shaders/sky/*.gdshader")
+
+
+def misses_temp_pass(code, read=lambda path: ""):
+    """Whether a spatial shader, or what it includes, never asks which pass it is drawn in."""
+    if not re.search(r"\bshader_type\s+spatial\b", code) or re.search(r"\bis_temp_pass\s*\(", code):
+        return False
+    included = re.findall(r'#include\s+"res://([^"]+)"', code)
+    return not any(re.search(r"(?<!bool )\bis_temp_pass\s*\(", read(path)) for path in included)
+
+
 def selftest():
     problems = []
+    include = '#include "res://a.gdshaderinc"\n'
+    for code, inc, want in (("shader_type spatial;\nvoid fragment() { ALBEDO = c; }", "", True),
+                            ("shader_type spatial;\n" + include, "bool is_temp_pass(uint layers) { return true; }", True),
+                            ("shader_type spatial;\nvoid fragment() { if (is_temp_pass(CAMERA_VISIBLE_LAYERS)) discard; }", "", False),
+                            ("shader_type spatial;\n" + include, "void f() { if (is_temp_pass(CAMERA_VISIBLE_LAYERS)) discard; }", False),
+                            ("shader_type canvas_item;", "", False)):
+        if misses_temp_pass(code, lambda path: inc) != want:
+            problems.append(f"temperature-pass: sample misjudged: {code!r}")
     for rule in RULES:
         regex = re.compile(rule.pattern)
         problems += [f"{rule.name}: bad sample not matched: {s!r}" for s in rule.bad if not regex.search(s)]
@@ -284,6 +308,7 @@ def main():
             print(f"{rule.name}: {rule.why}")
         print("packed-array-alias-mutation: mutating a conditionally aliased Packed*Array detaches a copy-on-write clone")
         print("native-required-flags: native/build.sh keeps exact IEEE FP flags (-ffp-contract=off, -fno-fast-math, -fno-builtin-sin/cos)")
+        print("temperature-pass: every spatial shader in the orrery's world publishes its temperature or discards (docs/godot.md)")
         print("kernel-twins: constants shared across paired kernels or shaders have one value")
         return 0
     failures = selftest()
@@ -315,6 +340,15 @@ def main():
                 violations += 1
                 print(f"RULECHECK VIOLATION native-required-flags native/build.sh: missing {flag}\n"
                       "  rule: native kernels must keep exact IEEE FP flags to match GDScript bit for bit")
+    def source(path):
+        return strip_comments((ROOT / path).read_text(encoding="utf-8", errors="replace"), Path(path).suffix)
+    for path in tracked(TEMP_PASS_SHADERS):
+        if options.paths and path not in options.paths:
+            continue
+        if misses_temp_pass(source(path), source):
+            violations += 1
+            print(f"RULECHECK VIOLATION temperature-pass {path}: is_temp_pass is never asked\n"
+                  "  rule: the temperature camera draws it too, and would read its colour as a temperature")
     for gd, c, names in TWINS:
         if options.paths and gd not in options.paths and c not in options.paths:
             continue
@@ -327,7 +361,7 @@ def main():
                 violations += 1
                 print(f"RULECHECK VIOLATION kernel-twins {gd} {name} = {left[name]!r} but {c} {twin} = {right[twin]!r}\n"
                       "  rule: both sides must stay identical; change them together")
-    print(f"RULECHECK DONE rules={len(RULES) + 3} violations={violations + len(failures)}")
+    print(f"RULECHECK DONE rules={len(RULES) + 4} violations={violations + len(failures)}")
     return 1 if violations or failures else 0
 
 

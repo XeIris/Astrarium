@@ -25,6 +25,7 @@ uniform float uAngR = 0.00465;          // angular radius, rad
 uniform float uExtent = 0.75;           // the quad's half-size, as tan(angle)
 uniform vec3 uColor = vec3(1.0);        // the star's colour, luminance 1
 uniform float uRadiance = 1500.0;       // disc centre, HDR
+uniform float uDisc = 1.0;              // 0: the glare alone, another pass drawing the disc (an eclipse)
 uniform vec3 uTau = vec3(0.0);          // zenith optical depth at the observer, per channel
 uniform float uAirMass = 1.0;           // relative air column along the sun line
 uniform float uAureole = 0.0;           // aerosol column along the sun line, 0 in vacuum
@@ -108,7 +109,7 @@ void fragment() {
 	float r_draw = max(uAngR, 1.2 * px);
 	float ext = vQuadMeta.x;
 	float window = 1.0 - smoothstep(0.45 * ext, 0.92 * ext, th);
-	float edge = 1.0 - smoothstep(r_draw - px * 0.7, r_draw + px * 0.7, th);
+	float edge = uDisc * (1.0 - smoothstep(r_draw - px * 0.7, r_draw + px * 0.7, th));
 	if (edge <= 0.0 && (window <= 0.0 || (uGlare <= 0.0 && uAureole <= 0.0))) discard;
 
 	float d_thresh = vQuadMeta.y;

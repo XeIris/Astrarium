@@ -57,8 +57,10 @@ func _init() -> void:
 	shade = TextureRect.new()
 	var g := Gradient.new()
 	g.set_color(0, Color(0, 0, 0, 0.0))
-	g.set_color(1, Color(0, 0, 0, 0.82))
-	g.set_offset(0, 0.42)
+	g.set_color(1, Color(0, 0, 0, 0.86))
+	g.set_offset(0, 0.36)
+	# Half way down already behind the name: some of the sites are snow.
+	g.add_point(0.66, Color(0, 0, 0, 0.55))
 	var gt := GradientTexture2D.new()
 	gt.gradient = g
 	gt.fill_from = Vector2(0, 0); gt.fill_to = Vector2(0, 1)

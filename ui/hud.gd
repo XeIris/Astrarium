@@ -83,7 +83,7 @@ const SECTION_MODE := {
 	"Imaging Band": "sandbox", "View & Camera": "sandbox", "Time": "sandbox",
 	"Focused Object": "sandbox", "Object Foundry": "sandbox", "Painter": "sandbox",
 	"Spaceflight": "flight", "Quick Spawn": "sandbox", "Bodies": "sandbox",
-	"Observatory": "observatory", "Showcase": "showcase",
+	"Observatory": "observatory", "Solar eclipses": "observatory", "Showcase": "showcase",
 	"Galaxy": "galaxy",
 }
 const OPEN_BY_DEFAULT := {
@@ -1057,6 +1057,17 @@ func set_section_open(sec: Dictionary, open: bool) -> void:
 	var tw := create_tween()
 	tw.tween_property(a, "rotation_degrees", 90.0 if open else 0.0, 0.16)
 
+## Open a section of the controls and bring it into view.
+func show_section(title: String) -> void:
+	var sec := section(title)
+	if sec.is_empty(): return
+	set_section_open(sec, true)
+	# Its lines are laid out over the next frames.
+	for i in 3: await get_tree().process_frame
+	var sc := control_panel.scroll
+	if sc != null and sec.head.is_visible_in_tree():
+		sc.scroll_vertical = int(sec.head.get_global_rect().position.y - sc.get_global_rect().position.y) + sc.scroll_vertical - 12
+
 func section(title: String) -> Dictionary:
 	for s in sections:
 		if s.title == title:
@@ -1305,9 +1316,10 @@ func _build_galaxy(b: Node) -> void:
 		B(rg, "Toggle", r[1], "[data-gal-rate=%s]" % str(r[0]), r[2]).pressed.connect(func(): galaxy_action.emit("rate", r[0]))
 	m(L(s, "View", ROW_LABEL), 0.0, 4.0)
 	var vg := grid(s, [1.0, 1.0, 1.0], 4.0, 4.0, 0.0, 8.0)
-	for f in [["whole", "Whole", "The galaxy from 60 kpc"], ["face", "Face-on", "From above the north galactic pole"], ["edge", "Edge-on", "In the plane"],
+	for f in [["whole", "Whole", "Frame the entire galaxy"], ["face", "Face-on", "From above the north galactic pole"], ["edge", "Edge-on", "In the plane"],
 			["sun", "The Sun", "From the Sun, following it round the Galaxy: the real stars of our sky, measured by Gaia and Hipparcos, joined to the model"], ["centre", "Centre", "The inner galaxy and the bulge"]]:
 		B(vg, "Toggle", f[1], "[data-gal-frame=%s]" % f[0], f[2]).pressed.connect(func(): galaxy_action.emit("frame", f[0]))
+	B(vg, "Toggle", "Photo", "galPhoto", "Resolve gas, dust and young stars in 3D with a visible-light stretch. Turn off to measure population light.").pressed.connect(func(): galaxy_action.emit("layer", "photo"))
 	# Filled by GalaxyScene with its model's landmarks; a pressed one flies there and
 	# shows its card below.
 	m(L(s, "Landmarks", ROW_LABEL), 0.0, 4.0)
@@ -1332,12 +1344,14 @@ func _build_galaxy(b: Node) -> void:
 func _build_observatory(b: Node) -> void:
 	var clock := L(null, "", {"fs": 10.0, "c": T.ACCENT_2, "ls": 0.5}, "obsClock")
 	var s := _section(b, "Observatory", [clock])
-	var sg := grid(s, [1.0, 1.0], 6.0, 6.0, 0.0, 8.0)
-	for site in [["jodrell", "Jodrell Bank", "53.2° N, the Lovell Telescope's site: a circumpolar sky and short summer nights."],
-			["maunakea", "Mauna Kea", "19.8° N, 4145 m, Keck: near the equator, so most of both hemispheres' sky rises."],
-			["paranal", "Cerro Paranal", "24.6° S, 2635 m, the VLT: the southern sky, the Magellanic Clouds and the galactic centre overhead."],
-			["custom", "Custom", "Any latitude, longitude and height on the WGS-84 ellipsoid."]]:
-		B(sg, "Toggle", site[1], "[data-obs-site=%s]" % site[0], site[2]).pressed.connect(func(): obs_site.emit(site[0]))
+	var sites := HudSelect.new("FdSelect")
+	var opts := []
+	for k: String in ObservatorySites.ORDER: opts.append([k, "%s, %s" % [ObservatorySites.SITES[k].name, ObservatorySites.SITES[k].where]])
+	sites.set_options(opts + [["custom", "Custom: any latitude, longitude and height"]])
+	sites.tooltip_text = "Where to observe from."
+	sites.chosen.connect(func(k: String): obs_site.emit(k))
+	s.add_child(m(sites, 0.0, 8.0))
+	reg("obsSiteList", sites)
 	m(L(s, "", {"fs": 9.5, "c": T.TEXT_DIM, "lh": 1.5}, "obsSite", true), 0.0, 8.0)
 	_row(s, "obsLat", "Latitude", "Geodetic latitude on WGS-84. Changing it makes this a custom site.", -90, 90, 0, 0.01, "0°")
 	_row(s, "obsLon", "Longitude", "East longitude. Changing it makes this a custom site.", -180, 180, 0, 0.01, "0°")
@@ -1388,6 +1402,28 @@ func _build_observatory(b: Node) -> void:
 	m(B(s, "Ghost", "Choose a facility ▸", "obsPicker", "Back to the film of each site"), 0.0, 8.0).pressed.connect(func(): obs_action.emit("picker", null))
 	_note(s, "Drag to look around, scroll to zoom to 1°. Weather comes in a later phase; the sky here is cloudless.")
 
+	var e := _section(b, "Solar eclipses", [L(null, "", {"fs": 10.0, "c": T.ACCENT_2, "ls": 0.5}, "obsEclHead")])
+	m(L(e, "", {"fs": 11.0}, "obsEclipse", true), 0.0, 4.0)
+	m(L(e, "", {"fs": 10.0, "c": T.TEXT_DIM, "lh": 1.55}, "obsEcl_times", true), 0.0, 4.0)
+	m(L(e, "", {"fs": 10.0, "c": T.ACCENT_2, "lh": 1.5}, "obsEcl_now", true), 0.0, 6.0)
+	var places := HudSelect.new("FdSelect")
+	var rows := [["", "Go to a total eclipse…"]]
+	for k: String in EclipseGuide.PLACES: rows.append([k, EclipseGuide.PLACES[k][1]])
+	places.set_options(rows)
+	places.tooltip_text = "Stand in the Moon's shadow a minute and a half before it closes"
+	places.chosen.connect(func(k: String) -> void:
+		if k != "": obs_action.emit("eclipse", k)
+		places.set_value(""))
+	e.add_child(m(places, 0.0, 6.0))
+	var eg := grid(e, [1.0, 1.0], 4.0, 4.0, 0.0, 4.0)
+	B(eg, "TimeBtn", "◂ Last here", "obsEclLast", "The last eclipse this place saw any of").pressed.connect(func(): obs_action.emit("eclipse_here", -1))
+	B(eg, "TimeBtn", "Next here ▸", "obsEclNext", "The next eclipse this place sees any of").pressed.connect(func(): obs_action.emit("eclipse_here", 1))
+	B(eg, "TimeBtn", "◂ Total", "obsEclTotalLast", "The last total eclipse anywhere, from the middle of its path").pressed.connect(func(): obs_action.emit("eclipse_total", -1))
+	B(eg, "TimeBtn", "Total ▸", "obsEclTotalNext", "The next total eclipse anywhere, from the middle of its path").pressed.connect(func(): obs_action.emit("eclipse_total", 1))
+	B(eg, "TimeBtn", "Point at the Sun", "obsEclSun", "Follow the Sun, close up").pressed.connect(func(): obs_action.emit("eclipse_sun", null))
+	B(eg, "Toggle", "Solar filter", "obsEclFilter", "Black glass: the only way to see the Sun's shape before totality").pressed.connect(func(): obs_action.emit("solar_filter", null))
+	_note(e, "Times are worked out from the Sun's and Moon's places, not looked up. The corona's fall-off is measured; its streamers are drawn for the time in the sunspot cycle.")
+
 ## The Observatory's instrument desk: what to observe, whether it can be, and the frames.
 func _build_instrument_panel() -> void:
 	var p := _panel("instrumentPanel")
@@ -1397,7 +1433,22 @@ func _build_instrument_panel() -> void:
 	for k: String in Telescopes.ORDER:
 		var row: Dictionary = Telescopes.INSTRUMENTS[k]
 		B(ig, "Toggle", String(row.name), "[data-obs-inst=%s]" % k, String(row.note)).pressed.connect(func(): obs_action.emit("inst", k))
+	var elsewhere := HudSelect.new("FdSelect")
+	elsewhere.tooltip_text = "Instruments at the other sites. Choosing one goes there."
+	elsewhere.chosen.connect(func(k: String):
+		if k != "": obs_action.emit("inst", k))
+	p.body.add_child(m(elsewhere, 0.0, 6.0))
+	reg("obsElsewhere", elsewhere)
 	m(L(p.body, "", NOTE, "obsInstNote", true), 0.0, 8.0)
+	var wheel := HudStack.new(false)
+	p.body.add_child(m(wheel, 0.0, 8.0))
+	reg("obsFilterRow", wheel)
+	var filt := HudSelect.new("FdSelect")
+	filt.tooltip_text = "The filter in front of the detector"
+	filt.chosen.connect(func(k: String): obs_action.emit("filter", k))
+	wheel.add_child(filt)
+	reg("obsFilter", filt)
+	m(L(wheel, "", NOTE, "obsFilterNote", true), 4.0, 0.0)
 	var target := LineEdit.new()
 	target.placeholder_text = "Moon, Sirius, Cyg A or RA Dec"
 	target.tooltip_text = "A planet, the Moon, a bright star, a radio source, or coordinates: 05 34 31.9 +22 00 52, or decimal degrees. Enter applies; or click the sky."
@@ -1429,7 +1480,14 @@ func _build_instrument_panel() -> void:
 	(cols[1] as Control).visible = false
 	_row(p.body, "obsExposure", "Exposure", "One frame's length; for the radio map, the integration at each pointing.", -3.0, 3.56, 1.5, 0.01, "30 s")
 	_row(p.body, "obsSeeing", "Seeing", "FWHM at 500 nm at the zenith. The site's median until you move it; 0 removes the air's blur.", 0.0, 3.0, 0.7, 0.01, "0.70″", "obsSeeingRow")
+	var pair := HudStack.new(false)
+	p.body.add_child(pair)
+	reg("obsBinaryRow", pair)
+	_row(pair, "obsM1", "First mass", "At the source, in solar masses. Below 3 it is a neutron star.", 1.0, 100.0, 36.0, 0.1, "36.0 M☉")
+	_row(pair, "obsM2", "Second mass", "At the source, in solar masses. Below 3 it is a neutron star.", 1.0, 100.0, 29.0, 0.1, "29.0 M☉")
+	_row(pair, "obsMpc", "Distance", "A megaparsec is 3.26 million light years.", 1.0, 4.0, 2.6, 0.01, "400 Mpc")
 	var fg := grid(p.body, [1.0, 1.0, 1.0], 4.0, 4.0, 0.0, 6.0)
+	reg("obsFieldRow", fg)
 	for f: String in ObservatoryInstruments.FIELDS:
 		B(fg, "TimeBtn", String(ObservatoryInstruments.FIELDS[f]), "[data-obs-field=%s]" % f, "Display the detector's own pixels, or bin them to cover more sky").pressed.connect(func(): obs_action.emit("field", f))
 	var ng := grid(p.body, [1.0, 1.0, 1.0], 4.0, 4.0, 0.0, 10.0)
@@ -1653,7 +1711,7 @@ func _build_start() -> void:
 ## The title's menus. An id with a colon starts or loads that kind of game; a bare id
 ## that names a menu opens it.
 const TITLE_MENUS := {
-	"root": [["sandbox", "Sandbox"], ["explore", "Explore"], ["learn", "Learn"], ["observatory", "Observatory"], ["settings", "Settings"]],
+	"root": [["sandbox", "Sandbox"], ["explore", "Explore"], ["learn", "Learn"], ["observatory", "Observatory"], ["events", "Cosmic events"], ["settings", "Settings"]],
 	"sandbox": [["sandbox:new", "New game"], ["sandbox:load", "Load game"], ["back", "Back"]],
 	"explore": [["flight", "Spaceflight"], ["planetary", "Planetary exploration"], ["back", "Back"]],
 	"flight": [["flight:new", "New game"], ["flight:load", "Load game"], ["back", "Back"]],
@@ -1793,17 +1851,20 @@ func _apply_body_classes() -> void:
 	var mo := body.has("model-open")
 	var hh := body.has("hud-hidden")
 	var ob := body.has("observatory-mode")
+	# An event brings its own controls (ui/events/event_deck.gd).
+	var ev := body.has("events-mode")
 	var at_desk := ob and not body.has("obs-picking")
 	for r in [scenario_panel, course_panel, lesson_card, control_panel, model_panel, xsec_panel, flight_panel, instrument_panel, tab_col, tab_right, readout, flight_console_host,
 			drive_console_host, drive_reticle_host]:
 		_hide(r, "hud", hh)
 	_hide(flight_console_host, "cls", not fl or mo)
 	# The console takes the bottom of the frame in flight.
-	_hide(readout, "cls", fl or body.has("obs-picking"))
+	_hide(readout, "cls", fl or ev or body.has("obs-picking"))
 	# In flight mode the orrery's own instruments are gone, not folded: the
 	# scenario list, its tab and the cross-section.
-	_hide(scenario_panel, "cls", fl or le or ob)
-	_hide(xsec_panel, "cls", fl)
+	_hide(scenario_panel, "cls", fl or le or ob or ev)
+	_hide(xsec_panel, "cls", fl or ev)
+	_hide(control_panel, "cls", ev)
 	_hide(tabs.scenarioPanel, "cls", fl or le or ob)
 	# ...and the flight panel's tab has nothing to reopen in the sandbox.
 	_hide(tabs.flightPanel, "cls", not fl)
@@ -1812,8 +1873,8 @@ func _apply_body_classes() -> void:
 	_hide(instrument_panel, "cls", not at_desk)
 	_hide(tabs.instrumentPanel, "cls", not at_desk)
 	# The model viewer takes the frame, tabs included.
-	_hide(tab_col, "cls", mo)
-	_hide(tab_right, "cls", mo)
+	_hide(tab_col, "cls", mo or ev)
+	_hide(tab_right, "cls", mo or ev)
 
 func _set_body(cls: String, on: bool) -> void:
 	if on: body[cls] = true
@@ -1852,6 +1913,7 @@ func set_app_mode(mode: String) -> void:
 	_set_body("flight-mode", mode == "flight")
 	_set_body("learn-mode", mode == "learn")
 	_set_body("observatory-mode", mode == "observatory")
+	_set_body("events-mode", mode == "events")
 	_apply_body_classes()
 
 func set_galaxy_scene(on: bool) -> void:

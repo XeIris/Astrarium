@@ -45,6 +45,7 @@ uniform vec3 uMagPole = vec3(0.0, 1.0, 0.0);
 uniform float uKp = 0.0;
 uniform float uAurora = 0.0;
 uniform float uEmitGain = 0.0;
+uniform float uEmitGrey = 0.0;   // 1: as a dark-adapted eye sees it, without colour
 // The ecliptic's pole in this dome's frame (either sign), for the zodiacal light, and
 // noctilucent clouds' occurrence at the site and season (0–1).
 uniform vec3 uEclPole = vec3(0.0, 1.0, 0.0);
@@ -68,7 +69,35 @@ uniform sampler2D uSkyLut0 : filter_linear, repeat_disable;
 uniform sampler2D uSkyLut1 : filter_linear, repeat_disable;
 uniform sampler2D uSkyLutTv : filter_linear, repeat_disable;
 uniform vec4 uSkyLutRange = vec4(0.0, 1.5707963, 192.0, 128.0);
+// The Moon in front of the Sun (sim/observatory/eclipse_sky.gd): its centre from the Sun's in Sun radii,
+// the separations where the Sun is least and wholly uncovered with the shift per metre, and the light left
+// between them, over the root of the way.
+uniform float uEclipse = 0.0;
+uniform vec3 uEclOff = vec3(10.0, 0.0, 0.0);
+uniform vec3 uEclScale = vec3(0.0, 2.0, 0.0);
+uniform sampler2D uEclTab : hint_default_white, filter_linear, repeat_disable;
 varying vec3 vDir;
+
+vec3 sun_left(vec3 q, vec3 s) {
+	float x = length(uEclOff - (q - s * dot(q, s)) * uEclScale.z);
+	float u = sqrt(clamp((x - uEclScale.x) / (uEclScale.y - uEclScale.x), 0.0, 1.0));
+	return textureLod(uEclTab, vec2((0.5 + u * 127.0) / 128.0, 0.5), 0.0).rgb;
+}
+// The same over the air round q, which lights it at second hand (EclipseSky.RINGS, REACH).
+vec3 air_left(vec3 q, vec3 s) {
+	const float RING[5] = float[5](5.096e3, 14.704e3, 42.426e3, 122.417e3, 353.222e3);
+	vec3 acc = vec3(0.0);
+	vec3 sum = vec3(0.0);
+	for (int i = 0; i < 5; i++) {
+		vec3 w = exp(-RING[i] / vec3(137e3, 118e3, 102e3));
+		for (int j = 0; j < 6; j++) {
+			float a = (float(j) + 0.5) * TAU / 6.0;
+			acc += w * sun_left(q + vec3(cos(a), 0.0, sin(a)) * RING[i], s);
+		}
+		sum += w * 6.0;
+	}
+	return acc / sum;
+}
 
 // Column density from the eye, in sea-level scale heights, ∫ exp(−z/H) ds / H through
 // a spherical shell and stopping at the ground, so a tangent ray from altitude
@@ -150,6 +179,10 @@ vec3 sun_depth(vec3 p, vec3 s) {
 	float top = R + uTop;
 	bool shadowed;
 	return sun_depth_fast(dot(p, p), dot(p, s), R, R * R, top * top, 1.0 / uHR, 1.0 / uHM, shadowed);
+}
+
+vec3 seen_dark(vec3 e) {
+	return mix(e, vec3(0.9, 0.98, 1.12) * dot(e, vec3(0.25, 0.6, 0.15)), uEmitGrey);
 }
 
 // Volume emission (sky units per metre, per unit solar irradiance in the band) at p.
@@ -340,9 +373,14 @@ vec4 physical_sky(vec3 d, vec3 s) {
 		vec3 ms = textureLod(uMS, uv * ms_scale + ms_bias, 0.0).rgb;
 		vec3 scat_r = uBetaR * dn.x;
 		vec3 scat_m = uBetaM * dn.y;
+		vec3 once = vec3(1.0);
+		if (uEclipse > 0.5) {
+			once = sun_left(d * tm, s);
+			ms *= air_left(d * tm, s);
+		}
 		vec3 step_L = tr_v * (scat_r + scat_m) * ms;
 		if (!shadowed) {
-			step_L += (tr_v * exp(-sd)) * (scat_r * pr + scat_m * pm);
+			step_L += (tr_v * exp(-sd)) * (scat_r * pr + scat_m * pm) * once;
 		}
 		L += step_L * ds;
 		tau_v += step_tau;
@@ -354,7 +392,7 @@ vec4 physical_sky(vec3 d, vec3 s) {
 	if (uEmitGain > 0.0) {
 		vec3 night = emission(d);
 		if (uZodiac > 0.5 && !hit_ground) night += zodiacal(d, s);
-		L += night * tv_end * uEmitGain;
+		L += seen_dark(night * tv_end) * uEmitGain;
 	}
 	return vec4(L * uGain, 1.0 - exp(-dot(tau_v, vec3(0.333))));
 }
@@ -390,8 +428,10 @@ vec4 physical_sky_lut(vec3 d, vec3 s) {
 	float cos_az = (len_dxz > 1e-6 && len_sxz > 1e-6)
 		? clamp(dot(d.xz, s.xz) / (len_dxz * len_sxz), -1.0, 1.0)
 		: 1.0;
-	float az = acos(cos_az);
-	vec2 uv = vec2((0.5 + (az * (1.0 / PI)) * (lut_w - 1.0)) / lut_w, (py + 0.5) / lut_h);
+	float turn = acos(cos_az) * (1.0 / PI);
+	// A shadow's sky has no mirror line through the Sun, so its table goes all the way round.
+	if (uEclipse > 0.5) turn = 0.5 + 0.5 * turn * (d.z * s.x - d.x * s.z < 0.0 ? -1.0 : 1.0);
+	vec2 uv = vec2((0.5 + turn * (lut_w - 1.0)) / lut_w, (py + 0.5) / lut_h);
 
 	vec4 s0 = textureLod(uSkyLut0, uv, 0.0);
 	vec3 i_m = textureLod(uSkyLut1, uv, 0.0).rgb * (1.0 / 4096.0);
@@ -407,7 +447,7 @@ vec4 physical_sky_lut(vec3 d, vec3 s) {
 		if (uEmitGain > 0.0) {
 			vec3 night = emission(d);
 			if (uZodiac > 0.5 && !hit_ground) night += zodiacal(d, s);
-			L += night * tv_end * uEmitGain;
+			L += seen_dark(night * tv_end) * uEmitGain;
 		}
 	} else {
 		L *= uSkyFlux * uSkyExposure;

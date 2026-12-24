@@ -3,7 +3,7 @@ extends Control
 
 # A simulated detector frame with its scale bar and the sky's directions: north up, east left.
 
-const AS_BARS := [0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0, 3600.0, 7200.0]
+const AS_BARS := [1e-5, 2e-5, 5e-5, 1e-4, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0, 3600.0, 7200.0]
 var texture: Texture2D = null
 var field := 0.0
 
@@ -27,7 +27,8 @@ func _notification(what: int) -> void:
 
 static func _bar_text(a: float) -> String:
 	if a >= 3600.0: return "%d°" % int(a / 3600.0)
-	if a >= 60.0: return "%d′" % int(a / 60.0)
+	if a >= 60.0 and fmod(a, 60.0) == 0.0: return "%d′" % int(a / 60.0)
+	if a < 1e-3: return "%d µas" % roundi(a * 1e6)
 	return "%s″" % String.num(a, 1 if a < 1.0 else 0)
 
 func _draw() -> void:
@@ -42,6 +43,8 @@ func _draw() -> void:
 		return
 	draw_texture_rect(texture, r, false)
 	draw_rect(r, HudTheme.BORDER, false, 1.0)
+	# A picture that is not of the sky has no scale and no north.
+	if field <= 0.0: return
 	var col := Color(1.0, 0.82, 0.45, 0.95)
 	# The largest round length under a third of the frame.
 	var bar := 0.0

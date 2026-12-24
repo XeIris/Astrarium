@@ -254,6 +254,257 @@ The exposure slider multiplies that.
   pixel's solid angle; the check compares flux, not pixel sums. Comparing pixel sums
   reads 0.72 for a 50° frame, and this is why.
 
+## Visible-light photography
+
+**Photo** in the Galaxies panel starts on. **Whole** uses a longer lens for
+the Whirlpool, Sombrero and M87. In particular, the projected separation of NGC 5195
+depends on the camera distance because the two galaxies are tens of kpc apart
+along the sightline. The Local Group landmarks have individual framings too.
+Switch Photo off (`galhide=photo` at startup) for the population light used in
+the quantitative checks here. The effect fades on the way into a galaxy and
+is disabled outside the visible band. The dynamics, masses, light integrals
+used for photometry and positions of the tracers are independent of the switch.
+
+### Light through gas and dust
+
+Optical images, infrared maps and catalogues from [public archives](../../THIRD_PARTY.md#galaxy-reference-images) constrain
+the distribution of light and dust. The renderer uses only the fitted
+catalogues, density volumes and galaxy model. A single view leaves the depths,
+intrinsic colours and intervening extinction ambiguous. Comparing the result
+with these same photographs measures fit to the input. Other viewing angles
+are predictions of the assumed geometry.
+
+The glow shader integrates emission and extinction through each galaxy in
+local kpc. At each integration point, `gal_volume.gdshaderinc` combines the
+population model with a three-dimensional field of clumps, filaments and
+young stars. The population model still uses radial profiles and planar maps
+of the arm ridges, with a vertical distribution for each component. Stellar
+light from the spheroid sees the accumulated foreground extinction at its own
+depth. M51's individual H II regions sample the same dust on their way to
+the observer. This approximates direct light. Multiple scattering and thermal
+re-emission would require a more complete treatment such as
+[SKIRT](https://skirt.ugent.be/).
+
+Each model samples the same seeded 64³ lattice of random numbers at a different
+origin. Five scales from 680 to 11 pc turn with the pattern. The coarser
+structures displace finer ones. Both the pixel footprint and the length of the
+ray segment suppress unresolved scales. The smallest scale describes the
+generator, independent of the resolution achievable from a particular view.
+The cloud locations, widths of secondary features, line strengths and RGB
+weights are illustrative. The display applies a common inverse hyperbolic sine
+stretch of luminance following [Lupton et al. (2004)](https://arxiv.org/abs/astro-ph/0312483).
+
+### Fitting stellar associations
+
+`tools/build_galaxy_clusters.py` registers each photograph in the tangent
+plane, separates M51 from NGC 5195 and suppresses bright foreground objects.
+It approximately inverts the display stretch and reserves some smooth light
+for the population model. It fits positive RGB luminosities of spherical
+Gaussians, from broad associations to compact knots. A Gaussian projects to
+a Gaussian with the same transverse width. This gives a sparse matrix for
+the fit at each of four widths (7.8, 3.6, 1.65 and 0.72 samples on the fitting
+grid). The fit uses a jittered triangular grid for the broad groups and peaks
+of the residual for the finest ones. The components describe an observed
+light distribution. Their number and luminosities have no interpretation as
+a census of physical star clusters.
+
+In the distant-disc approximation at inclination *i*, the two measured
+coordinates are *x*
+and *z cos(i) − y sin(i)*. Sampling a height *y* therefore adds *y tan(i)*
+to the midplane estimate of *z*. Neighbours share a corrugation of the gas
+layer. Smaller associations have less vertical scatter. The adopted height
+scales in kpc are 0.15 for M51, 0.32 for NGC 5195, 0.115 for M33, 0.23 for
+M31, 0.24 for the LMC and 0.48 for the SMC. M31's high inclination makes
+its deprojection particularly uncertain. The fit leaves much of its nucleus
+to the spheroid, splits broad groups among three depths and favours positions
+near the two HELGA rings along each sightline. Both Clouds use a finite-distance projection as described below.
+
+Each `*_clusters.bin` begins with `GC01`, a little-endian uint32 count and a
+zlib stream with 16 little-endian float32 values per component. These are a
+Godot MultiMesh 3×4 transform in local kpc, integrated RGB light and Gaussian
+width in kpc. The six optical stellar fits contain 468,843 components in total.
+In `galaxy_clusters.gdshader` a quad bounds the camera rays to test. The
+distance of each ray from the 3D centre determines the integrated brightness.
+The shader clips the ray from the centre to the camera to the bounds of
+the dust layer. It takes at least eight samples, spaced at most 1 kpc apart
+on long paths through the disc. The Milky Way's spiral crests add opacity
+to this foreground just as they do for diffuse light. The attenuation
+includes an empirical correction for unresolved clouds.
+Subpixel groups broaden at fixed flux. Resolved nearby groups fade before
+the camera reaches their centres. The catalogues stay fixed in their galaxy
+frames and have no gravitational mass.
+
+### Survey constraints and depth
+
+The [survey files and credits](../../THIRD_PARTY.md#galaxy-survey-data)
+identify every input. Astropy maps the model tangent plane to sky directions
+and the FITS world coordinate system maps them to pixels. In the disc plane
++x follows the line of nodes. Projected +z points opposite increasing position
+angle, matching `GalLandmarks.sky_basis`.
+
+* **M31.** The Spitzer/Herschel S350 dust surface density is converted to a
+  face-on estimate with cos(*i*). The empirical display coefficient is
+  5.1 × 10⁻⁶ kpc² per solar mass. The contribution tapers between 17 and
+  19 kpc because individual measurements become unreliable near 18 kpc.
+* **M51 and M33.** WISE W3 emission traces warm dust and aromatic molecules.
+  The opacity proxy subtracts a background, compresses bright sites with
+  log(1 + intensity / scale) and limits peaks. Neither the W3 normalizations
+  nor the blend with the analytic disc measures absolute extinction.
+* **Magellanic Clouds.** The Gaia DR3 red clump map has 0.25° cells. A
+  normalized Gaussian with σ = 0.86 cells smooths valid samples. Subtracting
+  the central distance preserves each galaxy's existing centre and distance.
+  Apply these offsets plus scatter along rays from the Sun and rotate the
+  positions into the galaxy frame. The red clump traces the mean distance
+  of one population. Assigning that shape to the optical groups is an
+  approximation. The gas proxy smooths the 3D counts of compact groups
+  independently of the fitted RGB values. This avoids forcing a flat dust
+  layer through a warped stellar distribution.
+
+`GD01` files store the side length in samples, vertical sample count and
+half-width in kpc (two little-endian uint32s and a float32). A zlib stream
+holds the square root of opacity per kpc divided by 16 inside the root,
+quantized to R8 with x fastest, then z, then y. M31, M33, M51 and the Milky
+Way use 24 layers spanning 1 kpc. M104 uses 24 layers across 120 pc to
+resolve its narrow dust lane. The Clouds use 96 layers spanning 8 kpc.
+The glow, stellar groups and M51's nebulae sample the same 3D texture.
+The survey and procedural components mix only in Photo mode.
+
+### Rebuilding the survey models
+
+The checked-in assets are sufficient to run the game. For a refit use the
+[nine inputs](../../THIRD_PARTY.md#galaxy-reference-images), NumPy, SciPy,
+Astropy and Pillow. Set `sources` below to their directory. A separate FITS
+directory can be specified with `--surveys`. Each calibration takes a
+fixed-exposure Godot portrait of each isolated model looking down its
+observed line of sight. It records the lens next to each PNG. The builder
+compares the rendered and observed RGB over the footprint of each group.
+Three bounded updates adjust luminosities while positions and sizes stay
+fixed. A confidence taper reduces sky and crop-edge artefacts. The small
+warm correction in the SMC responds to residual blue light in faint regions.
+
+```bash
+sources=/absolute/path/to/inputs
+out="$PWD/tools/evidence/galaxies"
+python3 tools/build_galaxy_clusters.py "$sources"
+passes=()
+for n in 1 2 3; do
+    python3 tools/check.py --timeout 240 --run --path . --resolution 960x600 \
+        --script res://tools/galaxyorbit.gd -- "$out/calibration$n" calibrate || break
+    passes+=(--refine "$out/calibration$n")
+    python3 tools/build_galaxy_clusters.py "$sources" "${passes[@]}" || break
+done
+```
+
+The checked-in fit used NumPy 1.26.4, SciPy 1.13.1, Astropy 6.0.1,
+Pillow 11.3.0 and Godot 4.7.2 on Metal. Detector resolution, GPU and
+numerical library versions can affect luminosities and component counts.
+The renderer reads neither calibration portraits nor survey images at runtime.
+
+### Three additional survey models
+
+Run `python3 tools/build_galaxy_surveys.py "$sources"` with the
+[six additional files](../../THIRD_PARTY.md#milky-way-sombrero-and-m87-inputs)
+and the same Python libraries as above. Use `--only milky_way`, `--only m104`
+or `--only m87` for one galaxy and `--out` to build outside the project.
+All seven outputs are deterministic for the pinned inputs and environment.
+Both builders finish all requested fits in a temporary directory before
+replacing the output files individually. This preserves the installed
+models if an input is missing or a fit fails.
+The three GC01 catalogues use the same spherical integrator as the optical
+fits. GH01 files contain a little-endian uint32 count followed by a zlib
+stream of seven little-endian float32 values per globular cluster (x, y, z
+in kpc, relative RGB and visible luminosity in solar units).
+
+* **Milky Way.** For each of 8,107 CO clouds the catalogue flag selects a
+  consistent distance, radius and mass. Rescale from an 8.5 to an 8 kpc
+  solar circle, with mass proportional to distance squared. In the Sun's
+  frame longitude 90° points along −z. The Sun starts at (−8, 0.0208, 0)
+  kpc. The 512 × 512 × 24 opacity grid sums Gaussian clouds in four size
+  classes and a broader envelope. The display conversion saturates in the
+  densest regions. This cannot resolve near/far ambiguity or recover
+  material outside the survey.
+  The builder selects 2,386 Cepheids with positive distances and ages and
+  fractional distance uncertainties below 15%. A seeded draw places
+  46,000 stellar groups around the two tracer sets, weighting for cloud
+  mass, stellar age and the overrepresentation of the solar neighbourhood.
+  The blue and pink groups represent young populations in those regions.
+  Their light is illustrative. The cloud field and groups turn together
+  with the spiral pattern. Their contribution fades between 24 and 10 kpc
+  from the centre to preserve the local stellar and extinction catalogues.
+* **Sombrero.** Estimate the stellar W3/W1 ratio from either side of the
+  lane, subtract the scaled W1 field and fit the orientation to the
+  off-centre residual. Deproject the residual at 84° inclination. The
+  elongated beam makes radial widths uncertain. Use the residual to vary
+  opacity within the De Looze rings and place 18,500 light concentrations
+  with a 55 pc dispersion perpendicular to the disc. A sech² dust profile
+  has a 10 pc scale height. The broader clumpy envelope, inner stellar
+  layer and optical colours are modelled.
+  The 2,000 globular clusters use the approximate spherical deprojection
+  of the [Kang et al.](https://arxiv.org/abs/2209.14677) Sérsic fit
+  (index 2.70 and projected half-number radius 7.59 arcmin).
+* **M87.** Keep 7,719 candidates within 320 kpc whose combined red and
+  blue membership probability reaches 0.8. The projected positions come
+  from the catalogue. For spherical Gaussians the projected radii follow
+  Rayleigh distributions. Fit a nonnegative mixture to annular counts,
+  then draw each depth conditional on its projected radius. The same
+  mixture supplies the fainter members up to 13,000. The transformation
+  from g and i to visual luminosity and the red/blue colour mix are approximate.
+  The optical jet uses 337 transverse cuts through the published Hubble
+  image. Excess blue light above adjacent strips sets the transverse
+  distribution. Each station has finite width in depth around the inclined
+  centreline. The resulting 8,088 emitters are fixed in the host frame.
+  This fit models the visible pattern only. It does not simulate relativistic
+  beaming, time evolution or a counterjet.
+
+### Views constructed from the model
+
+* **M51 and NGC 5195.** The two galaxies have independent coordinate frames.
+  M51's young light follows its broad measured arms with an extra, narrower
+  spiral ridge inside the pitch break. NGC 5195 has a warm bar and an offset
+  dust lane. The fit tapers the overlapping outer arm along the tidal
+  extension. Each galaxy handles its own extinction. Dust in one galaxy
+  cannot occult stars belonging to another.
+* **M31.** The two main dusty rings follow the 10.5 and 15.5 kpc radii in
+  [HELGA VI](https://arxiv.org/abs/1306.2913). The azimuthal distortions,
+  splitting of lanes and a faint inner ring are approximate. The separate
+  Plummer profiles for M32 and M110 use positions, V magnitudes, half-light
+  radii, ellipticities and position angles from
+  [McConnachie (2012)](https://arxiv.org/abs/1204.1562). Both are placed
+  at M31's distance given their uncertain depths.
+* **M33.** The two inner arms use the pitches from the resolved stars
+  described below. The fragmented outer arms, uneven star formation and
+  relative strength of the two sides are approximate.
+* **Magellanic Clouds.** The Large Cloud's light includes an offset bar
+  with the position angle and 0.76 kpc displacement magnitude from
+  [Rathore et al. (2024)](https://arxiv.org/abs/2410.18182). Its displacement
+  direction and the concentration of gas near one end are illustrative.
+  The Small Cloud has a sloping, elongated stellar distribution, a wing
+  and a diffuse older component. The adopted depth gradient illustrates
+  the [observed depth variations](https://arxiv.org/abs/1109.3980).
+* **Milky Way.** There is no external photograph. Compare the bar and
+  spiral pattern with [the Spitzer illustration](https://www.jpl.nasa.gov/images/pia10748-our-milky-way-gets-a-makeover-artist-concept/).
+  The stellar light favours two main arms. The rotating bar, maser ridges
+  and turbulent field supply the structure of the gas and young stars.
+* **M104.** Compare [the Hubble mosaic](https://esahubble.org/images/opo0328a/)
+  with the [De Looze et al. dust model](https://arxiv.org/abs/1109.0212).
+  A dedicated shader takes 64 samples each through disc and bulge to resolve
+  the narrow foreground lane. The foreground clouds attenuate the bulge behind them.
+* **M87.** Compare the [jet](https://esahubble.org/images/heic2411b/)
+  and [wide field](https://esahubble.org/images/heic0815f/). The model
+  extrapolates the ∼17° inclination from
+  [Walker et al. (2018)](https://www.aoc.nrao.edu/~cwalker/M87/Walker_etal_2018_M87_ApJ_855_128.pdf)
+  along the optical jet. The fit assumes 17.22 Mpc and a field width
+  of 1.55 arcmin for the jet image. The portrait camera is 300 kpc from
+  the centre with a vertical field of 3.03° for the halo or 1.186° for
+  the jet comparison. Display gain depends on the physical height in
+  view so that zooming with the lens also changes the exposure.
+* **Encounters.** The same moving particles supply a diffuse component and a
+  narrow one. Disc stars get a bluer response and bulge stars a warmer one.
+  A fixed sample of the disc particles marks bright, compact groups.
+  The [Antennae field](https://www.eso.org/public/images/eso1137f/) gives
+  context for the tidal tails. The calculation below models orbital evolution
+  and cannot predict the sites or colours of individual starbursts.
+
 ## The bar, the arms and the dust (phase 2a)
 
 ### Two rotating patterns
@@ -728,7 +979,8 @@ Seen face-on, M104's dust then takes 0.03 mag.
   by eye):
   - M104's ring spans the same share of the field as Hubble's dust lane, at the same tilt.
   - M87's size and colour match ESO's VLT image.
-  - Missing: M87's jet and globular clusters, and the mottled texture of M104's lane.
+  - [Photo mode](#visible-light-photography) adds M87's jet and globular clusters
+    and the mottled texture of M104's lane.
 - **M51, the Whirlpool,** with its companion NGC 5195 (preset `gal_m51`): see
   [M51](#m51) below.
 - **NGC 5195:**

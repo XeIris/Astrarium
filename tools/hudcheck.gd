@@ -830,8 +830,9 @@ func _observatory_walk() -> void:
 	await _click(_find("[data-obs-rate=pause]"))
 	check("Pause stops the clock", main.state.paused)
 	for key in ObservatorySites.ORDER:
-		await _click(_find("[data-obs-site=%s]" % key))
-		check("%s button stands there" % key, o.site_key == key and is_equal_approx(o.lat, ObservatorySites.SITES[key].lat))
+		_pick("obsSiteList", key)
+		await _steps(2)
+		check("choosing %s stands there" % key, o.site_key == key and (o.in_space() or is_equal_approx(o.lat, ObservatorySites.SITES[key].lat)))
 	var lat0 := o.lat
 	await _drag(_find("obsLat"), 0.5, 0.8)
 	check("dragging Latitude makes a custom site", o.site_key == "custom" and o.lat > lat0)
@@ -895,6 +896,16 @@ func _observatory_walk() -> void:
 	await _steps(3)
 	check("leaving the Observatory leaves the ground", not o.active and main.state.cam_mode != "surface" and not o.overlay.visible and o.site_scene == null)
 
+## A choice from a drop-down list: its popup is a window of its own, out of _click's reach.
+func _pick(id: String, value: String) -> void:
+	var list := _find(id) as HudSelect
+	for i in list.options.size():
+		if str(list.options[i][0]) == value:
+			list.select(i)
+			list.item_selected.emit(i)
+			return
+	check("%s offers %s" % [id, value], false)
+
 ## The instrument desk: a target, a frame, holding it beside another telescope's, radio.
 func _instrument_walk(o: Observatory) -> void:
 	var desk := o.desk
@@ -931,13 +942,14 @@ func _instrument_walk(o: Observatory) -> void:
 	await _click(_find("obsHold"))
 	await _steps(3)
 	check("Hold keeps the frame and widens the panel", not desk.held.is_empty() and _find("obsHeldCol").is_visible_in_tree() and hud.instrument_panel.size.x > w1 + 200.0)
-	await _click(_find("[data-obs-inst=deimos]"))
+	check("another site's instrument is in the list, not among this site's", not _find("[data-obs-inst=deimos]").is_visible_in_tree())
+	_pick("obsElsewhere", "deimos")
 	await _steps(3)
 	check("choosing DEIMOS moves to Mauna Kea with the held frame", desk.key == "deimos" and o.site_key == "maunakea" and not desk.held.is_empty())
 	var seeing0 := desk.seeing_now()
 	await _drag(_find("obsSeeing"), 0.5, 0.9)
 	check("Seeing is a slider, starting from the site's median", desk.seeing_now() > seeing0)
-	await _click(_find("[data-obs-inst=lovell_l]"))
+	_pick("obsElsewhere", "lovell_l")
 	await _steps(3)
 	check("the Lovell moves to Jodrell Bank and hides the optical controls", o.site_key == "jodrell" and not _find("obsSeeingRow").is_visible_in_tree() and not _find("obsNdRow").is_visible_in_tree())
 	# An evening with Cygnus high at Jodrell Bank, so the map below is always taken.

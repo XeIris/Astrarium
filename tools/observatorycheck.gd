@@ -101,6 +101,7 @@ func polaris() -> void:
 	var dec := deg_to_rad(89.0 + 15.0 / 60.0 + 50.8 / 3600.0)
 	for key in ObservatorySites.ORDER:
 		var site: Dictionary = ObservatorySites.SITES[key]
+		if site.has("space"): continue
 		for jd0 in [Observatory.julian_day(1926, 1, 1), Observatory.julian_day(2026, 11, 3), Observatory.julian_day(2126, 1, 1)]:
 			var tt := EarthFrame.tt_of_civil(jd0)
 			var p := EarthFrame.proper_motion(ra, dec, 44.48, -11.85, 2000.0, EarthFrame.year_of(tt))
@@ -110,6 +111,11 @@ func polaris() -> void:
 				var s := EarthFrame.site(tt + float(i) / 96.0, deg_to_rad(site.lat), deg_to_rad(site.lon), site.h)
 				var alt := EarthFrame.altitude(s, p) * DEG
 				lo = minf(lo, alt); hi = maxf(hi, alt)
+			if key == "southpole":
+				# 1.2 km from the pole nothing rises or sets: Polaris stands below the horizon all day.
+				check((hi - lo) * 0.5 < 0.02 and absf((lo + hi) * 0.5 + rad_to_deg(asin(clampf(DVec3.new(0.0, 0.0, 1.0).dot(p.normalized()), -1.0, 1.0)))) < 1.0,
+					"southpole: Polaris stays at %.3f° to %.3f°" % [lo, hi])
+				continue
 			var mid := (lo + hi) * 0.5
 			# The geodetic vertical is the latitude's; sampling every 15 min of a 0.4–1.1°
 			# circle leaves under 0.005° in the middle.
@@ -130,11 +136,20 @@ func solstices() -> void:
 		var eps := EarthFrame.obliquity((tt - EarthFrame.J2000) / 36525.0) * DEG
 		for key in ObservatorySites.ORDER:
 			var site: Dictionary = ObservatorySites.SITES[key]
+			if site.has("space"): continue
 			var best := -INF
-			for i in 721:
-				var t := tt - 0.5 + float(i) / 720.0
-				var s := EarthFrame.site(t, deg_to_rad(site.lat), deg_to_rad(site.lon), site.h)
-				best = maxf(best, EarthFrame.altitude(s, toward(solar_at(t), "Sun", s)) * DEG)
+			var noon := tt
+			# Every two minutes, then every two seconds round the highest: near the zenith the Sun
+			# covers half a degree between the coarse steps.
+			for pass_ in 2:
+				var from := tt - 0.5 if pass_ == 0 else noon - 1.0 / 720.0
+				for i in 721 if pass_ == 0 else 121:
+					var t := from + float(i) / (720.0 if pass_ == 0 else 43200.0)
+					var s := EarthFrame.site(t, deg_to_rad(site.lat), deg_to_rad(site.lon), site.h)
+					var alt := EarthFrame.altitude(s, toward(solar_at(t), "Sun", s)) * DEG
+					if alt > best:
+						best = alt
+						noon = t
 			var want := 90.0 - absf(float(site.lat) - float(c[1]) * eps)
 			check(absf(best - want) < 0.02, "%s solstice %s: noon Sun %.3f° vs %.3f°" % [key, TimeScales.stamp(float(c[0]), false), best, want])
 			print("OBSERVATORYCHECK %s solstice %s: noon Sun %.3f° (90° − |φ − δ| = %.3f°)" % [key, TimeScales.stamp(float(c[0]), false), best, want])
@@ -225,7 +240,7 @@ const HORIZONS := {
 	"Neptune": [[2424516.5, -2.422707417169193E+01, 1.519527496883321E+01, 6.805418244783888E+00], [2451545, 1.698918270511707E+01, -2.386752921506716E+01, -1.020917103509665E+01], [2497565.5, -2.302243722795578E+01, -1.921615293032717E+01, -7.309756158720082E+00]],
 	"Pluto": [[2424516.5, -1.052143216987596E+01, 3.708739047707279E+01, 1.468873241853162E+01], [2451545, -9.698212159308254E+00, -2.886629024956224E+01, -6.138422595053962E+00], [2497565.5, 2.648180331419679E+01, 4.015613384878310E+01, 4.487462266774175E+00]],
 }
-const LIMIT_DEG := {"Sun": 0.005, "Moon": 0.03, "Mercury": 0.005, "Venus": 0.005, "Mars": 0.005,
+const LIMIT_DEG := {"Sun": 0.0003, "Moon": 0.0015, "Mercury": 0.005, "Venus": 0.005, "Mars": 0.005,
 	"Jupiter": 0.2, "Saturn": 0.5, "Uranus": 0.2, "Neptune": 0.04, "Pluto": 0.03}
 
 func horizons() -> void:
@@ -290,6 +305,7 @@ func facilities() -> void:
 	var lib: Node = null
 	if ResourceLoader.exists(SiteScene.LIBRARY):
 		lib = (load(SiteScene.LIBRARY) as PackedScene).instantiate()
+	var open := {}
 	# assets=1 is the authored gate: it cannot pass by substituting the fallback.
 	var authored_required := OS.get_cmdline_user_args().has("assets=1")
 	check(lib != null or not authored_required, "the authored library is built (assets=1)")
@@ -318,10 +334,11 @@ func facilities() -> void:
 	for stage: String in SiteFallback.HEIGHTS:
 		var want: float = SiteFallback.HEIGHTS[stage]
 		var builds := [["fallback", SiteFallback.build(stage)]]
-		if lib != null:
-			var src := lib.find_child("stage_" + stage, true, false)
+		var built := ResourceLoader.exists(SiteModels.DIR % SiteModels.library_of(stage))
+		if not SiteFallback.PLAIN.has(stage) and (built or authored_required):
+			var src := SiteModels.stage(stage, open)
 			check(src != null, "%s is in the authored library" % stage)
-			if src != null: builds.append(["authored", src.duplicate()])
+			if src != null: builds.append(["authored", src])
 		for b: Array in builds:
 			var node: Node3D = b[1]
 			node.transform = Transform3D.IDENTITY
@@ -332,6 +349,7 @@ func facilities() -> void:
 			check(absf(top - want) < maxf(0.06 * want, 0.8), "%s %s: top %.1f m vs %.1f m" % [b[0], stage, top, want])
 			print("OBSERVATORYCHECK %s %s: top %.1f m (nominal %.1f m)" % [b[0], stage, top, want])
 			node.free()
+	SiteModels.close(open)
 	if lib != null:
 		for piv: String in ["door_lovell_az", "door_lovell_el", "door_keck_dome", "door_keck_shutter_l", "door_keck_shutter_r",
 				"door_keck_el", "door_ut_dome", "door_ut_door_l", "door_ut_door_r", "door_ut_az", "door_ut_el", "door_mark2_el"]:
@@ -479,6 +497,7 @@ func orientation() -> void:
 	var e2: float = float(fig.f) * (2.0 - float(fig.f))
 	for key in ObservatorySites.ORDER:
 		var site: Dictionary = ObservatorySites.SITES[key]
+		if site.has("space"): continue
 		var phi := deg_to_rad(float(site.lat))
 		var s := EarthFrame.site(EarthFrame.J2000, phi, deg_to_rad(float(site.lon)), site.h)
 		var want := -float(fig.a) * e2 * sin(phi) * cos(phi) / sqrt(1.0 - e2 * sin(phi) * sin(phi))

@@ -36,6 +36,8 @@ assets/pads/*.glb
 assets/pads/*.glb.import
 assets/sites/*.glb
 assets/sites/*.glb.import
+assets/sites/*_*.png
+assets/sites/*_*.png.import
 # Export output.
 build/
 # Linux/Windows kernels are built on their target platform; macOS remains prebuilt.

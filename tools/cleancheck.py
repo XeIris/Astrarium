@@ -16,13 +16,31 @@ ROOT = Path(__file__).resolve().parent.parent
 ENGINE_ERROR = re.compile(r"(?:^|\s)(?:SCRIPT ERROR|SHADER ERROR|ERROR):|ObjectDB instances leaked at exit", re.MULTILINE)
 
 
-def run(command, cwd, log, timeout=1800):
+# One hosted runner in a few does the same work at half the speed of the others: the limits are there to
+# end a check that hangs, not to judge the machine.
+SLACK = 3
+
+
+def run(command, cwd, log, timeout=4200):
     with log.open("w") as stream:
         result = subprocess.run(command, cwd=cwd, stdout=stream, stderr=subprocess.STDOUT,
                                 timeout=timeout)
+    text = log.read_text(errors="replace")
     if result.returncode:
+        # A CI log shows only this process's output, so name what failed here too.
+        print("\n".join(failures(text)), file=sys.stderr, flush=True)
         raise RuntimeError(f"child exited {result.returncode}: {log}")
-    return log.read_text(errors="replace")
+    return text
+
+
+def failures(text):
+    """Each `FAIL` line of a check.py log with the indented lines that explain it, or the log's last lines."""
+    out, inside = [], False
+    for line in text.splitlines():
+        inside = line.startswith("FAIL ") or inside and line.startswith("  ")
+        if inside:
+            out.append(line[:400])
+    return out or text.splitlines()[-20:]
 
 
 def main():
@@ -48,7 +66,7 @@ def main():
                 raise RuntimeError("clone unexpectedly contains import caches or generated models")
             report["godot"] = subprocess.check_output([options.godot, "--version"], text=True).strip()
             run(["sh", str(checkout / "native/build.sh")], checkout, output / "native-build.log")
-            run([sys.executable, str(checkout / "tools/check.py"), "fast", "native", "procedural", "export",
+            run([sys.executable, str(checkout / "tools/check.py"), "fast", "native", "procedural", "export", "--keep-going", "--slack", str(SLACK),
                  "--godot", options.godot, "--log-dir", str(output / "checks"), "--export-preset", options.export_preset],
                 checkout, output / "checks.log")
             archive = output / "checks/game.zip"

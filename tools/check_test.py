@@ -69,6 +69,11 @@ class CheckTests(unittest.TestCase):
         self.assertIsNone(problems["busy"], "a silent child using a core was stopped")
         self.assertLess(next(r["seconds"] for r in results if r["name"] == "idle"), 15)
 
+    def test_slack_stretches_a_check_s_own_limit_and_tells_the_child(self):
+        plan = [self.script("slow", "import os, time; time.sleep(2); assert os.environ['ASTRARIUM_SLACK'] == '10'", timeout=1)]
+        self.assertFalse(self.run_plan(plan, jobs=1)[0])
+        self.assertTrue(self.run_plan(plan, jobs=1, slack=10)[0])
+
     def test_budget_stops_the_run_as_incomplete(self):
         plan = [self.child("quick", 0.1), self.child("long", 30), self.child("later", 0.1)]
         report = {"results": []}

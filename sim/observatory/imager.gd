@@ -14,15 +14,23 @@ const MAX_KERNEL := 32
 const MAX_WING := 400.0
 static var _psfs := {}
 static var _kernels := {}
+# Several frames may be exposed at once, each on its own worker.
+static var _lock := Mutex.new()
 
 ## The instrument's PSF at this seeing (arcsec at 500 nm and the zenith; 0 = no air).
 static func psf_for(row: Dictionary, seeing: float, x: float) -> Dictionary:
 	var key := [row.d, row.eps, row.lambda, snappedf(seeing, 0.001), snappedf(x, 0.01)]
-	if not _psfs.has(key):
-		if _psfs.size() > 16: _psfs.clear()
-		var r0: float = INF if seeing <= 0.0 else Optics.r0_of(seeing * AS, float(row.lambda), x)
-		_psfs[key] = Optics.psf(float(row.d), float(row.eps), float(row.lambda), r0)
-	return _psfs[key]
+	_lock.lock()
+	var got: Dictionary = _psfs.get(key, {})
+	_lock.unlock()
+	if not got.is_empty(): return got
+	var r0: float = INF if seeing <= 0.0 else Optics.r0_of(seeing * AS, float(row.lambda), x)
+	got = Optics.psf(float(row.d), float(row.eps), float(row.lambda), r0)
+	_lock.lock()
+	if _psfs.size() > 16: _psfs.clear()
+	_psfs[key] = got
+	_lock.unlock()
+	return got
 
 ## East and north on the sky at unit vector `c`.
 static func sky_axes(c: DVec3) -> Array:
@@ -45,12 +53,15 @@ static func limit_mag(row: Dictionary, t: float, texp: float, ee: float, npix: f
 ## Pixel-integrated copies of the PSF, one per quarter-pixel offset of the star.
 static func _kernel(psf: Dictionary, p: float) -> Dictionary:
 	var key := [psf.dr, psf.fwhm, p]
-	if _kernels.has(key): return _kernels[key]
-	if _kernels.size() > 8: _kernels.clear()
+	_lock.lock()
+	var got: Dictionary = _kernels.get(key, {})
+	_lock.unlock()
+	if not got.is_empty(): return got
 	var fwhm: float = psf.fwhm
 	var tab: PackedFloat64Array = psf.p
 	var dr: float = psf.dr
 	var reach: float = dr * (tab.size() - 1)
+	var air: bool = psf.get("air", false)
 	var kr := clampi(ceili(reach / p) + 1, 1, MAX_KERNEL)
 	var dim := 2 * kr + 1
 	var out: Array[PackedFloat32Array] = []
@@ -83,6 +94,7 @@ static func _kernel(psf: Dictionary, p: float) -> Dictionary:
 							var f := sqrt(dx * dx + dy * dy) / dr
 							var ix := int(f)
 							if ix < tab.size() - 1: s += lerpf(tab[ix], tab[ix + 1], f - ix)
+							elif air: s += tab[-1] * pow(reach / (f * dr), 11.0 / 3.0)
 					s *= area
 					k[j * dim + i] = s
 					total += s
@@ -95,7 +107,10 @@ static func _kernel(psf: Dictionary, p: float) -> Dictionary:
 					rmax[r] = maxf(rmax[r], k[j * dim + i])
 			out.append(k)
 	var d := {"k": out, "r": kr, "rmax": rmax}
+	_lock.lock()
+	if _kernels.size() > 8: _kernels.clear()
 	_kernels[key] = d
+	_lock.unlock()
 	return d
 
 ## A bright star's light past its kernel: the PSF's table, then Kolmogorov's θ^(−11/3) tail.
@@ -122,8 +137,8 @@ static func _wings(e: PackedFloat32Array, w: int, psf: Dictionary, p: float, kr:
 			var dx := i + 0.5 - cx
 			var r := sqrt(dx * dx + dy * dy) * p
 			if r >= far: continue
-			# The kernel already holds what the table reaches inside its box.
-			if r < reach and absi(i - ix) <= kr and absi(j - iy) <= kr: continue
+			# The kernel already holds its own box.
+			if (r < reach or seeing_limited) and absi(i - ix) <= kr and absi(j - iy) <= kr: continue
 			if r < reach:
 				var f := r / dr
 				var k := int(f)
@@ -203,6 +218,20 @@ static func _blur(e: PackedFloat32Array, w: int, sigma: float) -> void:
 			for t in taps.size(): s += taps[t] * tmp[clampi(j + t - rad, 0, w - 1) * w + i]
 			e[row + i] = s
 
+## Charged particles through a chip in orbit: `mean` tracks a few pixels long, each leaving
+## around a thousand electrons a pixel.
+static func _cosmic(e: PackedFloat32Array, w: int, mean: float, rng: RandomNumberGenerator) -> void:
+	for n in int(poisson(rng, mean)):
+		var x := rng.randf() * w
+		var y := rng.randf() * w
+		var a := rng.randf() * TAU
+		var charge := 1000.0 * exp(rng.randfn(0.0, 0.7))
+		for k in 1 + int(-4.0 * log(maxf(rng.randf(), 1e-4))):
+			var i := floori(x + cos(a) * k)
+			var j := floori(y + sin(a) * k)
+			if i < 0 or j < 0 or i >= w or j >= w: break
+			e[j * w + i] += charge * rng.randf_range(0.5, 1.5)
+
 ## A draw from a Poisson distribution of mean `mean`: Knuth's product below 30, a rounded
 ## Gaussian above, where the two are indistinguishable at the frame's precision.
 static func poisson(rng: RandomNumberGenerator, mean: float) -> float:
@@ -219,7 +248,8 @@ static func poisson(rng: RandomNumberGenerator, mean: float) -> float:
 
 ## Take a frame. `req`: row (Telescopes row), centre (unit DVec3, J2000), x (airmass), k_v,
 ## sky_v (mag/arcsec²), seeing (″), exposure (s), nd (mag, optional), bin, w (pixels square),
-## seed, year, tdb,
+## seed, year, tdb, jd (civil, for what was only there for a while), radiation (cosmic-ray
+## rate against a quiet orbit's, for a row with `cosmic`),
 ## bodies ([{name, dir, radius (rad), v, o, to_sun, jy}]), target_v (NAN = none), and for a
 ## check stars ([[DVec3, V]], replacing the sky's).
 static func expose(req: Dictionary) -> Dictionary:
@@ -233,10 +263,12 @@ static func expose(req: Dictionary) -> Dictionary:
 	var p := pixel * AS
 	# A neutral-density filter dims everything, sky included, ahead of the detector.
 	var nd := pow(10.0, -0.4 * float(req.get("nd", 0.0)))
-	var t := SkyConditions.transmission(float(req.k_v), x) * nd
+	# A filter's air and sky, where its row gives them, differ from V's by `k_dv` and `sky_dv`.
+	var t := SkyConditions.transmission(float(req.k_v) + float(row.get("k_dv", 0.0)), x) * nd
+	var sky_m := float(req.sky_v) + float(row.get("sky_dv", 0.0))
 	var psf := psf_for(row, float(req.seeing), x)
 	var fwhm: float = psf.fwhm
-	var sky_e := Telescopes.electrons_per_s(row, float(req.sky_v)) * pixel * pixel * texp * nd
+	var sky_e := Telescopes.electrons_per_s(row, sky_m) * pixel * pixel * texp * nd
 	var dark_e: float = float(row.dark) * bin * bin * texp
 	var read: float = float(row.read) * bin
 	var full: float = float(row.full) * bin * bin
@@ -257,6 +289,7 @@ static func expose(req: Dictionary) -> Dictionary:
 	var kern := _kernel(psf, p)
 	var points := []
 	var resolved := false
+	var gamma := 1.0
 	for b: Dictionary in bodies:
 		var d: DVec3 = b.dir
 		var k := d.dot(c)
@@ -264,11 +297,17 @@ static func expose(req: Dictionary) -> Dictionary:
 		var cx: float = half - d.dot(east) / k / p
 		var cy: float = half - d.dot(north) / k / p
 		var r: float = b.radius
+		var light: float = rate.call(float(b.v) + BodyColour.offset(b.name, row))
 		if r / p < 0.7 or fwhm * 4.0 > r * 8.0 and r / p < 2.0:
-			points.append([cx, cy, rate.call(float(b.v))])
-		else:
-			PlanetDisc.paint(e, w, cx, cy, p, b.name, r, rate.call(float(b.v)), b.o, b.to_sun, east, north, float(req.tdb))
+			points.append([cx, cy, light])
+		elif b.name == "Jupiter":
+			JupiterDisc.paint(e, w, cx, cy, p, r, light, b.o, b.to_sun, east, north, float(req.tdb), row, texp)
 			resolved = true
+			gamma = JupiterDisc.DISPLAY_GAMMA
+		else:
+			PlanetDisc.paint(e, w, cx, cy, p, b.name, r, light, b.o, b.to_sun, east, north, float(req.tdb) - float(b.get("lag", 0.0)) / 86400.0)
+			resolved = true
+	var galaxies := DeepSky.paint(e, w, c, east, north, p, row, rate) if req.get("galaxies", true) else 0
 	_blur(e, w, fwhm / 2.3548 / p)
 	for q: Array in points:
 		_stamp(e, w, kern, q[0], q[1], q[2])
@@ -280,6 +319,9 @@ static func expose(req: Dictionary) -> Dictionary:
 		var radius: float = (half + float(kern.r)) * p * 1.4143
 		stars = SkyField.catalogue(c, radius, float(req.year))
 		stars.append_array(SkyField.faint(c, radius, lim + 1.5 if is_finite(lim) else 16.0))
+		stars.append_array(DeepSky.quasars(c, radius))
+		if req.has("jd"):
+			for q: Dictionary in Transients.near(c, radius, float(req.jd), row): stars.append([q.dir, float(q.m)])
 	var drawn := 0
 	for s: Array in stars:
 		var d: DVec3 = s[0]
@@ -293,13 +335,15 @@ static func expose(req: Dictionary) -> Dictionary:
 		if behind: continue
 		var sx: float = half - d.dot(east) / k / p
 		var sy: float = half - d.dot(north) / k / p
-		var sn: float = rate.call(float(s[1]))
+		# The catalogue's magnitudes are V, with a colour; a transient's is the filter's own.
+		var sn: float = rate.call(float(s[1]) + (BandColour.offset(float(s[2]), row) if s.size() > 2 else 0.0))
 		_stamp(e, w, kern, sx, sy, sn)
 		_wings(e, w, psf, p, kern.r, sx, sy, sn)
 		drawn += 1
 	var clean := e[(w / 2) * w + w / 2]
 	var rng := RandomNumberGenerator.new()
 	rng.seed = int(req.get("seed", 1))
+	if row.has("cosmic"): _cosmic(e, w, float(row.cosmic) * texp * float(req.get("radiation", 1.0)) * pow(w * bin / 800.0, 2.0), rng)
 	var saturated := 0
 	var peak := 0.0
 	var back := sky_e + dark_e
@@ -316,12 +360,12 @@ static func expose(req: Dictionary) -> Dictionary:
 	var out := {
 		"kind": "optical", "e": e, "w": w, "pixel": pixel, "field": pixel * w, "fwhm": fwhm / AS, "sky_e": sky_e,
 		"dark_e": dark_e, "read": read, "full": full, "saturated": saturated, "peak": peak, "limit": lim,
-		"transmission": t, "nd": req.get("nd", 0.0), "sky_v": req.sky_v, "sky_full": sky_e + dark_e >= full, "x": x, "exposure": texp, "stars": drawn, "seeing": req.seeing,
-		"instrument": row.name, "target": req.get("target_name", ""), "stamp": req.get("stamp", ""), "resolved": resolved,
+		"transmission": t, "nd": req.get("nd", 0.0), "sky_v": sky_m, "band": String(row.get("band_name", "V")), "sky_full": sky_e + dark_e >= full, "x": x, "exposure": texp, "stars": drawn, "galaxies": galaxies, "seeing": req.seeing,
+		"instrument": row.name, "target": req.get("target_name", ""), "stamp": req.get("stamp", ""), "resolved": resolved, "display_gamma": gamma,
 	}
 	var tv: float = req.get("target_v", NAN)
 	if is_finite(tv):
-		var n: float = rate.call(tv)
+		var n: float = rate.call(tv + float(req.get("target_dm", 0.0)))
 		out.target_v = tv
 		out.target_e = n * ee
 		out.snr = snr(n * ee, npix, sky_e, dark_e, read)
@@ -361,7 +405,7 @@ static func _expose_radio(req: Dictionary) -> Dictionary:
 		var i := floori(cx); var j := floori(cy)
 		if i >= 0 and j >= 0 and i < w and j < w: map[j * w + i] += jy
 	var flux_at_centre := 0.0
-	for s: Dictionary in Telescopes.RADIO.values():
+	for s: Dictionary in Telescopes.RADIO.values() + Telescopes.RADIO_FAINTER.values():
 		var d := EarthFrame.radec_vec(deg_to_rad(float(s.ra)), deg_to_rad(float(s.dec)))
 		var jy := Telescopes.radio_jy(s, float(row.freq), float(req.year))
 		add.call(d, jy)
@@ -437,6 +481,8 @@ static func to_image(r: Dictionary) -> Image:
 		lo = float(r.sky_e) + float(r.dark_e)
 		hi = maxf(sample[int((sample.size() - 1) * 0.999)], lo + 1.0)
 		soft = (hi - lo) * 2.0
+	# A cloud deck's markings are a few parts in ten of its brightness: spread them out.
+	var gamma: float = r.get("display_gamma", 1.0)
 	var range_a := asinh((hi - lo) / soft)
 	var data := PackedByteArray()
 	data.resize(n * 3)
@@ -447,7 +493,7 @@ static func to_image(r: Dictionary) -> Image:
 			data[i * 3 + 1] = int(255.0 * clampf(v * 1.6 - 0.45, 0.0, 1.0))
 			data[i * 3 + 2] = int(255.0 * clampf(0.35 * sin(v * PI) + maxf(v * 2.0 - 1.4, 0.0), 0.0, 1.0))
 		else:
-			var g := int(255.0 * v)
+			var g := int(255.0 * (v if gamma == 1.0 else pow(v, gamma)))
 			data[i * 3] = g
 			data[i * 3 + 1] = g
 			data[i * 3 + 2] = g
