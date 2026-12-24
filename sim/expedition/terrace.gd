@@ -25,6 +25,8 @@ const APRON := Vector2(34.,12.)
 const APRON_SEA := -13.
 const GATE := Vector2(.2,3.6)
 const TABLE := Vector3(0.,FLOOR,12.5)
+## The equipment case beside where a new expedition begins. Her helmet goes on it.
+const CASE := Vector3(1.14,.80,-2.75)
 const LOCKER := Vector3(-6.05,FLOOR,11.6)
 ## The shuttle stands nose to the sea with its port side to the terrace. Its craft frame
 ## has +y to the nose and +z up, and its wheels touch 1.77 m below its origin.
@@ -73,6 +75,10 @@ func _terrace() -> void:
 	for x: float in [-5.6,5.6]:
 		block(Vector2(x-1.05,x+1.05),Vector2(.38,.46),Vector2(-.9,-.42),"wood")
 		for side: float in [-.78,.78]: block(Vector2(x+side-.06,x+side+.06),Vector2(0.,.38),Vector2(-.86,-.46),"metal")
+	var c := CASE
+	block(Vector2(c.x-.18,c.x+.18),Vector2(.03,c.y-.03),Vector2(c.z-.18,c.z+.18),"panel",true,false)
+	block(Vector2(c.x-.19,c.x+.19),Vector2(c.y-.03,c.y),Vector2(c.z-.19,c.z+.19),"metal",false,false)
+	block(Vector2(c.x-.184,c.x+.184),Vector2(c.y-.12,c.y-.09),Vector2(c.z-.184,c.z+.184),"trim",false,false)
 	_rail(Vector2(-EDGE,SEA),Vector2(EDGE,SEA))
 	_rail(Vector2(-EDGE,SEA),Vector2(-EDGE,FRONT-.2))
 	_rail(Vector2(EDGE,SEA),Vector2(EDGE,GATE.x))

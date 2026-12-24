@@ -44,6 +44,8 @@ var loop := false
 var raised := Vector2.ZERO
 # Share of the neck's bend that a helmet's ring holds back.
 var collared := 0.
+# Where her eyes turn, past where the head does, to meet what a posed figure looks at.
+var regard := Vector2.ZERO
 
 func _init(s: Skeleton3D) -> void:
 	skeleton = s
@@ -80,6 +82,10 @@ func apply(m: Motion) -> void:
 	weight = tanh(2.6*sin(clock*.62+.55))*still*(1.-.7*m.crouch)
 	glance = (.55*sin(.71*clock)+.45*sin(1.27*clock+.8))*still
 	bob = sin(cycle)*stride
+	var poise := m.carry.poise if m.carry!=null else 0.
+	# On the title her weight is on the hip the helmet rests against.
+	weight = lerpf(weight,-.80+.10*sin(clock*.52),poise)
+	glance *= 1.-poise
 	for i in 2:
 		var base: Transform3D = local*m.feet[i].sole
 		base.basis = base.basis*Basis(Y,m.feet[i].side*TOE_OUT*(1.-.75*m.drive)*(1.-m.climbing))
@@ -87,7 +93,10 @@ func apply(m: Motion) -> void:
 	if m is Sitting: _sit(m)
 	else:
 		_torso(m)
-		_draw_in(m)
+		if m.carry!=null: m.carry.hold(pose.Pelvis,local,m)
+		else:
+			if m.burden!=null: m.burden.hold(pose.Chest,pivot("Chest"),local,m)
+			_draw_in(m)
 	for i in 2: _leg(m,i)
 	# The arms clear both thighs, so the legs come first.
 	for i in 2: _arm(m,i)
@@ -160,6 +169,7 @@ func _torso(m: Motion) -> void:
 	height = lerpf(height,hips.y-.075-.018*absf(transfer),climb)
 	height -= .205*m.crouch+.135*m.compression+.075*brace+.024*m.impact+.039*m.braking*(1.-climb)
 	height -= .080*absf(m.turn)*stride+.08*absf(m.pitch)*run
+	if m.carry!=null: height -= .10*m.carry.stoop
 	origin.y = height
 	# Lower the pelvis to respect stance reach. The weight falls away
 	# during swing so a retiring toe cannot drag the hips down.
@@ -190,6 +200,10 @@ func _torso(m: Motion) -> void:
 	var twist := (.082*walk+.170*run)*cos(cycle-.46)
 	twist += .069*m.turn+.41*wind+.09*glance-.045*weight+.10*transfer-.142*reach
 	var tip := -.42*list*(1.-climb)-.168*m.turn*m.stride-.56*m.bank-.087*wind+.074*transfer+.067*reach
+	if m.carry!=null:
+		twist += -.06*m.carry.poise-.30*m.carry.stoop
+		tip += .015*m.carry.poise+.24*m.carry.stoop
+		lean += -.05*m.carry.poise+.40*m.carry.stoop
 	var chest := Basis(Y,twist)*Basis(Z,tip)*Basis(X,lean)
 	chain("Spine","Pelvis",basis.slerp(chest,.30))
 	chain("Ribs","Spine",basis.slerp(chest,.66))
@@ -198,6 +212,24 @@ func _torso(m: Motion) -> void:
 	nod += .020*stride*cos(2.*cycle-1.5)+.05*m.follow
 	var look := .22*twist+.27*glance+.30*m.turn*m.stride+.50*wind
 	var cock := .22*tip-.05*weight-.05*m.turn*m.stride+.015*bob
+	if m.carry!=null:
+		# Her face to whoever is looking, the last of the turn left to her eyes. Then
+		# to the helmet, for as long as she is putting it down.
+		var from: Vector3 = pose.Chest*pivot("Head")+Y*.09
+		var to: Vector3 = local*m.carry.gaze-from
+		var aim := atan2(to.x,to.z)
+		look = lerpf(look,aim*.88,m.carry.poise)
+		nod = lerpf(nod,-.045,m.carry.poise)
+		cock = lerpf(cock,-.060,m.carry.poise)
+		regard = Vector2(aim-look,-atan2(to.y,Vector2(to.x,to.z).length())-nod)*1.6
+		var down: Vector3 = local*(m.carry.at*m.carry.MIDDLE)-from
+		var watch: float = .75*m.carry.stoop
+		look = lerpf(look,atan2(down.x,down.z)*.7,watch)
+		nod = lerpf(nod,.42,watch)
+	if m.burden!=null:
+		# She watches what she sets down.
+		look = lerpf(look,-.20,m.burden.stoop())
+		nod = lerpf(nod,.95,m.burden.stoop())
 	var head := Basis(Y,look)*Basis(Z,cock)*Basis(X,nod)
 	head = chest.slerp(head,1.-collared)
 	chain("Neck","Chest",chest.slerp(head,.48))
@@ -467,6 +499,7 @@ func _reach(m: Motion, i: int, target: Vector3, u: Vector3, v: Vector3) -> Array
 		pole = pole.lerp(Vector3(.06,0.,-1.),smoothstep(8.54,8.79,m.level))
 	elif m.vertical:
 		pole.z -= .28*smoothstep(7.7,7.89,m.level)*(1.-smoothstep(7.9,8.2,m.level))
+	if m.carry!=null and i==1: pole = m.carry.POLE
 	var bend := hinge(Vector3.ZERO,end,pole,u.length(),v.length())
 	var upper := bend.normalized()
 	var lower := (end-bend).normalized()

@@ -137,6 +137,9 @@ var rover_arm: RoverArm = null
 var driving := false
 ## Whether the keys drive it; a script that sets the rover's throttle and steering itself turns this off.
 var rover_keys := true
+## Someone on foot beside the landed craft (Moonwalk), stepped on the flight clock and drawn on its site.
+## The Expedition owns it, and it has the camera (camera_override).
+var party: Moonwalk = null
 ## A helicopter off the rover (Ingenuity off Perseverance): its physics on the same ground and clock, what
 ## draws it, and whether it has the keys and the camera.
 var heli: Rotorcraft = null
@@ -782,6 +785,7 @@ func teardown() -> void:
 		state.speed = saved_speed
 		saved_speed = null
 	active = false
+	party = null
 	camera_override = Callable()
 	fly_cam.state.fov = 55.0
 	boost = Vector3.ZERO
@@ -1374,6 +1378,7 @@ func update(dt: float, _frame = null, advance_world: Callable = Callable()) -> f
 			begin_cruise(pending_cruise.body, pending_cruise.accel, pending_cruise.mission)
 
 	if rover != null: _step_rover(sim_seconds)
+	if party != null: party.step(sim_seconds)
 	if vessel.release_flyer and heli == null: _release_flyer()
 	if heli != null: _step_heli(sim_seconds)
 	if not advance_world.is_valid(): finish_frame(dt, sim_seconds)
@@ -2005,7 +2010,7 @@ func update_visual(dt: float, sim_seconds: float) -> void:
 		fly_cam.look_at(craft_pos.clone().add_in(DVec3.from_v3(basis_ * aim)), basis_ * Vector3.BACK)
 		fly_cam.near = .05
 	if camera_override.is_valid(): camera_override.call(fly_cam, craft_pos, site_local, dt)
-	_camera_over_ground(subject.pos if subject != null else (heli_local() if (flying or autoland) and heli != null and ground_site != null
+	if party == null: _camera_over_ground(subject.pos if subject != null else (heli_local() if (flying or autoland) and heli != null and ground_site != null
 		else (rover_local() if driving and rover != null and ground_site != null else craft_pos)))
 	local.cam_pos.copy_from(fly_cam.pos)
 	# The cockpit needs centimetre depth; distant bodies remain in the orrery pass.
@@ -2082,6 +2087,7 @@ func _place_ground(east: DVec3, up: DVec3, north: DVec3, R_loc: float, fr: Dicti
 	ground_pos.y = ground_site.patch_y
 	if off > 1.0:
 		ground_pos.y = lerpf(ground_site.patch_y, vessel.altitude(sub) - vessel.height_above_ground(sub), smoothstep(1.0, 1.3, off))
+	if party != null: party.draw(at, basis, fr)
 	if rover != null: _draw_rover(basis.inverse() * (fr.sun_local as Vector3) if fr.has("sun_local") else Vector3.UP)
 	if heli != null:
 		if heli_model == null:
@@ -2194,6 +2200,7 @@ func _drop_ground_site() -> void:
 	local.pipe.env_local.fog_enabled = false
 	if ground_site != null:
 		_drop_rover_views()
+		if party != null: party.lift()
 		ground_site.dispose()
 		ground_site = null
 		local.set_ground_shadows(false)

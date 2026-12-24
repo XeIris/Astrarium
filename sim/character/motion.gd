@@ -4,6 +4,8 @@ const Ladder := preload("res://sim/character/ladder.gd")
 const Grasp := preload("res://sim/character/grasp.gd")
 const Brake := preload("res://sim/character/brake.gd")
 const Step := preload("res://sim/character/step.gd")
+const Carry := preload("res://sim/character/carry.gd")
+const Burden := preload("res://sim/character/burden.gd")
 const UP := Vector3.UP
 const WALK := 1.15
 const BRISK := 1.70
@@ -71,6 +73,10 @@ var palm := [Vector3.ZERO,Vector3.ZERO]
 var grip := Vector2.ZERO
 var palm_basis := [Basis.IDENTITY,Basis.IDENTITY]
 var withdraw := Vector2.ZERO
+## Her helmet while it is in her hand, or null.
+var carry: Carry = null
+## What she carries by its mast in her right hand, or null.
+var burden: Burden = null
 
 func _init(start := 0., on: Footing = null) -> void:
 	ground = on if on!=null else Footing.new()
@@ -125,6 +131,17 @@ func label() -> String:
 
 func advance(dt: float, wish: Vector3, pace: float, low: bool, leap: bool, mount: bool) -> void:
 	time += dt
+	if carry!=null:
+		carry.advance(dt)
+		if carry.laid<0. or carry.busy(): wish = Vector3.ZERO
+		if carry.done():
+			carry = null
+			grip = Vector2.ZERO
+			hold = Vector2.ZERO
+	if burden!=null:
+		burden.advance(dt)
+		if burden.busy(): wish = Vector3.ZERO
+		pace = minf(pace,Burden.PACE)
 	if mount and near_ladder() and jump<0. and not on_ladder() and not brace.active:
 		approach = true
 		vertical = _beside(ground.ladder)
@@ -170,6 +187,7 @@ func advance(dt: float, wish: Vector3, pace: float, low: bool, leap: bool, mount
 	push_off *= exp(-3.8*dt)
 	var rate := lerpf(4.4,3.4,smoothstep(.4,3.,speed))
 	if airborne: rate = 1.2
+	if burden!=null: rate = minf(rate,Burden.STEER)
 	yaw = wrapf(yaw+clampf(steer,-rate*dt,rate*dt),-PI,PI)
 	var goal := 0. if stopping else pace*clampf(1.-absf(steer)*.58,0.,1.)
 	crouch = lerpf(crouch,float(low and jump<0.),1.-exp(-10.*dt))

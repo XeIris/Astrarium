@@ -1,25 +1,32 @@
 class_name Expedition
 extends RefCounted
 
-# The Expedition mode: the explorer on foot at the spaceport, seated in the parked
-# shuttle, and standing on the title screen. It owns its place (Campus over Terrace),
-# her and the camera, all in local metres in the pipeline's model view; the orrery holds
-# still behind it. Nothing here exists until the title or the mode asks for it.
+# The Expedition: who the explorer is, where she and her craft are, and what she has set
+# down, which is all a save keeps. The spaceport (Campus over Terrace) is drawn in the
+# pipeline's model view with the orrery held still behind it. On the Moon the craft, clock
+# and ground are a flight's (Spaceflight), and Moonwalk has her body, the keys and the
+# camera. While the player looks elsewhere the whole of it waits in `held`. Nothing here
+# exists until the title or the mode asks for it.
 
 signal ready
 
 ## Where the camera is: the title's, coming round behind her, on foot, at the locker,
-## over the planning table, or in the shuttle.
-enum At {TITLE, SWING, FOOT, LOCKER, TABLE, SEAT}
+## over the planning table, in the shuttle, out on the Moon, or aboard the lander there.
+enum At {TITLE, SWING, FOOT, LOCKER, TABLE, SEAT, OUT, ABOARD}
 
-const VERSION := 1
+const VERSION := 2
 const PLACE := "terrace"
+const MOON := "moon"
 const CRAFT := "shuttle-1"
 const SEAT := "shuttle-1:port"
+const LANDER := "lander-1"
+const PARKED := {"id": CRAFT, "vehicle": "ranger", "place": PLACE, "berth": "apron"}
+## Aboard the lander she can let time pass this many times faster: half a degree of Sun a second.
+const WAIT := 3600.
 const TICK := 1./120.
 const GLOW := 2.6
 const START := Vector3(1.6,0.,-3.1)
-const START_YAW := -.50
+const START_YAW := .29
 const REACH := 1.5
 ## What she can use: where she stands for it and which way she faces.
 const SPOTS := [
@@ -28,9 +35,9 @@ const SPOTS := [
 	{"id": "shuttle", "at": Vector3(14.35,0.,1.9), "yaw": PI*.5, "say": "Board the Survey Shuttle"},
 ]
 # Views in polar form round a point: yaw 0 looks along +z.
-const TITLE_VIEW := {"yaw": PI-.62, "pitch": .035, "dist": 3.05, "side": 0., "up": 1.12, "fov": 34.}
-## Where she stands on the title, right of the middle, as a share of its width.
-const TITLE_PLACE := .235
+const TITLE_VIEW := {"yaw": PI-.33, "pitch": -.045, "dist": 2.02, "side": 0., "up": 1.275, "fov": 28.}
+## Where she stands on the title, left of the middle, as a share of its width.
+const TITLE_PLACE := .055
 const WALK := {"pitch": .17, "dist": 3.1, "side": .34, "up": 1.32, "fov": 48.}
 const LOCKER_VIEW := {"pitch": .04, "dist": 3.3, "side": -.30, "up": .96, "fov": 36.}
 const TABLE_VIEW := {"yaw": 0., "pitch": .98, "dist": 2.05, "side": 0., "up": 0., "fov": 46.}
@@ -41,9 +48,21 @@ const ROOM := [Vector3(1.06,.97,.88),Vector3(.86,.82,.84)]
 var main
 var active := false
 var building := false
+var place := PLACE
+## Her on the Moon, and the flight there, or null.
+var walk: Moonwalk = null
+## The whole expedition as a save would have it, while the player looks elsewhere.
+var held := {}
+## A place is loading behind the black.
+var loading := false
+## Aboard, with the clock running fast.
+var waiting := false
+var waited := 0.
 var campus: Campus = null
 var ground: Terrace = null
 var she: Explorer = null
+## The flight suit's helmet: on her hip on the title, then on its case.
+var helmet: Node3D = null
 var motion: Explorer.Motion = null
 var seat: Explorer.Sitting = null
 var interior := CraftInterior.new()
@@ -89,7 +108,15 @@ func build_ui(hud: Control) -> void:
 	panel.done.connect(func(): leave_view())
 
 func drives_frame() -> bool:
-	return active or campus!=null
+	return campus!=null or active and place==PLACE
+
+## Something of it is on screen to be used.
+func here() -> bool:
+	return campus!=null or walk!=null
+
+## Her hands are the player's: nothing is fading, loading or walking her somewhere.
+func at_will() -> bool:
+	return active and fading<=0. and not loading
 
 ## On the title: built and framed, with the menu still up.
 func on_title() -> bool:
@@ -108,21 +135,7 @@ func build() -> void:
 	building = true
 	_generation += 1
 	var mine := _generation
-	var held := []
-	var headless := DisplayServer.get_name()=="headless"
-	var files := Explorer.files()+PackedStringArray(["sky","sea","deck","grass","table","land"].map(func(n): return "res://shaders/expedition/%s.gdshader"%n))
-	# Godot 4.7 leaks an object for each #include of a shader loaded on a thread, so the
-	# shaders, a few kilobytes of text each, load here, one to a frame.
-	var threaded := func(path: String) -> bool: return not headless and path.get_extension()!="gdshader"
-	for path in files:
-		if threaded.call(path): ResourceLoader.load_threaded_request(path)
-	for path in files:
-		if not threaded.call(path):
-			held.append(load(path))
-			if not headless: await main.get_tree().process_frame
-			continue
-		while ResourceLoader.load_threaded_get_status(path)==ResourceLoader.THREAD_LOAD_IN_PROGRESS: await main.get_tree().process_frame
-		held.append(ResourceLoader.load_threaded_get(path))
+	var kept: Array = await _load(Explorer.files()+PackedStringArray(["sky","sea","deck","grass","table","land"].map(func(n): return "res://shaders/expedition/%s.gdshader"%n)))
 	await CraftAssets.craft_models_ready(["ranger"])
 	building = false
 	if mine!=_generation:
@@ -136,11 +149,34 @@ func build() -> void:
 	she = Explorer.new()
 	she.wind = Vector3(.8,0.,.5)
 	campus.add_child(she)
+	helmet = she.spare_helmet()
+	campus.add_child(helmet)
 	motion = Explorer.Motion.new(0.,ground)
 	seat = Explorer.Sitting.new(vehicle.interior.seat)
 	_reset()
+	if not active:
+		motion.carry = Explorer.Motion.Carry.new()
+		motion.carry.shelf = _on_case()
 	_take_view()
 	ready.emit()
+
+# Load `files` off the main thread and return them, to be kept until they are used.
+func _load(files: PackedStringArray) -> Array:
+	var kept := []
+	var headless := DisplayServer.get_name()=="headless"
+	# Godot 4.7 leaks an object for each #include of a shader loaded on a thread, so the
+	# shaders, a few kilobytes of text each, load here, one to a frame.
+	var threaded := func(path: String) -> bool: return not headless and path.get_extension()!="gdshader"
+	for path in files:
+		if threaded.call(path): ResourceLoader.load_threaded_request(path)
+	for path in files:
+		if not threaded.call(path):
+			kept.append(load(path))
+			if not headless: await main.get_tree().process_frame
+			continue
+		while ResourceLoader.load_threaded_get_status(path)==ResourceLoader.THREAD_LOAD_IN_PROGRESS: await main.get_tree().process_frame
+		kept.append(ResourceLoader.load_threaded_get(path))
+	return kept
 
 func _reset() -> void:
 	if at==At.SEAT: _unseat()
@@ -162,14 +198,18 @@ func _reset() -> void:
 	_lit = 1.
 	_mixed = []
 	ground.door = 0.
+	helmet.transform = _on_case()
 	campus.slide()
+
+static func _on_case() -> Transform3D:
+	return Explorer.Motion.Carry.standing(Terrace.CASE,START_YAW-1.35)
 
 # The model view and bloom are shared with the hangar's studio, so note what they were.
 func _take_view() -> void:
 	var pipe: RenderPipeline = main.pipe
 	var cam: Camera3D = pipe.model_cam
 	_saved = {"env": cam.environment, "near": cam.near, "far": cam.far, "fov": cam.fov, "transform": cam.transform,
-		"threshold": pipe.postfx.threshold, "studio": main.model_view.root.visible}
+		"threshold": pipe.postfx.threshold, "studio": main.model_view.root.visible, "msaa": pipe.model_vp.msaa_3d, "quality": main.render_quality}
 	_frame_view()
 	pipe.postfx.threshold = GLOW
 
@@ -185,8 +225,21 @@ func _frame_view() -> void:
 func close() -> void:
 	_generation += 1
 	if active: leave()
+	if walk!=null:
+		walk.dispose()
+		walk = null
+		she = null
+	place = PLACE
+	loading = false
+	waiting = false
+	_clear_terrace()
+	she = null
+
+# Give back the view the terrace borrowed and free it, all but her if she is going on.
+func _clear_terrace(keep_her := false) -> void:
 	if campus==null: return
 	interior.dispose()
+	if keep_her: campus.remove_child(she)
 	var pipe: RenderPipeline = main.pipe
 	var cam: Camera3D = pipe.model_cam
 	cam.environment = _saved.env
@@ -197,11 +250,13 @@ func close() -> void:
 	# The player may have moved the slider since; only the borrowed value goes back.
 	if pipe.postfx.threshold==GLOW: pipe.postfx.threshold = _saved.threshold
 	main.model_view.root.visible = _saved.studio
+	# A new quality setting has already chosen its own.
+	pipe.model_vp.msaa_3d = _saved.msaa if _saved.quality==main.render_quality else pipe.local_vp.msaa_3d
 	pipe.model_root.remove_child(campus)
 	campus.queue_free()
 	campus = null
 	ground = null
-	she = null
+	helmet = null
 	motion = null
 	seat = null
 	at = At.TITLE
@@ -215,6 +270,11 @@ func enter(saved := {}) -> void:
 	var mine := _entry
 	var framed := campus!=null
 	panel.open()
+	if not saved.is_empty():
+		saved = upgraded(saved)
+		if saved.place==MOON:
+			await _to_moon(saved)
+			return
 	if campus==null:
 		veil = 1.
 		panel.set_veil(1.)
@@ -227,17 +287,119 @@ func enter(saved := {}) -> void:
 	elif framed:
 		at = At.SWING
 		_go(2.8)
+		# She puts the helmet down while the camera comes round.
+		if motion.carry!=null: motion.carry.laid = 0.
 		panel.hint("Take her for a walk")
 	else:
 		at = At.FOOT
 		fading = -1.
+	held = {}
 	panel.refresh()
 
 func leave() -> void:
 	active = false
 	errand = {}
+	fading = 0.
+	after_fade = Callable()
 	if panel!=null: panel.close()
 	if at==At.SEAT: _unseat()
+
+## The player is off to look at something else. Everything stays as it is, in `held`.
+func set_aside() -> void:
+	if not active or not held.is_empty(): return
+	errand = {}
+	after_fade = Callable()
+	fading = 0.
+	if walk!=null: walk.settle()
+	var kept := SaveGame.capture(main,"expedition")
+	if kept.ok: held = kept.state
+	else: main.toast("The expedition could not wait for you: %s" % kept.error,5000)
+
+# THE MOON
+
+## Under the black: a lander already down, or the one a checked save left there.
+func _to_moon(saved := {}) -> void:
+	loading = true
+	veil = 1.
+	fading = 0.
+	panel.set_veil(1.)
+	place = MOON
+	_entry += 1
+	var mine := _entry
+	_clear_terrace(true)
+	at = At.ABOARD
+	var kept := []
+	if she==null: kept = await _load(Explorer.files())
+	if mine!=_entry or not active: return
+	if she==null: she = Explorer.new()
+	she.wind = Vector3.ZERO
+	kept.clear()
+	var flight: Spaceflight = main.flight
+	if saved.is_empty():
+		if flight.active: main.end_flight()
+		main.load_preset("solar")
+	var paused: bool = main.state.paused
+	# Nothing may move between the save and the first frame she sees.
+	main.state.paused = true
+	var bad := ""
+	if saved.is_empty():
+		await CraftAssets.craft_models_ready(["lm"])
+		if mine==_entry: bad = FlightScenarios.build(main,{"vehicle": "lm", "base": FlightScenarios.LUNAR_SITE})
+	else:
+		var row := lander(saved)
+		bad = await SaveGame.restore_flight(main,row.flight,row.site)
+	while bad=="" and mine==_entry and active and not flight.vessel.ground.hurry(flight.vessel): await main.get_tree().process_frame
+	if mine!=_entry or not active: return
+	if bad!="":
+		main.state.paused = paused
+		loading = false
+		push_error("The lander could not be put down: %s" % bad)
+		main.quit_to_start()
+		main.toast("The lander could not be put down: %s" % bad,5000)
+		return
+	main.set_cam_mode("flight")
+	walk = Moonwalk.new(flight,main,she)
+	flight.party = walk
+	if saved.is_empty(): paused = false
+	else:
+		flight.vessel.r.copy_from(DVec3.from_array(lander(saved).flight.r))
+		look = (saved.look as Dictionary).duplicate(true)
+		clock = float(saved.clock)
+		own_eyes = saved.ownEyes
+		walk.restore(saved,saved.seat=="")
+		if saved.seat=="": at = At.OUT
+	she.wear(Moonwalk.suited(look))
+	main.state.paused = paused
+	low = false
+	loading = false
+	held = {}
+	fading = -1.
+	panel.refresh()
+
+## The walk brought her to the ladder.
+func board() -> void:
+	_fade(func():
+		walk.climb_in()
+		at = At.ABOARD
+		panel.refresh())
+
+func _climb_down() -> void:
+	at = At.OUT
+	low = false
+	walk.step_out()
+	panel.hint("A sixth of her weight")
+	panel.refresh()
+
+func wait(on: bool) -> void:
+	waiting = on and at==At.ABOARD
+	waited = 0.
+	main.flight.dev_warp = WAIT if waiting else 0.
+	panel.refresh()
+
+## Once a frame on the Moon, where the flight draws the scene.
+func attend(dt: float) -> void:
+	_veil(dt)
+	panel.sync()
 
 # The planets the table shows are the ones on the stage.
 func _chart() -> void:
@@ -253,34 +415,76 @@ func _chart() -> void:
 # WHAT IS SAVED
 
 func capture() -> Dictionary:
-	return {"version": VERSION, "system": "solar", "body": "Earth", "place": PLACE,
-		"at": [motion.pos.x,motion.pos.z], "yaw": motion.yaw, "seat": SEAT if at==At.SEAT else "",
-		"ownEyes": own_eyes, "look": look.duplicate(true), "clock": clock,
-		"craft": [{"id": CRAFT, "vehicle": "ranger", "place": PLACE, "berth": "apron"}]}
+	var out := {"version": VERSION, "system": "solar", "body": "Earth", "place": place,
+		"ownEyes": own_eyes, "look": look.duplicate(true), "clock": clock, "craft": [PARKED.duplicate()]}
+	if place==PLACE:
+		out.merge({"at": [motion.pos.x,motion.pos.z], "yaw": motion.yaw, "seat": SEAT if at==At.SEAT else "",
+			"carried": "", "instruments": [], "prints": []})
+		return out
+	var v: Vessel = main.flight.vessel
+	out.body = "Moon"
+	out.seat = LANDER if at==At.ABOARD else ""
+	out.merge(walk.capture())
+	out.craft.append({"id": LANDER, "vehicle": "lm", "place": MOON, "flight": SaveGame.capture_flight(main,SaveGame._body_index(main)),
+		"site": {"lat": v.ground.pin.lat, "lon": v.ground.pin.lon, "seed": v.ground.run_seed}})
+	return out
+
+static func lander(s: Dictionary) -> Dictionary:
+	for row: Dictionary in s.craft:
+		if row.id==LANDER: return row
+	return {}
+
+## A save from before the Moon, in today's form.
+static func upgraded(s: Dictionary) -> Dictionary:
+	if s.version==VERSION: return s
+	var out := s.duplicate(true)
+	out.merge({"carried": "", "instruments": [], "prints": []})
+	out.version = VERSION
+	return out
+
+## Where she is, for a list of saves.
+static func whereabouts(s: Dictionary) -> String:
+	if s.place==MOON: return "in the lander on the Moon" if s.seat!="" else "out on the Moon"
+	return "in the Survey Shuttle" if s.seat!="" else "on the terrace"
+
+## Where she is now, or where she waits.
+func standing() -> String:
+	if not held.is_empty(): return whereabouts(held.expedition)
+	return whereabouts({"place": place, "seat": "x" if at in [At.SEAT,At.ABOARD] else ""})
 
 ## "" or why it cannot be saved this moment.
 func why_not() -> String:
-	if campus==null: return "Wait for the terrace to finish loading."
+	if not held.is_empty(): return ""
+	if loading or not here(): return "Wait for the place to finish loading."
 	if after_fade.is_valid() or not errand.is_empty(): return "Wait until she has got there."
+	if walk!=null and (not walk.errand.is_empty() or walk._busy()): return "Wait until she has finished."
 	return ""
 
 ## "" or what makes `s` unfit to restore. Checked before anything on the stage changes.
-static func error(s: Dictionary) -> String:
-	for key in s:
-		if key not in ["version","system","body","place","at","yaw","seat","ownEyes","look","clock","craft"]: return "the expedition has an unknown field \"%s\"." % str(key)
+static func error(s: Dictionary, bodies := []) -> String:
 	if not s.get("version") is int: return "the expedition has no version."
-	if s.version!=VERSION: return "the expedition is version %d, and this game reads %d." % [s.version,VERSION]
-	if s.get("system")!="solar" or s.get("body")!="Earth" or s.get("place")!=PLACE: return "the expedition is at a place this game does not have."
+	if s.version<1 or s.version>VERSION: return "the expedition is version %d, and this game reads %d." % [s.version,VERSION]
+	var fields := ["version","system","body","place","at","yaw","seat","ownEyes","look","clock","craft"]
+	if s.version>=2: fields.append_array(["carried","instruments","prints"])
+	for key in s:
+		if key not in fields: return "the expedition has an unknown field \"%s\"." % str(key)
+	for key in fields:
+		if not s.has(key): return "the expedition has no %s." % key
+	s = upgraded(s)
+	var away: bool = s.place==MOON
+	if s.system!="solar" or [s.body,s.place] not in [["Earth",PLACE],["Moon",MOON]]: return "the expedition is at a place this game does not have."
 	var p: Variant = s.get("at")
 	if not p is Array or p.size()!=2 or not _number(p[0]) or not _number(p[1]): return "the expedition does not say where she stands."
 	if not _number(s.get("yaw")): return "the expedition does not say which way she faces."
 	if not _number(s.get("clock")) or s.clock<0.: return "the expedition's clock is malformed."
 	if not s.get("ownEyes") is bool: return "the expedition's cabin view is malformed."
-	if s.get("seat") not in ["",SEAT]: return "she is in a seat this game does not have."
+	if s.get("seat") not in ["",LANDER if away else SEAT]: return "she is in a seat this game does not have."
 	var bad := Appearance.error(s.get("look"))
 	if bad!="": return bad+"."
-	if not s.get("craft") is Array or s.craft.size()!=1 or s.craft[0]!={"id": CRAFT, "vehicle": "ranger", "place": PLACE, "berth": "apron"}:
-		return "the parked craft are not ones this game knows."
+	if not s.craft is Array or s.craft.size()!=(2 if away else 1) or s.craft[0]!=PARKED: return "the parked craft are not ones this game knows."
+	bad = Moonwalk.error(s,bodies)
+	if bad!="": return bad+"."
+	if away: return ""
 	if not Terrace.new(Vehicles.get_vehicle("ranger").stages[0]).standable(Vector3(p[0],0.,p[1])): return "she stands inside something."
 	return ""
 
@@ -306,7 +510,7 @@ func restore(s: Dictionary) -> void:
 # INPUT
 
 func input(e: InputEvent) -> bool:
-	if campus==null or not active: return false
+	if not here() or not active or loading: return false
 	if e is InputEventKey:
 		var key := e as InputEventKey
 		var controls: ControlBindings = main.controls
@@ -319,6 +523,13 @@ func input(e: InputEvent) -> bool:
 			return true
 		if controls.matches("foot_view",key):
 			if at==At.SEAT: _face(not own_eyes)
+			elif at==At.TABLE: _fade(func(): _to_moon())
+			return true
+		if controls.matches("foot_wait",key):
+			if at==At.ABOARD: wait(not waiting)
+			return true
+		if controls.matches("foot_atlas",key):
+			if at in [At.FOOT,At.TABLE,At.OUT,At.ABOARD] and why_not()=="": main.set_app_mode("explore")
 			return true
 		if at in [At.LOCKER,At.TABLE] and [&"foot_forward",&"foot_back",&"foot_left",&"foot_right"].any(func(a): return controls.matches(a,key)):
 			leave_view()
@@ -333,9 +544,11 @@ func drag(dx: float, dy: float) -> void:
 	elif at==At.FOOT:
 		yaw = wrapf(yaw-dx*.0055,-PI,PI)
 		pitch = clampf(pitch+dy*.0042,-.10,1.15)
+	elif walk!=null: walk.drag(dx,dy)
 
 func wheel(dy: float) -> void:
-	if at==At.FOOT: dist = clampf(dist*(1.+dy*.0009),1.35,6.)
+	if walk!=null: walk.wheel(dy)
+	elif at==At.FOOT: dist = clampf(dist*(1.+dy*.0009),1.35,6.)
 
 ## The spot she is close enough to use, or {}.
 func near() -> Dictionary:
@@ -349,10 +562,34 @@ func near() -> Dictionary:
 			best = spot
 	return best
 
+## What the prompt says: {say, more [[action, text]], key (false when it only says why not)}.
+func offer() -> Dictionary:
+	if loading: return {"say": "Going down to the Moon", "key": false} if walk==null and place==MOON else {}
+	if fading>0. or not active: return {}
+	match at:
+		At.FOOT:
+			var spot := near()
+			return {} if spot.is_empty() else {"say": spot.say}
+		At.TABLE: return {"say": "Step back from the table", "more": [["foot_view","Begin at a lander on the Moon"],["foot_atlas","Look at another world"]]}
+		At.SEAT: return {"say": "Leave the shuttle", "more": [["foot_view","See the cabin" if own_eyes else "Look through her eyes"]]}
+		At.ABOARD:
+			if waiting: return {"say": "Step out", "more": [["foot_wait","Stop. %d h %02d min have gone by" % [int(waited/3600.),int(waited/60.)%60]]]}
+			return {"say": "Step out", "more": [["foot_wait","Let time pass"],["foot_atlas","Look at another world"]]}
+		At.OUT:
+			var now := walk.offer()
+			return {} if now.is_empty() else {"say": now.say, "key": now.id!=""}
+	return {}
+
 func use() -> void:
 	match at:
 		At.SEAT: _fade(_step_out)
 		At.LOCKER,At.TABLE: leave_view()
+		At.OUT:
+			walk.use()
+			low = false
+		At.ABOARD:
+			wait(false)
+			_fade(_climb_down)
 		At.FOOT:
 			var spot := near()
 			if spot.is_empty(): return
@@ -429,13 +666,17 @@ func _face(hers: bool) -> void:
 func frame(dt: float) -> void:
 	var pipe: RenderPipeline = main.pipe
 	if campus!=null:
-		var held: bool = active and main.state.paused
+		var held_still: bool = active and main.state.paused
 		if active: _veil(dt)
-		advance(0. if held else dt)
+		# The black may have been the way to the Moon.
+		if campus==null: return
+		advance(0. if held_still else dt)
 		_draw_camera(dt)
 		_light(dt)
 		campus.sun.shadow_enabled = main.render_quality!="low"
 		campus.env.ssao_enabled = main.lighting_effects.ao
+		# Her line work breaks up without this, and the scene is light enough to afford it.
+		pipe.model_vp.msaa_3d = Viewport.MSAA_2X if main.render_quality=="low" else Viewport.MSAA_4X
 	pipe.set_mode(RenderPipeline.Mode.MODEL)
 	pipe.prepare_frame(null,main.state.time)
 	if active: panel.sync()
@@ -467,36 +708,53 @@ func advance(dt: float) -> void:
 	if ground.door!=was: campus.slide()
 	if at==At.SEAT: she.sit(seat)
 	else: she.sample(motion)
+	if motion.carry!=null: helmet.transform = motion.carry.at
+	# In the pressure suit she has a helmet of her own.
+	helmet.visible = look.parts.outfit!="pressure"
 
 func _tick() -> void:
 	var wish := Vector3.ZERO
 	var pace := 0.
 	if not errand.is_empty():
-		errand.time += TICK
-		var gap := Vector3(errand.at.x-motion.pos.x,0.,errand.at.z-motion.pos.z)
-		if gap.length()>.07 and not errand.has("turn"):
-			wish = gap.normalized()
-			pace = minf(Explorer.Motion.WALK,.25+gap.length()*2.2)
-		else:
-			errand.turn = true
-			if absf(angle_difference(motion.yaw,errand.yaw))>.02: wish = Basis(Vector3.UP,errand.yaw).z
-			elif motion.settled:
-				_arrive(errand.id)
-				return
-		if errand.time>8.:
-			stranded = true
-			motion.stand(errand.at,errand.yaw)
+		var go := toward(errand,motion,TICK)
+		wish = go.wish
+		pace = go.pace
+		if go.done:
+			if go.late:
+				stranded = true
+				motion.stand(errand.at,errand.yaw)
 			_arrive(errand.id)
 			return
-	elif active and at in [At.FOOT,At.SWING] and fading<=0.:
-		var controls: ControlBindings = main.controls
-		var keys: Dictionary = main.keys
-		var side := float(controls.held("foot_left",keys))-float(controls.held("foot_right",keys))
-		var ahead := float(controls.held("foot_forward",keys))-float(controls.held("foot_back",keys))
-		wish = Basis(Vector3.UP,yaw)*Vector3(side,0.,ahead).normalized()
-		pace = Explorer.Motion.RUN if controls.held("foot_run",keys) else Explorer.Motion.BRISK
+	elif at in [At.FOOT,At.SWING] and at_will():
+		wish = steer(main,yaw)
+		pace = Explorer.Motion.RUN if main.controls.held("foot_run",main.keys) else Explorer.Motion.BRISK
 	motion.advance(TICK,wish,pace,low,false,false)
 	frame_y = lerpf(frame_y,motion.pos.y,1.-exp(-TICK*9.))
+
+## Which way the walking keys ask her to go, with the camera looking along `heading`.
+static func steer(stage, heading: float) -> Vector3:
+	var controls: ControlBindings = stage.controls
+	var keys: Dictionary = stage.keys
+	var side := float(controls.held("foot_left",keys))-float(controls.held("foot_right",keys))
+	var ahead := float(controls.held("foot_forward",keys))-float(controls.held("foot_back",keys))
+	return Basis(Vector3.UP,heading)*Vector3(side,0.,ahead).normalized()
+
+## One tick of walking to a spot and turning to face `yaw` there: {wish, pace, done, late}.
+static func toward(task: Dictionary, m: Explorer.Motion, dt: float) -> Dictionary:
+	task.time += dt
+	var out := {"wish": Vector3.ZERO, "pace": 0., "done": false, "late": false}
+	var gap := Vector3(task.at.x-m.pos.x,0.,task.at.z-m.pos.z)
+	if gap.length()>.07 and not task.has("turn"):
+		out.wish = gap.normalized()
+		out.pace = minf(Explorer.Motion.WALK,.25+gap.length()*2.2)
+	else:
+		task.turn = true
+		if absf(angle_difference(m.yaw,task.yaw))>.02: out.wish = Basis(Vector3.UP,task.yaw).z
+		else: out.done = m.settled
+	if task.time>task.get("limit",8.):
+		out.done = true
+		out.late = true
+	return out
 
 # Start moving the camera from the view on screen to the one `at` wants.
 func _go(seconds: float) -> void:
@@ -513,10 +771,10 @@ func _wanted() -> Dictionary:
 		At.TITLE:
 			var out := TITLE_VIEW.duplicate()
 			out.center = body
-			out.yaw += .055*sin(.21*motion.time)
-			out.dist += .10*sin(.13*motion.time)
-			# Right of the menu by the same share of the frame, whatever its shape.
-			out.side = -TITLE_PLACE*2.*out.dist*tan(deg_to_rad(out.fov*.5))*_aspect()
+			out.yaw += .050*sin(.21*motion.time)
+			out.dist += .05*sin(.13*motion.time)
+			# The same share of the frame whatever its shape.
+			out.side = TITLE_PLACE*2.*out.dist*tan(deg_to_rad(out.fov*.5))*_aspect()
 			return out
 		At.LOCKER:
 			var out := LOCKER_VIEW.duplicate()
@@ -568,6 +826,7 @@ func _draw_camera(dt: float) -> void:
 		var floor_y := ground.height(eye.x,eye.z)+.14
 		eye.y = maxf(eye.y,floor_y)
 	cam.position = eye
+	if motion.carry!=null: motion.carry.gaze = eye
 	cam.look_at(target)
 	cam.fov = view.fov
 	cam.near = .05

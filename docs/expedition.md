@@ -2,7 +2,9 @@
 
 Design direction agreed on 13 December 2026. [Stage 1](#stage-1-the-lead-and-the-walk)
 is in the game: the explorer on the title, on foot at the spaceport and in the
-shuttle's seat, with a wardrobe and saves. The rest is a plan for future work.
+shuttle's seat, with a wardrobe and saves. So is [stage 2](#stage-2-the-lander-kept):
+out of a lander on the Moon and back into the same one, whatever you look at
+in between. The rest is a plan for future work.
 Its implementation notes describe the starting point at `4eab159`. The reel
 before the menu has been tried in a separate cinematic study.
 
@@ -256,9 +258,10 @@ visible texture change in the first study.
    expanding the wardrobe or campus. [Built](#stage-1-the-lead-and-the-walk).
 2. **Keep the lander.** Start with a landed lunar craft. Exit, walk, deploy
    a sensor, save, reload and reboard the same craft. Opening a remote
-   preview must preserve the vessel. Today [the stage](../main.gd) ends an
-   active flight on entering [Showcase](../sim/showcase.gd). Separate who
+   preview must preserve the vessel. [The stage](../main.gd) ends an
+   active flight on entering [Showcase](../sim/showcase.gd), so separate who
    owns the expedition state from who owns the camera and input.
+   [Built](#stage-2-the-lander-kept).
 3. **Complete the first trip.** Connect the campus to an existing launcher,
    guidance, landing and return. Use one selected target across the
    [exploration map](../ui/explore_map.gd) and [flight map](../ui/space_map.gd).
@@ -285,7 +288,10 @@ aging and a life simulation are outside the initial plan.
 
 ## Stage 1: the lead and the walk
 
-Choose **Expedition** on the title. **New expedition** brings the camera round
+The title's choices sit on a ring. The one in the middle is selected: arrows,
+the wheel or a drag turn the ring, and Enter or a click takes the choice at the
+front. While **Expedition** is there the reel stays on her, standing with her
+helmet held against her right hip. **New expedition** brings the camera round
 behind her and hands over. **Resume** opens the latest save.
 
 | Default key | Effect |
@@ -323,4 +329,63 @@ The keys are the "On foot" group in Settings › Controls.
 
 Not built yet: she boards through a fade, not a hatch and a cabin walk. The
 throttle quadrant is past her reach without leaning. The locker is a recess with
-nothing hanging in it. Nobody else is at the spaceport.
+nothing hanging in it. Nobody else is at the spaceport. The title still opens
+without the "press any key" page.
+
+## Stage 2: the lander, kept
+
+At the planning table press **V** to begin at a Lunar Module that is already down
+on the Aristarchus plateau, late in the lunar afternoon. Flying there is stage 3.
+
+| Default key | Effect |
+| --- | --- |
+| E, aboard | Step out at the foot of the ladder, in the pressure suit |
+| E, outside | Take a light sensor from the pallet, set it down, or climb back in |
+| T, aboard | Let time pass, an hour each second. Again to stop |
+| M | Look at another world on the map. **Back to the expedition** returns |
+
+Walk 6 m or more from the lander to set a sensor down. It writes down the
+sunlight on a level plate every half hour, and stops reading when a ridge or the
+lander hides the Sun. Stand by it to see its record. At this site the first one
+goes dark after about a day, with the Sun still 5.5° up: the hills in the west
+end its day before the horizon does.
+
+### Who owns what
+
+| Owner | Has |
+| --- | --- |
+| [Spaceflight](../sim/flight/spaceflight.gd) | The craft, its clock and the ground it stands on, as in any landing |
+| [Moonwalk](../sim/expedition/moonwalk.gd) | Her body, the keys and the camera while she is there |
+| [Expedition](../sim/expedition/expedition.gd) | What is saved, and `held`: the whole expedition while another mode has the stage |
+
+Leaving the mode for the map, a sandbox, the Observatory or a lesson puts the
+expedition in `held` through the same capture a save uses, and coming back loads it
+through the same validation. So a preview cannot change it, its clock does not run,
+and a save made meanwhile is hers. Quitting to the title lets it go; save first.
+
+| Part | Where |
+| --- | --- |
+| The surveyed ground she walks on: the triangles the flight draws and lands on | [regolith.gd](../sim/expedition/regolith.gd) |
+| The sensor and its record; the hills round a point | [light_sensor.gd](../sim/expedition/light_sensor.gd), [skyline.gd](../sim/expedition/skyline.gd) |
+| Her footprints, relit as relief | [footprints.gd](../sim/expedition/footprints.gd), [bootprint.gdshader](../shaders/surface/bootprint.gdshader) |
+| Something carried upright in her hand | [burden.gd](../sim/character/burden.gd) |
+
+- Her stride slows with the root of gravity, wholly in a lope and by half in a walk
+  ([Alexander 1984](https://doi.org/10.1177/027836498400300205) on equal Froude
+  numbers). A walk is 0.99 m/s and a lope 1.40, against 1.70 and 3.05 at home.
+- She may go 1.5 km from the lander.
+- A landed craft on a tidally locked moon now turns with the ground under it. See
+  [how a flight turns its bodies](physics/flight.md#the-parents-figure).
+- A hill's shade falls on the ground in the ground's own shader, which nothing else
+  sees. A wall that only casts a shadow carries it up the lander.
+- The camera keeps 28 cm off the lander's hull, legs and braces, so a leg between it
+  and her brings it in. `Regolith.clearance` has their outline, and `mooncheck` holds
+  that outline to the lander as drawn.
+- `mooncheck` plays it by its keys: the table, out, forty-eight runs into the
+  craft, a sensor carried and set down, a save loaded back to the bit, a look at
+  Mars and at a sandbox, a day of readings to sunset, and back aboard the same craft.
+
+Not built yet: she steps out and climbs in through a fade, not down the ladder.
+A sensor set down cannot be picked up again. The lander does not fly on from here.
+Its records are read on the spot; taking them home to choose a second site is
+stage 3.

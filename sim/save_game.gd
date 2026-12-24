@@ -42,13 +42,16 @@ const TYPE_LABELS := {"star": ["star", "stars"], "white-dwarf": ["white dwarf", 
 ## The kind of game on the stage now, or "" when nothing on it saves.
 static func kind_now(main) -> String:
 	if main.at_start: return ""
-	if main.flight != null and main.flight.active: return "spaceflight"
 	var mode: String = main.state.app_mode
+	# Whatever the player looks at meanwhile, an expedition set aside is what there is to lose. On the Moon the
+	# flight is its own.
+	if mode == "expedition" or not main.expedition.held.is_empty(): return "expedition"
+	if main.flight != null and main.flight.active: return "spaceflight"
 	if mode == "flight": return "spaceflight"
 	if mode == "explore": return "planetary"
 	# A showcase belongs to what opened it; one opened from a lesson or the Observatory saves nothing.
 	if mode == "showcase": return {"explore": "planetary", "sandbox": "sandbox"}.get(main.showcase.came_from, "")
-	if mode in ["sandbox", "expedition"]: return mode
+	if mode == "sandbox": return mode
 	return ""
 
 ## "" when the stage can be saved as `kind` now, or why it cannot.
@@ -81,6 +84,9 @@ static func why_not(main, kind: String) -> String:
 static func capture(main, kind: String) -> Dictionary:
 	var why := why_not(main, kind)
 	if why != "": return {"ok": false, "error": why}
+	if kind == "expedition" and not main.expedition.held.is_empty():
+		var kept: Dictionary = main.expedition.held.duplicate(true)
+		return {"ok": true, "error": "", "state": kept, "summary": summary(main, kind, kept), "name": default_name(kind, kept)}
 	var state := {"world": capture_world(main)}
 	var body_index := _body_index(main)
 	if kind == "spaceflight": state.flight = capture_flight(main, body_index)
@@ -235,7 +241,7 @@ static func summary(main, kind: String, state: Dictionary) -> String:
 				str(world.scene.name)]
 		"expedition":
 			var e: Dictionary = state.expedition
-			return "%s · %s · %s" % ["in the Survey Shuttle" if e.seat != "" else "on the terrace",
+			return "%s · %s · %s" % [Expedition.whereabouts(e),
 				Appearance.OUTFITS[e.look.parts.outfit], Guidance.fmt_dur(float(e.clock))]
 	return "%s · %s · %s in" % [str(world.scene.name), body_counts(bodies), _fmt_years(float(world.live.simYears))]
 
@@ -292,7 +298,7 @@ static func validate(kind: String, state: Dictionary) -> String:
 	var bodies: Array = state.world.bodies
 	if kind == "spaceflight": return _flight_error(state.flight, bodies)
 	if kind == "planetary": return _explore_error(state.explore, bodies)
-	if kind == "expedition": return Expedition.error(state.expedition)
+	if kind == "expedition": return Expedition.error(state.expedition, bodies)
 	return ""
 
 static func _num(v) -> bool:
@@ -619,7 +625,9 @@ static func _restore_camera(main, c: Dictionary) -> void:
 	if state.cam_mode == "orbit": main.update_orbit_cam()
 
 ## Build the saved vessel on the restored world. Returns "" or why it could not fly.
-static func restore_flight(main, fl: Dictionary) -> String:
+## Put the flight `fl` back. `where` {lat, lon, seed}: survey the ground from that very pin, not from
+## under the craft, for a site whose metres something else is measured in.
+static func restore_flight(main, fl: Dictionary, where := {}) -> String:
 	var f = main.flight
 	var state: SimState = main.state
 	var key := str(fl.vehicle)
@@ -669,7 +677,8 @@ static func restore_flight(main, fl: Dictionary) -> String:
 		if int(fl.target) >= 0: f.set_target(state.bodies[int(fl.target)].name)
 		f.refresh_targets()
 		# Down on a mapped world: survey the same ground it stood on.
-		if v.phase in [Vessel.PHASE.LANDED, Vessel.PHASE.DESCENT]: v.request_ground(v.r)
+		if not where.is_empty(): v.stand_at(where)
+		elif v.phase in [Vessel.PHASE.LANDED, Vessel.PHASE.DESCENT]: v.request_ground(v.r)
 		v.sample(0.0)
 		v.log_event("Loaded from a save")
 	f.set_warp(0)

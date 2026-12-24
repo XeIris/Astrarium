@@ -173,7 +173,8 @@ var start_screen: Control
 var _title_veil: ColorRect
 var _title_shade: TextureRect
 var _title_logo: TitleLogo
-var _start_inner: VBoxContainer
+var title_dial: TitleDial
+var _title_cog: TitleCog
 var _title_path: Label
 ## The title menu shown: a key of TITLE_MENUS.
 var title_menu := "root"
@@ -1677,8 +1678,8 @@ func _build_readout() -> void:
 			L(row, run[0], run[1], run[2] if run.size() > 2 else "")
 	readout.minimum_size_changed.connect(_queue_layout)
 
-# START SCREEN: the title over the reel (sim/titlereel.gd). The left of the frame
-# is shaded for the menu; the veil is the reel's fade to black between shots.
+# START SCREEN: the title over the reel (sim/titlereel.gd). The foot of the frame is
+# shaded for the dial; the veil is the reel's fade to black between shots.
 func _build_start() -> void:
 	start_screen = Control.new()
 	start_screen.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -1690,33 +1691,38 @@ func _build_start() -> void:
 	start_screen.add_child(_title_veil)
 	_title_shade = TextureRect.new()
 	var g := Gradient.new()
-	g.offsets = PackedFloat32Array([0.0, 0.24, 0.46, 0.68])
-	g.colors = PackedColorArray([Color(0, 0, 0, 0.94), Color(0, 0, 0, 0.86), Color(0, 0, 0, 0.42), Color(0, 0, 0, 0.0)])
+	g.offsets = PackedFloat32Array([0.0, 0.10, 0.58, 0.80, 1.0])
+	g.colors = PackedColorArray([Color(0, 0, 0, 0.30), Color(0, 0, 0, 0.0), Color(0, 0, 0, 0.0), Color(0, 0, 0, 0.42), Color(0, 0, 0, 0.74)])
 	var gt := GradientTexture2D.new()
 	gt.gradient = g
-	gt.width = 256
-	gt.height = 4
+	gt.fill_to = Vector2(0, 1)
+	gt.width = 4
+	gt.height = 256
 	_title_shade.texture = gt
 	_title_shade.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_title_shade.stretch_mode = TextureRect.STRETCH_SCALE
 	_title_shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	start_screen.add_child(_title_shade)
 	_title_logo = TitleLogo.new()
+	_title_logo.low = true
 	start_screen.add_child(_title_logo)
+	_title_cog = TitleCog.new()
+	start_screen.add_child(_title_cog)
+	reg("[data-start=settings]", _title_cog)
+	_title_cog.pressed.connect(title_chosen.bind("settings"))
 	_title_path = L(start_screen, "", {"fs": 10.0, "ls": 3.0, "up": true, "c": T.TEXT_DIM, "fw": 500})
-	_start_inner = VBoxContainer.new()
-	_start_inner.add_theme_constant_override("separation", 0)
-	_start_inner.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	start_screen.add_child(_start_inner)
+	title_dial = TitleDial.new()
+	start_screen.add_child(title_dial)
+	title_dial.chosen.connect(title_chosen)
 	show_title_menu("root")
 
 ## The title's menus. An id with a colon starts or loads that kind of game; a bare id
 ## that names a menu opens it.
 const TITLE_MENUS := {
-	"root": [["sandbox", "Sandbox"], ["expedition", "Expedition"], ["explore", "Explore"], ["learn", "Learn"], ["observatory", "Observatory"], ["events", "Cosmic events"], ["settings", "Settings"]],
+	"root": [["sandbox", "Sandbox"], ["explore", "Explore"], ["expedition", "Expedition"], ["observatory", "Observatory"], ["learn", "Learn"]],
 	"sandbox": [["sandbox:new", "New game"], ["sandbox:load", "Load game"], ["back", "Back"]],
 	"expedition": [["expedition:resume", "Resume"], ["expedition:new", "New expedition"], ["expedition:load", "Load expedition"], ["back", "Back"]],
-	"explore": [["flight", "Spaceflight"], ["planetary", "Planetary exploration"], ["back", "Back"]],
+	"explore": [["flight", "Spaceflight"], ["planetary", "Planetary exploration"], ["back", "Back"], ["events", "Cosmic events"]],
 	"flight": [["flight:new", "New game"], ["flight:load", "Load game"], ["back", "Back"]],
 	"planetary": [["planetary:new", "New game"], ["planetary:load", "Load game"], ["back", "Back"]],
 }
@@ -1727,26 +1733,22 @@ const TITLE_PATH := {"root": "", "sandbox": "Sandbox", "expedition": "Expedition
 const TITLE_MODE := {"sandbox": "sandbox", "expedition": "expedition", "flight": "flight", "planetary": "explore"}
 const TITLE_KIND := {"sandbox": "sandbox", "expedition": "expedition", "flight": "spaceflight", "planetary": "planetary"}
 
-func show_title_menu(menu: String) -> void:
+## `front` is the choice to stand at the front, if not the menu's own.
+func show_title_menu(menu: String, front := "") -> void:
 	title_menu = menu if TITLE_MENUS.has(menu) else "root"
-	# A keyboard choice keeps the keyboard: the new menu's first item takes the focus.
-	var focused := get_viewport().gui_get_focus_owner() if is_inside_tree() else null
-	var keyed := focused != null and focused.get_parent() == _start_inner
-	for item in _start_inner.get_children():
-		_start_inner.remove_child(item)
-		item.queue_free()
 	for key in sels.keys():
-		if str(key).begins_with("[data-start="): sels.erase(key)
-	for c in TITLE_MENUS[title_menu]:
-		# There is nothing to resume before the first save.
-		if str(c[0]).ends_with(":resume") and SaveStore.latest(TITLE_KIND[str(c[0]).get_slice(":", 0)]) < 0: continue
-		var item := TitleItem.new(c[1])
-		_start_inner.add_child(item)
-		reg("[data-start=%s]" % c[0], item)
-		item.pressed.connect(title_chosen.bind(str(c[0])))
+		if str(key).begins_with("[data-start=") and key != "[data-start=settings]": sels.erase(key)
+	# There is nothing to resume before the first save.
+	var rows: Array = TITLE_MENUS[title_menu].filter(func(c): return not str(c[0]).ends_with(":resume") \
+		or SaveStore.latest(TITLE_KIND[str(c[0]).get_slice(":", 0)]) >= 0)
+	title_dial.fill(rows, front if front != "" else ("expedition" if title_menu == "root" else ""))
+	for item in title_dial.choices: reg("[data-start=%s]" % item.id, item)
 	_title_path.text = TITLE_PATH[title_menu]
-	if keyed: (_start_inner.get_child(0) as Control).grab_focus.call_deferred()
 	_queue_layout()
+
+## Whether the title is on the Expedition: in its menu, or with it at rest at the front.
+func title_on_expedition() -> bool:
+	return title_menu == "expedition" or title_menu == "root" and title_dial.front().id == "expedition" and title_dial.rested > 0.5
 
 func title_chosen(id: String) -> void:
 	if id == "back":
@@ -1767,7 +1769,7 @@ func title_chosen(id: String) -> void:
 ## Up one title menu. False at the top, where there is nothing to go back to.
 func title_back() -> bool:
 	if title_menu == "root": return false
-	show_title_menu(TITLE_PARENT.get(title_menu, "root"))
+	show_title_menu(TITLE_PARENT.get(title_menu, "root"), title_menu)
 	return true
 
 ## The reel's fade: 0 shows the scene, 1 is black. The menu stays above it.
@@ -2720,7 +2722,7 @@ func _layout_all() -> void:
 	toast_el.size = Vector2(toast_el.size.x, toast_el.get_combined_minimum_size().y)
 	toast_el.position = Vector2(toast_x - toast_el.size.x * 0.5, col_top)
 
-	# the start screen: the wordmark and the menu down the left, sized from the height
+	# the start screen: the wordmark and the cog in the top corners, the dial along the foot
 	start_screen.position = Vector2.ZERO
 	start_screen.size = Vector2(W, H)
 	start_screen.pivot_offset = Vector2(W, H) * 0.5
@@ -2728,25 +2730,20 @@ func _layout_all() -> void:
 	_title_veil.size = Vector2(W, H)
 	_title_shade.position = Vector2.ZERO
 	_title_shade.size = Vector2(W, H)
-	var left := roundf(clampf(W * 0.055, 40.0, 110.0))
-	var lw := roundf(clampf(minf(W * 0.4, H * 0.68), 340.0, 760.0))
-	var lh := TitleLogo.height_for(lw)
-	_title_logo.position = Vector2(left, roundf(H * 0.05))
-	_title_logo.size = Vector2(lw, lh)
-	var fs := int(clampf(H * 0.021, 15.0, 28.0))
-	for item: TitleItem in _start_inner.get_children():
-		item.set_font_size(fs)
-	var menu_y := roundf(maxf(_title_logo.position.y + lh * 0.92, H * 0.38))
-	# A long menu closes up rather than run off the bottom of a short window.
-	_start_inner.add_theme_constant_override("separation", 0)
-	var spare := H * 0.965 - menu_y - _start_inner.get_combined_minimum_size().y
-	_start_inner.add_theme_constant_override("separation", int(clampf(spare / maxi(_start_inner.get_child_count() - 1, 1), 0.0, H * 0.045)))
-	_start_inner.size = Vector2(0, 0)
-	var ms := _start_inner.get_combined_minimum_size()
-	_start_inner.position = Vector2(left + 4.0, menu_y)
-	_start_inner.size = ms
+	var margin := roundf(clampf(minf(W, H * 1.8) * 0.029, 20.0, 64.0))
+	var lw := roundf(clampf(minf(W * 0.30, H * 0.34), 190.0, 460.0))
+	_title_logo.position = Vector2(margin, roundf(margin * 0.35))
+	_title_logo.size = Vector2(lw, TitleLogo.height_for(lw, true))
+	var cog := roundf(clampf(H * 0.052, 38.0, 64.0))
+	_title_cog.size = Vector2(cog, cog)
+	_title_cog.position = Vector2(W - margin * 0.7 - cog, roundf(margin * 0.55))
+	# Narrow windows shrink the type until five choices clear each other.
+	title_dial.font_px = clampf(minf(H * 0.0245, W * 0.0148), 12.0, 34.0)
+	title_dial.size = Vector2(W, title_dial.font_px * 6.4)
+	title_dial.position = Vector2(0, H - title_dial.size.y - roundf(H * 0.012))
+	title_dial.arrange()
 	_title_path.reset_size()
-	_title_path.position = Vector2(left + 4.0, _start_inner.position.y - _title_path.size.y - roundf(H * 0.012))
+	_title_path.position = Vector2(roundf((W - _title_path.size.x) * 0.5), title_dial.position.y - _title_path.size.y - roundf(H * 0.004))
 
 func _input(e: InputEvent) -> void:
 	# Clicking anywhere but the search box gives the keyboard back to the view.

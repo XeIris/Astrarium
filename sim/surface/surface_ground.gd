@@ -139,10 +139,10 @@ func _at_sea(lat: float, lon: float) -> bool:
 	return not mare.is_empty() and float(mare.inside) > 0.0
 
 ## Survey the ground around the flight-frame point `rr`, once. The first request stands.
-func request(v: Vessel, rr: DVec3) -> void:
+func request(v: Vessel, rr: DVec3, where = null) -> void:
 	if pin != null: return
 	var theta := v.body_angle(v.coord)
-	var ll := lat_lon(to_mesh(rr, theta, DVec3.new()))
+	var ll: PackedFloat64Array = where if where != null else lat_lon(to_mesh(rr, theta, DVec3.new()))
 	pin = PlanetPin.at(body, ll[0], ll[1])
 	# At sea the liquid is the ground, and SurfaceSea stands under a craft built to float.
 	if str(pin.ground.kind) == "sea":
@@ -176,8 +176,17 @@ func tick(v: Vessel) -> void:
 	adopted = true
 	# Already down when it came: onto the ground as surveyed.
 	if v.phase == Vessel.PHASE.LANDED and not v.flown and not v.afloat():
-		DQuat.set_len(v.r, v.ground_r(v.r) - v.gear_off)
+		DQuat.set_len(v.r, v.ground_r(v.r) - (v.contact_altitude() - v.height_above_ground()))
 	v.log_event("Standing on the surveyed ground")
+
+## Stand on the survey at the next step instead of when its time comes, for a craft that is already down.
+## False while it is still being made.
+func hurry(v: Vessel) -> bool:
+	if adopted: return true
+	if _task < 0 or not WorkerThreadPool.is_task_completed(_task): return false
+	adopt_at = v.coord
+	tick(v)
+	return adopted
 
 ## Whether `rr` is on the pin's side of the world, where the site's plane means anything.
 func near_side(v: Vessel, rr: DVec3) -> bool:

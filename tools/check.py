@@ -59,7 +59,12 @@ CHANGED_RULES = (
     (("tools/character/*", "tools/character_lab.tscn", "tools/charactercheck.gd"), ("charactercheck", "seatcheck-*")),
     # The Expedition: its place, its mode and its save, the pilot's seat she takes, and the title she stands on.
     (("sim/expedition/*", "shaders/expedition/*", "ui/expedition_panel.gd", "sim/titlereel.gd", "tools/expeditioncheck.*"),
-     ("expeditioncheck", "gamesavecheck", "hud*", "_soak_check-expedition", "_soak_check-start_screen")),
+     ("expeditioncheck", "gamesavecheck", "hud*", "_soak_check-expedition", "_soak_check-start_screen", "mooncheck")),
+    # Out on the Moon: her, what she carries, and the flight, the ground and the save it all stands on.
+    (("sim/character/motion.gd", "sim/character/rig.gd", "sim/character/burden.gd", "sim/character/footing.gd", "shaders/surface/bootprint.gdshader",
+      "sim/flight/vessel.gd", "sim/flight/spaceflight.gd", "sim/flight/scenarios.gd", "sim/surface/surface_ground.gd", "sim/surface/surface_site.gd",
+      "sim/surface/rover.gd", "sim/save_game.gd", "sim/save_store.gd", "sim/showcase.gd", "ui/explore_map.gd", "ui/control_bindings.gd", "tools/mooncheck.*"),
+     ("mooncheck",)),
     (("sim/flight/ranger_craft.gd", "sim/flight/vehicles.gd", "model_sources/blender/ranger.py", "sim/flight/craft_interior.gd"),
      ("seatcheck-*", "expeditioncheck")),
     (("sim/save_game.gd", "sim/save_store.gd", "ui/hud.gd", "ui/control_bindings.gd"), ("expeditioncheck",)),
@@ -556,6 +561,9 @@ def checks(suite, godot, output, repeat, export_preset):
         # The Expedition played through by its keys: title, walk, locker, table, seat, save and reload.
         # title=0: it opens the title itself.
         yield headless_scene("expeditioncheck", r"^EXPEDITIONCHECK DONE checks=[1-9]\d* failures=0$", "settings=default", "title=0")
+        # The Expedition on the Moon: a landed lander kept through a walk, a save, a preview of another world and a
+        # half day of readings. title=0 as above.
+        yield headless_scene("mooncheck", r"^MOONCHECK DONE checks=[1-9]\d* failures=0$", "settings=default", "title=0")
         # The flat maps through real clicks: the picker's clock, and a followed body held in the middle.
         yield headless_scene("mapcheck", r"^MAPCHECK DONE checks=[1-9]\d* failures=0$")
         yield headless_scene("editorcheck", r"^EDITORCHECK DONE checks=[1-9]\d* failures=0$")

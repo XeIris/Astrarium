@@ -234,7 +234,7 @@ func _ready() -> void:
 	explore_map.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	hud.add_child(explore_map)
 	explore_map.explore.connect(enter_world)
-	explore_map.back.connect(quit_to_start)
+	explore_map.back.connect(leave_explore_map)
 	events.build_ui(hud)
 	expedition.build_ui(hud)
 	# Last, so it is over Settings, which it is opened from.
@@ -1309,7 +1309,8 @@ func _input(e: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 			return
 	if key.pressed and not key.echo and (explore_map.visible or events.archive.visible) and not hud.settings_open and key.keycode == KEY_ESCAPE:
-		quit_to_start()
+		if explore_map.visible: leave_explore_map()
+		else: quit_to_start()
 		get_viewport().set_input_as_handled()
 		return
 	if key.pressed and not key.echo and (key.keycode == KEY_ESCAPE or controls.matches("settings", key)):
@@ -1321,7 +1322,7 @@ func _input(e: InputEvent) -> void:
 			keys.clear()
 		get_viewport().set_input_as_handled()
 		return
-	if hud.settings_open:
+	if hud.settings_open or at_start and hud.start_screen.visible and hud.title_dial.key(key):
 		get_viewport().set_input_as_handled()
 
 func _capture_key(e: InputEventKey) -> void:
@@ -1925,7 +1926,10 @@ func set_app_mode(mode: String, opts: Dictionary = {}) -> void:
 	_sync_showcase_open()
 	if mode != "learn" and lessons: lessons.close()
 	if events.active: events.leave()
-	if mode != "expedition" and expedition.active: expedition.close()
+	if mode != "expedition" and expedition.active:
+		# Looking elsewhere is not leaving: she, her craft and the clock wait as they are.
+		expedition.set_aside()
+		expedition.close()
 	if mode != "observatory" and observatory.active:
 		observatory.leave()
 		if state.cam_mode == "surface": set_cam_mode("orbit")
@@ -1950,6 +1954,9 @@ func set_app_mode(mode: String, opts: Dictionary = {}) -> void:
 		if flight.active: end_flight()
 		for id in ["scenarioPanel", "controlPanel", "xsecPanel"]: set_panel_open(id, false)
 		xsec_open = false
+		if not opts.has("saved") and not expedition.held.is_empty():
+			restore_save("expedition", expedition.held)
+			return
 		if state.preset_key != "solar" and not opts.has("saved"): load_preset("solar")
 		expedition.enter(opts.get("saved", {}))
 	elif mode == "showcase":
@@ -2019,6 +2026,7 @@ func _start(m: String, direct := false) -> void:
 func quit_to_start() -> void:
 	if events.active: events.leave()
 	expedition.close()
+	expedition.held = {}
 	if observatory.active: observatory.leave()
 	if showcase.active: showcase.leave()
 	close_explore_map()
@@ -2073,10 +2081,17 @@ func open_explore_map() -> void:
 	hud.set_model_open(true)
 	set_cam_mode("orbit")
 	explore_map.open(state, str(state.preset.name) if state.preset is Dictionary else "")
+	explore_map.back_b.text = "Back" if expedition.held.is_empty() else "Back to the expedition"
+	if not expedition.held.is_empty(): toast("Looking only. She waits %s." % expedition.standing(), 4000)
 	# The scenario's clock is a time-lapse (the Solar System's is 6 yr/s); the map keeps its own.
 	var rate := explore_map.calm_rate()
 	if rate > 0.0: set_time_scale(rate)
 	pipe.set_map_open(true)
+
+## Back to the title, or to the expedition that waits while the player looks round.
+func leave_explore_map() -> void:
+	if expedition.held.is_empty(): quit_to_start()
+	else: set_app_mode("expedition")
 
 func close_explore_map() -> void:
 	if explore_map == null or not explore_map.visible: return
@@ -2153,6 +2168,7 @@ func load_game(kind: String, slot: int) -> void:
 func restore_save(kind: String, st: Dictionary) -> String:
 	var err := SaveGame.validate(kind, st)
 	if err != "": return err
+	if not is_same(st, expedition.held): expedition.held = {}
 	if at_start and title_reel.running: title_reel.stop()
 	hud.set_settings_open(false)
 	close_explore_map()
@@ -2181,7 +2197,7 @@ func restore_save(kind: String, st: Dictionary) -> String:
 	elif kind == "expedition":
 		set_app_mode("expedition", {"saved": st.expedition})
 		# Its place loads in the background.
-		while expedition.active and expedition.campus == null: await get_tree().process_frame
+		while expedition.active and (expedition.loading or not expedition.here()): await get_tree().process_frame
 	hud.layout_left_column()
 	return ""
 
@@ -2222,7 +2238,7 @@ func _sync_saves_page() -> void:
 		var what := ""
 		if kind == "spaceflight" and flight.active and flight.vessel != null: what = flight.vessel.vehicle.name
 		elif kind == "planetary" and showcase.body != null: what = showcase.body.name
-		elif kind == "expedition": what = "the terrace"
+		elif kind == "expedition": what = expedition.standing()
 		elif state.preset is Dictionary: what = str(state.preset.get("name", ""))
 		text = "%s%s%s" % [SaveStore.KINDS[kind], (" · " + what) if what != "" else "", (". " + why) if why != "" else ""]
 	hud.set_prose("savesNow", text)
@@ -3992,6 +4008,7 @@ func animate(dt: float) -> void:
 	painter.update(sim_stepped)
 	pipe.postfx.set_scene_temp(scene_max_temp())
 
+	if expedition.active: expedition.attend(dt)
 	# ---- spaceflight. It owns the camera while it is active, so this runs
 	# before the orrery's own camera update and that update is skipped.
 	if flight.active:
@@ -4085,6 +4102,8 @@ func animate(dt: float) -> void:
 		# hand over at the size actually being drawn or it pops.
 		b.marker.update(pipe.scene_cam, b.scene_pos.rel_v3(cam_pos),
 			maxf(b.radius_scene, b.rs_scene) * b.size_k, float(pipe.view_size.y), b.id == state.focus_id, observatory.active)
+		# An eye open for sunlit ground sees no planet as a point.
+		if expedition.walk != null and flight.sky_gain < 0.05 and b.type != "star": b.marker.mesh.visible = false
 
 	# flashes
 	for i in range(flashes.size() - 1, -1, -1):

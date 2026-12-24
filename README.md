@@ -28,10 +28,11 @@ The app opens on a title screen over a reel of live scenes rendered by the game
 itself: an explorer on a coastal spaceport's terrace at dawn, the Hail Mary passing a lensed black hole, a Saturn V clearing its tower,
 and Jupiter seen past Io at true scale, both drawn from Cassini and Galileo
 maps ([sim/titlereel.gd](sim/titlereel.gd), [map sources](assets/planet-maps/README.md)).
-Choose **Sandbox**, **Expedition**, **Explore**, **Learn**, **Observatory** or **Cosmic events**, or **Settings**.
+**Sandbox**, **Explore**, **Expedition**, **Observatory** and **Learn** stand on a ring, and the one in the middle is
+selected. Turn it with the arrow keys, the wheel or a drag, and press **Enter** or click to choose. The cog is **Settings**.
 **Sandbox** offers **New game** or **Load game**. **Explore** holds the two ways to
 explore, **Spaceflight** and **Planetary exploration**, each with its own **New game**
-and **Load game**. Esc goes back a menu.
+and **Load game**, and **Cosmic events**. Esc goes back a menu.
 
 **Expedition** puts you on foot at the spaceport. Walk with **W A S D**, run with
 **Shift**, crouch with **C**, drag to look round, and press **E** at whatever the
@@ -39,7 +40,13 @@ prompt names. The locker in the planning room holds a flight suit, a base unifor
 a pressure suit with its helmet, and colours for hair, eyes and trim. The planning
 table shows where the planets are. A Survey Shuttle stands on the apron: board it, and
 **V** changes between her eyes and the cabin. It does not fly from here yet. **Resume**
-on the title goes back to the latest save. [What it is becoming](docs/expedition.md).
+on the title goes back to the latest save.
+
+At the planning table, **V** begins at a Lunar Module already down on the Moon. **E** steps out in the
+pressure suit. Take a light sensor from the pallet by the ladder, carry it 6 m clear, set it down,
+and it writes down the sunlight every half hour. Aboard, **T** lets time pass. **M** looks at
+another world and comes back to the same lander, as does any other mode until you quit to the
+title. [What it is becoming](docs/expedition.md).
 
 **Cosmic events** is six things that happened, to be observed when they happened:
 the eclipse of 1919 that weighed light, Supernova 1987A, Shoemaker–Levy 9 falling on Jupiter, the black-hole merger GW150914,
@@ -553,6 +560,7 @@ fail explicitly. Multiple requested methods run in order.
 | `tools/savecheck.gd` | isolated JSON write/recovery failures, malformed controls/course/icon settings, binding conflicts and Reset rollback |
 | `tools/gamesavecheck.tscn` | saved games through the stage: the codec keeps ints, non-finite floats and every double's bits; ten slots per kind, sorting, rename, overwrite and delete; 23 damaged or incompatible files listed and refused; 30 invalid states refused with the stage untouched; a sandbox, a Falcon 9 mid-burn, a Saturn V on the pad and a Mars exploration (in orbit and on the surface) loaded back bit for bit, a sandbox played on identically and a flight within 0.5 m; the title menus, the save card's confirmations and the exit prompt |
 | `tools/expeditioncheck.tscn` | headless: the Expedition played by its keys: the title, the walk to the planning room, the locker and every outfit, the table, the shuttle's seat in both views, saved seated and standing and loaded back; damaged saves refused; sixty runs into walls; nothing left behind after closing (`-- settings=default title=0`; with a window and `shots=/abs/dir` it writes a frame of each stop) |
+| `tools/mooncheck.tscn` | headless: the Expedition on the Moon by its keys: out of a landed LM, forty-eight runs into it, a sensor carried, set down and read against the Sun and the surveyed skyline, a save loaded back to the bit, a look at Mars and a sandbox while the lander waits, a day of readings to sunset, and back aboard the same craft; 16 damaged saves refused; nothing left behind (`-- settings=default title=0`; with a window and `shots=/abs/dir` it writes frames) |
 | `tools/seatcheck.gd` | headless: the explorer in the Survey Shuttle's seat in every outfit, against the cabin's own triangles: eye point, hands on the controls, knees, and how deep anything goes into anything hard (`-- assets=0` for the procedural cabin, `verbose` lists every contact) |
 | `tools/mapcheck.tscn` | headless: the two flat maps through real clicks: Planetary exploration's picker turns its quickest orbit in a minute, and holds a world chosen from its list or clicked within a pixel of the middle; the flight map holds a clicked body there at 1000× warp |
 | `tools/sunlab.tscn` | the solar lab: the Sun (or `star=` any catalogue star) alone with hand-placed active regions and one flare at a chosen phase, for the photosphere, chromosphere, loops and eruptions (`x=0.45` the flare's progress, `at=limb\|top\|disc` where it sits, `top` showing its loops side-on, `close=1` the camera on the region, `band=5` X-ray, `teff=` another temperature, `qlon= qlat= qtilt=` a quiescent prominence, `puff=r,lat,lon` an ejected puff of an evolved star's envelope); `out=/abs/x.png frames=12` writes a picture, and `xto=0.8 puffto=4 orbit=0.6 spin=0.05 seq=/abs/f every=2` a clip's frames |

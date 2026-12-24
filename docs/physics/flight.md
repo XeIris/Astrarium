@@ -42,7 +42,10 @@ and the zonals past J4:
 `Vessel.body_angle` turns the field with the body. A world under a launch site
 keeps that site's longitudes, as the drawn ground does. A tidally locked moon
 (`tidalLock` in its spec) keeps its long axis, the principal axis of the GRAIL
-frame, on its primary; physical librations of ±7° are left out. Any other body
+frame, on its primary; physical librations of ±7° are left out. A craft landed on
+one turns by the change of that angle over a step, not by the mean rate: the Moon's
+eccentric orbit makes the two differ by up to a ninth, 0.5 m/s of ground at the
+equator. Any other body
 turns at its sidereal rate from coordinate time zero, so its field's longitudes are
 not tied to a map. Mars keeps only its zonals. `flightphysicscheck` checks the
 normalized Legendre values against closed forms, the acceleration against −∇ of the

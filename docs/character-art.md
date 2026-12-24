@@ -1330,3 +1330,32 @@ small trim near a joint the direction of the cloth it is sewn to. The centre of
 every stud also had a normal of no length, which the exporter replaced with an
 arbitrary one. `wardrobecheck` presses every trim fully: its edges grow by at
 most 2.3 mm. They grew by 10.6 mm with the stray normals left in.
+
+## Terrace XXVII: the helmet at her side, and a lunar walk
+
+### On the title
+
+[carry.gd](../sim/character/carry.gd) holds the helmet against her right hip with
+her hand on the shell, as in the menu mockup, and she sets it down on its case when
+a new expedition starts. Its place follows the pelvis and her arm is solved to it,
+so the two stay together as she breathes. With nobody in it the gold sun shield is
+down.
+
+### Something in her hand
+
+[burden.gd](../sim/character/burden.gd) keeps a carried object upright beside her
+right leg. The arm is solved to its mast. The object's place follows her chest and
+heading; three terms move it out of the way of her thigh when she runs, turns or
+crouches. A planted leg does not turn with her body, so a quick turn swung the
+load through it. With something in hand she turns at 1.5 rad/s at most and does
+not sprint. `mooncheck` measures the object's housing and feet against capsules
+round her thighs and shins, and holds 10 mm walking, loping, turning and crouched.
+
+### A sixth of the weight
+
+`Moonwalk.tempo` slows the motion's own clock, not its shape, so the feet still
+land where the walk plants them. A body that swings and falls takes longer by the
+root of gravity. The exponent is 0.44 in a lope and 0.30 in a walk, where muscle
+sets more of the pace; those two are chosen by eye between 0 and 0.5. She breathes
+at her own rate when she stands. The arms and the lean are still the Earth's: she
+does not yet hop or lean forward as the Apollo crews did.

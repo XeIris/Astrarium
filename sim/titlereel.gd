@@ -63,8 +63,8 @@ func stop(keep := false) -> void:
 ## Advance the reel's clock. True when a staged shot should be drawn this frame.
 func update(dt: float) -> bool:
 	if not running: return false
-	# Choosing Expedition holds the terrace, where a new one starts.
-	var wanted: bool = not _pinned and main.hud.title_menu == "expedition"
+	# The terrace holds while Expedition is chosen: a new one starts there.
+	var wanted: bool = not _pinned and main.hud.title_on_expedition()
 	if wanted and _shot != "terrace":
 		_index = ORDER.find("terrace")
 		_load("terrace")

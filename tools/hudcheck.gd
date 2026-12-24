@@ -794,13 +794,80 @@ func _interaction_walk() -> void:
 	await _steps(3)
 	await _observatory_walk()
 
+## The title's ring through real input: keys, the wheel, a drag and clicks. It ends by
+## taking the Observatory.
+func _title_walk() -> void:
+	var dial: TitleDial = hud.title_dial
+	var turned := func() -> void:
+		# The ring turns in real time, however fast the frames come.
+		var since := Time.get_ticks_msec()
+		while Time.get_ticks_msec() - since < 3000:
+			await get_tree().process_frame
+			if dial.resting(): return
+	var at := func() -> String: return dial.front().id
+	check("the title opens on Expedition, at rest", at.call() == "expedition" and dial.resting())
+	await _key(KEY_RIGHT)
+	check("the right arrow starts a turn and jumps nothing", at.call() == "observatory" and dial.turn != dial.goal)
+	await turned.call()
+	var middle := dial.front().get_global_rect().get_center().x
+	check("what is at the front stands in the middle", absf(middle - get_viewport().get_visible_rect().size.x * 0.5) < 2.0)
+	await _key(KEY_LEFT)
+	await turned.call()
+	await _key(KEY_LEFT)
+	await turned.call()
+	await _key(KEY_LEFT)
+	await turned.call()
+	await _key(KEY_LEFT)
+	await turned.call()
+	check("the ring closes on itself", at.call() == "learn")
+	await _click(_find("[data-start=sandbox]"))
+	check("a click on a side choice only brings it round", main.at_start and at.call() == "sandbox")
+	await turned.call()
+	var centre := dial.get_global_rect().get_center()
+	await _wheel_at(centre)
+	await turned.call()
+	check("the wheel turns it by whole choices", at.call() != "sandbox" and dial.turn == roundf(dial.turn))
+	dial.show_choice("expedition")
+	await turned.call()
+	var grab := centre + Vector2(-90.0, dial.size.y * 0.42)
+	var e := InputEventMouseButton.new()
+	e.button_index = MOUSE_BUTTON_LEFT
+	e.pressed = true
+	e.position = grab
+	e.global_position = grab
+	_push(e)
+	var reach := dial.radius() * sin(TitleDial.STEP)
+	for i in 6: await _move(grab + Vector2(-reach * (i + 1) / 6.0, 0), Vector2(-reach / 6.0, 0))
+	var u: InputEventMouseButton = e.duplicate()
+	u.pressed = false
+	u.position = grab - Vector2(reach, 0)
+	u.global_position = u.position
+	_push(u)
+	await turned.call()
+	check("a drag carries the ring with the pointer", main.at_start and at.call() == "observatory")
+	var r := []
+	for menu in ["root", "explore", "flight", "expedition"]:
+		hud.show_title_menu(menu)
+		await _steps(2)
+		for n in dial.choices.size():
+			var boxes := dial.choices.filter(func(c): return c.modulate.a > 0.3).map(func(c): return Rect2(c.position.x + (c.size.x - c.width(c.px)) * 0.5, 0, c.width(c.px), 1))
+			for i in boxes.size():
+				if boxes[i].position.x < 0.0 or boxes[i].end.x > dial.size.x: r.append(menu + " runs off the edge")
+				for j in i: if boxes[i].intersects(boxes[j]): r.append(menu + " overlaps")
+			dial.step(1)
+			await turned.call()
+	check("no two choices touch, in any menu at any turn %s" % str(r), r.is_empty())
+	hud.show_title_menu("root", "observatory")
+	await _steps(2)
+	await _key(KEY_ENTER)
+
 ## The Observatory from the start screen: sites, the date controls, the clock, the
 ## badges and the overlays, each through real input.
 func _observatory_walk() -> void:
 	var o: Observatory = main.observatory
 	main.quit_to_start()
 	await _steps(3)
-	await _click(_find("[data-start=observatory]"))
+	await _title_walk()
 	await _steps(5)
 	check("Observatory on the start screen opens the facility picker", main.state.app_mode == "observatory" and o.active
 		and main.state.cam_mode == "surface" and main.state.preset_key == "solar" and o.picking and o.picker.is_visible_in_tree())

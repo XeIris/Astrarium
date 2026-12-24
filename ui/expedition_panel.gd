@@ -2,7 +2,8 @@ class_name ExpeditionPanel
 extends Control
 
 # What the Expedition puts over the world: a prompt for what she can use, the locker's
-# choices, a line of keys that fades once read, and the cut to black for boarding.
+# choices, what an instrument beside her has recorded, a line of keys that fades once
+# read, and the cut to black for boarding.
 
 signal chosen(group: String, id: String)
 signal done()
@@ -24,6 +25,12 @@ var locker: HudPanel
 var rows := {}
 var helmet_b: HudButton
 var curtain: ColorRect
+var card: PanelContainer
+var card_now: Label
+var card_sun: Label
+var card_log: Label
+var card_plot: LogPlot
+var _plotted := []
 var _hint_left := 0.0
 var _shown := ""
 
@@ -43,6 +50,14 @@ func _init() -> void:
 	prompt = _box(line)
 	hint_l = Hud.label(null, "", HINT)
 	hint_box = _box(hint_l)
+	var stack := HudStack.new()
+	Hud.label(stack, "Light sensor", TITLE)
+	card_now = Hud.label(stack, "", {"fs": 24.0, "c": HudTheme.TEXT, "fw": 300})
+	card_sun = Hud.label(stack, "", HINT)
+	card_plot = LogPlot.new()
+	stack.add_child(HudStack.m(card_plot, 10.0, 6.0))
+	card_log = Hud.label(stack, "", HINT)
+	card = _box(stack)
 	locker = HudPanel.new([16, 16, 16, 16])
 	add_child(locker)
 	_build_locker()
@@ -122,9 +137,9 @@ func hint(lead := "") -> void:
 
 ## After the look, the place or the camera changed.
 func refresh() -> void:
-	if expedition == null or expedition.campus == null: return
+	if expedition == null or not expedition.here(): return
 	locker.visible = expedition.at == Expedition.At.LOCKER
-	if expedition.at in [Expedition.At.LOCKER, Expedition.At.TABLE, Expedition.At.SEAT]:
+	if expedition.at in [Expedition.At.LOCKER, Expedition.At.TABLE, Expedition.At.SEAT, Expedition.At.ABOARD]:
 		hint_box.visible = false
 		_hint_left = 0.0
 	var look := expedition.look
@@ -138,24 +153,35 @@ func refresh() -> void:
 	_layout()
 
 func sync() -> void:
-	if expedition.campus == null: return
-	var say := ""
-	match expedition.at:
-		Expedition.At.FOOT:
-			var spot := expedition.near()
-			if not spot.is_empty(): say = spot.say
-		Expedition.At.TABLE: say = "Step back from the table"
-		Expedition.At.SEAT: say = "Leave the shuttle"
-	if expedition.fading > 0.0: say = ""
+	if not expedition.here() and not expedition.loading: return
 	var c: ControlBindings = expedition.main.controls
-	if say != "" and expedition.at == Expedition.At.SEAT:
-		say += "        %s  %s" % [Hud.binding_label(c.bindings.foot_view), "See the cabin" if expedition.own_eyes else "Look through her eyes"]
+	var offer := expedition.offer()
+	var say: String = offer.get("say", "")
+	for more: Array in offer.get("more", []): say += "        %s  %s" % [Hud.binding_label(c.bindings[more[0]]), more[1]]
+	_read()
 	if say == _shown: return
 	_shown = say
 	prompt.visible = say != ""
 	prompt_say.text = say
+	prompt_key.get_parent().visible = offer.get("key", true)
 	prompt_key.text = Hud.binding_label(c.bindings.foot_use)
 	_layout()
+
+# What the light sensor beside her has written down so far.
+func _read() -> void:
+	var s: LightSensor = expedition.walk.beside() if expedition.at == Expedition.At.OUT and expedition.walk != null else null
+	if card.visible != (s != null):
+		card.visible = s != null
+		_layout()
+	if s == null: return
+	var now: float = s.reading(expedition.walk.sun, expedition.walk.flux, expedition.walk.disc)
+	card_now.text = "%d W/m²" % roundi(now)
+	var up := rad_to_deg(asin(clampf(expedition.walk.sun.y, -1.0, 1.0)))
+	card_sun.text = "Sun %.1f° %s the horizontal" % [absf(up), "over" if up >= 0.0 else "under"]
+	if _plotted == [s.id, s.log.size()]: return
+	_plotted = [s.id, s.log.size()]
+	card_log.text = "First reading, then one each half hour" if s.log.size() == 1 else "%d readings over %.1f h" % [s.log.size(), float(s.log[-1][0])/3600.0]
+	card_plot.show_log(s.log)
 
 func _process(dt: float) -> void:
 	if not visible or _hint_left <= 0.0: return
@@ -168,6 +194,33 @@ func _layout() -> void:
 		var c: Control = box[0]
 		c.size = c.get_combined_minimum_size()
 		c.position = Vector2(roundf((size.x-c.size.x)*.5), roundf(size.y-box[1]-c.size.y))
+	card.size = card.get_combined_minimum_size()
+	card.position = Vector2(size.x-card.size.x-24.0, roundf((size.y-card.size.y)*.5))
 	locker.size.x = WIDE
 	locker.size.y = minf(locker.natural_height(), size.y-32.0)
 	locker.position = Vector2(16.0, maxf(16.0, roundf((size.y-locker.size.y)*.5)))
+
+## Sunlight against time, from an instrument's own record.
+class LogPlot extends Control:
+	var rows: Array = []
+
+	func _init() -> void:
+		custom_minimum_size = Vector2(230.0, 84.0)
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func show_log(from: Array) -> void:
+		rows = from.duplicate()
+		queue_redraw()
+
+	func _draw() -> void:
+		var floor_y := size.y-1.0
+		draw_line(Vector2(0.0, floor_y), Vector2(size.x, floor_y), HudTheme.BORDER_STRONG, 1.0)
+		for k in 2: draw_line(Vector2(0.0, floor_y*(k*.5)), Vector2(size.x, floor_y*(k*.5)), HudTheme.BORDER, 1.0)
+		if rows.is_empty(): return
+		var span := maxf(float(rows[-1][0]), LightSensor.EVERY*4.0)
+		var high := 160.0
+		for row: Array in rows: high = maxf(high, float(row[1])*1.25)
+		var at := PackedVector2Array()
+		for row: Array in rows: at.append(Vector2(float(row[0])/span*size.x, floor_y*(1.0-float(row[1])/high)))
+		if at.size() > 1: draw_polyline(at, HudTheme.ACCENT, 1.5, true)
+		draw_circle(at[-1], 2.6, HudTheme.ACCENT)

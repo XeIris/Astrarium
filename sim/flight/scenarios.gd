@@ -30,6 +30,9 @@ const NAMES := {"saturnv": "Saturn V", "falcon9": "Falcon 9", "shuttle": "Shuttl
 
 static var _list := {}
 
+## A Lunar Module down on the Moon, most of its descent propellant gone. The Expedition begins its walk there.
+const LUNAR_SITE := {"kind": "landed", "body": "Moon", "over": [24.30, -48.60], "heading": 235.0, "prop": {"des": 520.0}}
+
 static func vehicles() -> Array:
 	return ORDER
 
@@ -213,6 +216,7 @@ static func _build_list() -> Dictionary:
 			{"state": "P64"}, {"agl": [1000.0, 9000.0], "program": "land", "state": "P64"}),
 		_sc("lm", "terminal_descent", "P66 terminal descent", "Landing", {"kind": "orbit", "alt": 15000.0, "inc": 0.0, "program": "land"},
 			{"state": "P66"}, {"agl": [5.0, 400.0], "program": "land", "state": "P66"}),
+		_sc("lm", "landed", "Landed on the Moon", "Landing", LUNAR_SITE, {}, {"agl": [-1.0, 1.0], "phase": "landed"}),
 	]
 	out.skycrane = [
 		_sc("skycrane", "entry", "Mars entry, 125 km", "Landing", _skycrane(), {}, {"alt": [120e3, 126e3], "program": "edl"}),
@@ -358,6 +362,10 @@ static func build(main, sc: Dictionary) -> String:
 			if v != null and b.has("sunAngle"): _turn_to_sun(f, v, deg_to_rad(float(b.sunAngle)))
 		"air":
 			v = f.begin(key, {"mode": "orbit", "alt": float(b.alt), "inc": float(b.get("inc", 0.0)), "phase": 0.0})
+		"landed":
+			v = f.begin(key, {"mode": "orbit", "alt": 1000.0, "body": str(b.body), "phase": 0.0})
+			if v != null and v.parent.name != str(b.body): return "there is no %s here" % b.body
+			if v != null: _landed_state(f, v, b)
 		_:
 			return "unknown base %s" % b.kind
 	if v == null: return "%s cannot fly from here" % key
@@ -441,6 +449,26 @@ static func _place_over(v: Vessel, b: Dictionary) -> void:
 	var dir := SurfaceGround.from_mesh(m, v.body_angle(v.coord), DVec3.new())
 	DQuat.nrm(dir)
 	v.r.copy_from(dir).scale_in(v.surface_r(dir) + float(b.alt))
+
+## Standing on the ground at `over` (latitude, east longitude), its +X face `heading` degrees east of north,
+## with the ground under it asked for.
+static func _landed_state(f: Spaceflight, v: Vessel, b: Dictionary) -> void:
+	_place_over(v, {"over": b.over, "alt": 0.0})
+	v.v.copy_from(DVec3.new(0.0, -float(v.env.rotRate), 0.0).cross(v.r))
+	var up := DQuat.nrm(v.r.clone())
+	var east := DQuat.nrm(DVec3.new(0.0, -1.0, 0.0).cross(up))
+	var face := deg_to_rad(float(b.get("heading", 0.0)))
+	var x := up.clone().cross(east).scale_in(cos(face)).add_scaled_in(east, sin(face))
+	v.q.set_from_basis_columns(x, up, x.clone().cross(up))
+	v.omega.set_v(0.0, 0.0, 0.0)
+	v.phase = Vessel.PHASE.LANDED
+	v.landed_at = {"met": v.met, "vVert": 0.0, "vHoriz": 0.0, "bridle": 0.0}
+	f.autopilot.mode = "off"
+	f.planet_spin = 0.0
+	DQuat.set_len(f.anchor_pos.copy_from(v.r), v.surface_r(v.r))
+	v.request_ground(v.r)
+	# On its feet on the measured ground until the survey comes.
+	DQuat.set_len(v.r, v.ground_r(v.r) - (v.contact_altitude() - v.height_above_ground()))
 
 ## In the air: `airspeed` m/s through the moving air, along the
 ## orbit's track, `fpa` degrees above the horizon (negative descending). _settle sets

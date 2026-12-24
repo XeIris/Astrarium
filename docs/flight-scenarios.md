@@ -16,6 +16,7 @@ real flight is flown to from there.
 | `orbit` | a circular orbit, with stages dropped or jettisoned and propellant set | parking orbits, deorbit burns, the LM's descent |
 | `return` | Super Heavy after its boostback (`CatchTower.begin_return`); with `at`, part-way down relative to the tower | booster return and catch |
 | `descent` | `tools/flight_scenarios.json`'s descent starts (`flightcheck`'s f9booster and skycrane); Apollo 11's entry interface (NASA SP-4029) | Falcon 9 booster, Mars EDL, the command module's return |
+| `landed` | the craft stood on its feet at a place on a body, with the propellant a landing leaves; `Vessel.stand_at` asks for the ground's survey there | the LM on the Moon, where the [Expedition](expedition.md#stage-2-the-lander-kept) begins |
 | `air` | an altitude, airspeed and flight-path angle on an orbit's track, the program's first guidance cycle, the attitude it asks for, and its filters as they were in flight | the Shuttle's and Starship's returns |
 
 The condition (`until`) is flown by `FlightScenarios.Jump`: the frame loop
@@ -132,6 +133,7 @@ here), which the later booster scenarios avoid.
 | `lm:powered_descent` | 15.00 km, 1668 m/s air, land | 0.0 s | built directly |
 | `lm:approach` | 2.66 km, 154 m/s air, land/P64 | 3.8 s | alt -1.8 m, speed +0.3 m/s, fpa +0.2°, mass -87.9 kg, t -2.2 s |
 | `lm:terminal_descent` | 0.09 km, 21 m/s air, land/P66 | 4.5 s | alt -2.5 m, speed -0.2 m/s, fpa +0.1°, mass -83.3 kg, t -1.8 s |
+| `lm:landed` | on the ground, landed | 0.0 s | built directly |
 | `skycrane:entry` | 125.00 km, 5560 m/s air, edl | 0.0 s | built directly |
 | `skycrane:parachute` | 9.25 km, 420 m/s air, edl/chute | 3.7 s | alt -4.1 m, speed -0.1 m/s, fpa -0.1°, mass +0.0 kg, t +0.1 s |
 | `skycrane:powered_descent` | 1.47 km, 81 m/s air, edl/powered | 4.8 s | alt -12.4 m, speed +0.1 m/s, fpa +0.0°, mass +0.0 kg, t +0.2 s |

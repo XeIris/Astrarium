@@ -602,6 +602,14 @@ func request_ground(rr: DVec3) -> void:
 	if ground != null: ground.request(self, rr)
 	if sea != null: sea.request(self, rr)
 
+## Survey the ground round the pin at `where` {lat, lon in radians, seed} whatever is under the vessel.
+func stand_at(where: Dictionary) -> void:
+	ground_seed = int(where.seed)
+	release_ground()
+	_ground_for = null
+	_sync_ground()
+	if ground != null: ground.request(self, r, PackedFloat64Array([float(where.lat), float(where.lon)]))
+
 # Another survey for another landing on the same world.
 func _new_ground() -> void:
 	ground.dispose()
@@ -1402,6 +1410,7 @@ func step(dt: float, opts: Dictionary = {}) -> float:
 		coord += dt
 		return dt
 	if phase == PHASE.LANDED and throttle <= 0.0:
+		var faced := body_angle(coord)
 		dt = _advance_world(dt, opts)
 		if phase == PHASE.DESTROYED:
 			coord += dt
@@ -1418,7 +1427,9 @@ func step(dt: float, opts: Dictionary = {}) -> float:
 			return dt
 		# Landed: sit on the surface, turning with it. +Ω dt, not −: with ω on −Y only the
 		# positive sign agrees with ω × r (see guidance.gd spin_site).
-		var w: float = env.rotRate * dt
+		# A locked moon turns to keep facing its primary, up to a ninth faster or slower than
+		# its mean rate, which would slide the vessel over the ground at up to 0.5 m/s.
+		var w: float = env.rotRate * dt if env.get("locked") == null else wrapf(body_angle(coord + dt) - faced, -PI, PI)
 		var cw := cos(w)
 		var sw := sin(w)
 		var x := r.x
@@ -1426,9 +1437,8 @@ func step(dt: float, opts: Dictionary = {}) -> float:
 		r.set_v(x * cw - z * sw, r.y, x * sw + z * cw)
 		_a.set_v(0.0, -env.rotRate, 0.0).cross_vectors(_a, r)
 		v.copy_from(_a)
-		if rolling != null:
-			_dq.set_from_axis_angle(_w1.set_v(0.0, -1.0, 0.0), w)
-			q.premultiply(_dq).normalize_in()
+		_dq.set_from_axis_angle(_w1.set_v(0.0, -1.0, 0.0), w)
+		q.premultiply(_dq).normalize_in()
 		step_clocks(dt)
 		# After the clock: the ground under her is read at the planet's angle now.
 		_settle_bridle(dt)

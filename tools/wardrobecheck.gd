@@ -2,6 +2,7 @@ extends SceneTree
 
 const LAB := preload("res://tools/wardrobe_lab.tscn")
 const Step := preload("res://sim/character/step.gd")
+const Skinned := preload("res://tools/character/skinned.gd")
 var checks := 0
 var failures := 0
 
@@ -450,6 +451,49 @@ func check_helmet(lab) -> void:
 			if data[Mesh.ARRAY_WEIGHTS][i]>0. and String(node.skin.get_bind_name(data[Mesh.ARRAY_BONES][i]))!="Head": loose += 1
 		expect(loose==0,str(node.name)+" is rigid and turns with the head")
 
+# The helmet off her head: in her hand from her hip to its case, and through nothing.
+func check_carry() -> void:
+	const Carry := preload("res://sim/character/carry.gd")
+	const HALF := Vector3(.174,.157,.157)
+	var she := Explorer.new()
+	root.add_child(she)
+	var m := Explorer.Motion.new(0.)
+	m.carry = Carry.new()
+	var spot := Basis(Vector3.UP,-Expedition.START_YAW)*(Terrace.CASE-Expedition.START)
+	m.carry.shelf = Carry.standing(spot,-1.35)
+	m.carry.gaze = Vector3(-1.2,1.5,1.6)
+	var carry := m.carry
+	var slip := 0.
+	var deep := 0.
+	var gap := INF
+	var where := ""
+	for frame in 170:
+		if frame==40: carry.laid = 0.
+		m.advance(1./60.,Vector3.ZERO,0.,false,false,false)
+		she.sample(m)
+		if frame<39: continue
+		var rig := she.rig
+		if m.carry!=null and carry.laid<Carry.LAY:
+			slip = maxf(slip,(rig.pose["Hand.R"]*rig.pivot("Hand.R")).distance_to(rig.local*m.palm[1]))
+		if frame%6!=3: continue
+		var into: Transform3D = carry.at.affine_inverse()*she.skeleton.global_transform
+		for node: MeshInstance3D in she.clothes.get_node("Flight").get_children():
+			for p in Skinned.posed(node,she.skeleton).points:
+				var q: Vector3 = into*p-Carry.MIDDLE
+				var off := ((q/HALF).length()-1.)*HALF.y
+				if frame==39: gap = minf(gap,off)
+				if -off>deep:
+					deep = -off
+					where = "%s at %.2f s"%[node.name,carry.laid]
+	print("Helmet in hand: slips %.1f mm, %.1f mm into her clothes (%s), rests %.0f mm from them, stands %.1f mm off its case"%[
+		1000.*slip,1000.*deep,where,1000.*gap,1000.*absf((carry.at*Vector3(0.,1.411,0.)).y-spot.y)])
+	expect(slip<.002,"her hand stays on the helmet until it stands")
+	expect(deep<.004,"the helmet passes through nothing she wears")
+	expect(gap<.012,"it rests against her")
+	expect(m.carry==null and absf((carry.at*Vector3(0.,1.411,0.)).y-spot.y)<.002,"it ends on its case and she lets go")
+	expect(m.grip==Vector2.ZERO and m.hold==Vector2.ZERO,"and her hand is free")
+	she.free()
+
 # Bend the ball of each boot as far as the walk ever does and look for leather
 # that turns inside out.
 func check_boots(lab) -> void:
@@ -556,6 +600,7 @@ func run() -> void:
 	check_boots(lab)
 	check_trim(lab)
 	check_helmet(lab)
+	check_carry()
 	check_motion(lab)
 	check_suits(lab)
 	check_body(lab)

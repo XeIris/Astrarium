@@ -80,9 +80,13 @@ goal, the target, and the camera.
 
 **expedition**: its own version, the system, body and place, where the explorer stands
 and faces, the seat she is in, the cabin view, the clock of the place, the craft parked
-there by id, and her look (`Appearance`: part ids, palette ids and shape weights, with a
+there by id, what she carries, the instruments she has set down with every reading, her
+footprints, and her look (`Appearance`: part ids, palette ids and shape weights, with a
 version). `Expedition.error` refuses an unknown field, a place she could not stand in and
 a part this game does not have. It holds no errand or fade under way: saving waits for it.
+On the Moon the lander's row holds the whole flight, as above, and the pin and seed its
+ground was surveyed from, so the same ground is built under it. Version 1 (the spaceport
+only) still loads. While another mode has the stage, a save holds the expedition that waits.
 
 **explore** (Planetary exploration): the world explored (by index), the pin's number
 in its sequence, whether a pin was still to drop, and whether you were standing on it.

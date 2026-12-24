@@ -113,6 +113,23 @@ func helmet(on: bool) -> void:
 func shells() -> Array: return _parts(HELMET)
 func panes() -> Array: return _parts(["Visor"])
 
+## The helmet by itself, off her head, with its sun shield down. Its parts share the worn
+## one's paint and `materials` lists the shield, so it takes the same light and trim.
+func spare() -> Node3D:
+	var out := Node3D.new()
+	if not materials.has("Shield"):
+		materials.Shield = panes()[0].material_override.duplicate()
+		materials.Shield.set_shader_parameter("shield",1.)
+	out.name = "Helmet"
+	for node: MeshInstance3D in shells()+panes():
+		var part := MeshInstance3D.new()
+		part.name = node.name
+		part.mesh = node.mesh
+		part.material_override = materials.Shield if node in panes() else node.material_override
+		part.cast_shadow = node.cast_shadow
+		out.add_child(part)
+	return out
+
 ## Glass casts no shadow, so from inside the helmet it is taken off every camera's layer.
 func glaze(on: bool) -> void:
 	for node: MeshInstance3D in panes(): node.layers = 1 if on else 0

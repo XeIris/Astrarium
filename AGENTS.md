@@ -153,6 +153,11 @@ suits borrow its weights). An outfit, colour or shape is an id in `Appearance`, 
 never rename one. The pilot seats, sticks and pedals are `interior.seat` in `vehicles.gd`, read by Blender, the
 procedural cabin and `Sitting` alike. See [stage 1](docs/expedition.md#stage-1-the-lead-and-the-walk).
 
+On the Moon the flight owns the craft, its clock and its ground; `Moonwalk` has her body, the keys and the
+camera; `Expedition` owns what is saved. Any other mode finds the expedition in `held`, taken by the capture a save
+uses and put back by the same loading: a preview never reaches it. Her place there is in `Regolith`'s metres from
+under the craft. See [stage 2](docs/expedition.md#who-owns-what).
+
 ## Cosmic events
 
 `sim/events/` replays observed events on a UTC clock ([docs/events.md](docs/events.md)). The event is
@@ -298,6 +303,7 @@ frozen numeric reference must be explained, never hidden by wider tolerances.
 - saved games, their slots, the save card, the title menus or Planetary exploration's
   world map: `tools/gamesavecheck.tscn` (`-- settings=default`)
 - the Expedition, its place, locker, seat or save: `tools/expeditioncheck.tscn` (`-- settings=default title=0`);
+  its lander on the Moon, her walk, what she sets down, and what survives a look elsewhere: `tools/mooncheck.tscn` (the same);
   the explorer's mesh, outfits, motion or head: `tools/portraitcheck.gd`, `tools/wardrobecheck.gd` and
   `tools/fieldcheck.gd`; her fit in the shuttle's seat: `tools/seatcheck.gd`, with and without `assets=0`
 - how the flat maps follow a body, or the picker's clock (`ExploreMap`, `SpaceMap`):

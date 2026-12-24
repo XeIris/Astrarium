@@ -669,18 +669,20 @@ func press(sel: String) -> bool:
 func title_and_card() -> void:
 	var hud = main.hud
 	check("the title starts at the top menu", main.at_start and hud.title_menu == "root")
-	var labels: Array = hud._start_inner.get_children().map(func(i): return i.text)
-	check("the title offers every mode and Settings", labels == ["Sandbox", "Expedition", "Explore", "Learn", "Observatory", "Cosmic events", "Settings"], str(labels))
+	var labels: Array = hud.title_dial.choices.map(func(i): return i.text)
+	check("the title's ring offers the modes, Expedition at the front", labels == ["Sandbox", "Explore", "Expedition", "Observatory", "Learn"]
+		and hud.title_dial.front().id == "expedition" and hud._find_sel("[data-start=settings]") == hud._title_cog, str(labels))
 	hud.title_chosen("explore")
-	labels = hud._start_inner.get_children().map(func(i): return i.text)
-	check("Explore holds Spaceflight and Planetary exploration", labels == ["Spaceflight", "Planetary exploration", "Back"], str(labels))
+	labels = hud.title_dial.choices.map(func(i): return i.text)
+	check("Explore holds Spaceflight, Planetary exploration and Cosmic events", labels == ["Spaceflight", "Planetary exploration", "Back", "Cosmic events"], str(labels))
 	hud.title_chosen("flight")
-	labels = hud._start_inner.get_children().map(func(i): return i.text)
+	labels = hud.title_dial.choices.map(func(i): return i.text)
 	check("Spaceflight offers New game and Load game", labels == ["New game", "Load game", "Back"] and hud.title_menu == "flight")
 	check("the menu's items are registered once", hud.sels.get("[data-start=flight:load]", []).size() == 1 and not hud.sels.has("[data-start=sandbox]"))
 	hud.title_chosen("back")
+	check("Back leaves the menu it came from at the front", hud.title_menu == "explore" and hud.title_dial.front().id == "flight")
 	hud.title_chosen("back")
-	check("Back climbs to the top", hud.title_menu == "root")
+	check("Back climbs to the top", hud.title_menu == "root" and hud.title_dial.front().id == "explore")
 	hud.title_chosen("sandbox")
 	hud.title_chosen("sandbox:load")
 	var ui: SaveBrowser = main.saves_ui

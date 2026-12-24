@@ -13,10 +13,15 @@ const GAP := 1.02
 ## The wordmark sits this many cap heights below the top: room for the arc and star.
 const TOP := 4.1
 const BOTTOM := 3.0
+## Room above and below the word when it is `low`.
+const LOW_TOP := 2.0
+const LOW_BOTTOM := 0.5
 ## The letter the star stands on: the second A, whose apex points at it.
 const STAR_OVER := 4
 
 var color := Color(1.0, 1.0, 1.0, 0.94)
+## For a corner: a shallow orbit over the end of the word, and no star.
+var low := false
 
 func _init() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -27,8 +32,19 @@ static func word_units() -> float:
 	return w + GAP * (WORD.length() - 1)
 
 ## Height for a width, so the layout can size the control.
-static func height_for(width: float) -> float:
-	return width / word_units() * (TOP + 1.0 + BOTTOM)
+static func height_for(width: float, low_ := false) -> float:
+	return width / word_units() * (1.0 + (LOW_TOP + LOW_BOTTOM if low_ else TOP + BOTTOM))
+
+## A four-point star with hollow flanks, `sx` and `sy` from its centre to its points.
+static func star(at: Vector2, sx: float, sy: float) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	var tips := [Vector2(0, -sy), Vector2(sx, 0), Vector2(0, sy), Vector2(-sx, 0)]
+	for i in 4:
+		# A quadratic pulled toward the centre gives the concave flank.
+		for j in 8:
+			var f := float(j) / 8.0
+			out.append(at + (1.0 - f) * (1.0 - f) * (tips[i] as Vector2) + f * f * (tips[(i + 1) % 4] as Vector2))
+	return out
 
 static func _arc(c: Vector2, rx: float, ry: float, a0: float, a1: float, n := 24) -> PackedVector2Array:
 	var p := PackedVector2Array()
@@ -65,7 +81,7 @@ func _draw() -> void:
 	var cap := size.x / word_units()
 	if cap <= 0.0: return
 	var line := maxf(1.1, cap * 0.05)
-	var base_y := TOP * cap
+	var base_y := (LOW_TOP if low else TOP) * cap
 	var x := 0.0
 	var star_x := 0.0
 	for i in WORD.length():
@@ -76,6 +92,10 @@ func _draw() -> void:
 			for p in s: pts.append(Vector2(x, base_y) + p * cap)
 			draw_polyline(pts, color, line, true)
 		x += (WIDTH[ch] + GAP) * cap
+
+	if low:
+		_low_orbit(cap, base_y, line)
+		return
 
 	# The orbit: a circle round the middle of the word, bright over the top and
 	# fading down each side, broken where it meets the planet.
@@ -103,14 +123,17 @@ func _draw() -> void:
 	var sx := cap * 0.46
 	draw_circle(sc, cap * 0.36, Color(color, 0.06), true, -1.0, true)
 	draw_circle(sc, cap * 0.16, Color(color, 0.12), true, -1.0, true)
-	var star := PackedVector2Array()
-	var tips := [Vector2(0, -sy), Vector2(sx, 0), Vector2(0, sy), Vector2(-sx, 0)]
-	for i in 4:
-		var t0: Vector2 = tips[i]
-		var t1: Vector2 = tips[(i + 1) % 4]
-		# A quadratic pulled toward the centre gives the concave flank.
-		for j in 8:
-			var f := float(j) / 8.0
-			var q := (1.0 - f) * (1.0 - f) * t0 + 2.0 * (1.0 - f) * f * Vector2.ZERO + f * f * t1
-			star.append(sc + q)
-	draw_colored_polygon(star, color)
+	draw_colored_polygon(star(sc, sx, sy), color)
+
+# From over the T to a planet beside the M, brightest at the planet.
+func _low_orbit(cap: float, base_y: float, line: float) -> void:
+	var c := Vector2(size.x * 0.70, base_y + cap * 0.35)
+	var r := Vector2(size.x * 0.245, cap * 1.75)
+	var n := 72
+	var last := Vector2.ZERO
+	for i in n + 1:
+		var a := deg_to_rad(lerpf(-172.0, -26.0, float(i) / n))
+		var p := c + Vector2(cos(a), sin(a)) * r
+		if i > 0: draw_line(last, p, Color(color, pow(float(i) / n, 0.8) * color.a), maxf(1.0, line * 0.8), true)
+		last = p
+	draw_circle(last, maxf(2.0, cap * 0.17), color, true, -1.0, true)

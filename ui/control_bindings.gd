@@ -31,7 +31,8 @@ const GROUPS := [
 		["mouse_aim", "Show the cursor / point with the mouse"]]],
 	["On foot", [["foot_forward", "Walk forward"], ["foot_back", "Walk back"], ["foot_left", "Walk left"],
 		["foot_right", "Walk right"], ["foot_run", "Run"], ["foot_crouch", "Crouch"],
-		["foot_use", "Use / board / leave"], ["foot_view", "Change the cabin view"]]],
+		["foot_use", "Use / board / leave"], ["foot_view", "Change the cabin view"], ["foot_wait", "Let time pass aboard"],
+		["foot_atlas", "Look at another world"]]],
 	["Observatory", [["site_previous", "Previous site"], ["site_next", "Next site"],
 		["site_observe", "Observe from this site"]]],
 ]
@@ -87,6 +88,8 @@ const DEFAULTS := {
 	"foot_crouch": [KEY_C, false, false, false],
 	"foot_use": [KEY_E, false, false, false],
 	"foot_view": [KEY_V, false, false, false],
+	"foot_wait": [KEY_T, false, false, false],
+	"foot_atlas": [KEY_M, false, false, false],
 	"site_previous": [KEY_LEFT, false, false, false],
 	"site_next": [KEY_RIGHT, false, false, false],
 	"site_observe": [KEY_ENTER, false, false, false],
@@ -192,7 +195,7 @@ func _valid_saved_bindings(data: Dictionary) -> bool:
 ## hold them, so their defaults give way to its keys rather than reject it.
 const ADDED := ["dock_command", "space_map", "flight_follow", "site_previous", "site_next", "site_observe",
 	"rover", "drive_forward", "drive_back", "steer_left", "steer_right", "helicopter", "climb", "descend", "mouse_aim",
-	"foot_forward", "foot_back", "foot_left", "foot_right", "foot_run", "foot_crouch", "foot_use", "foot_view"]
+	"foot_forward", "foot_back", "foot_left", "foot_right", "foot_run", "foot_crouch", "foot_use", "foot_view", "foot_wait", "foot_atlas"]
 
 ## A saved file's bindings, with defaults for what it leaves out. An ADDED action it
 ## lacks keeps its default key unless the file already uses it in the same context;

@@ -81,6 +81,12 @@ func sealed() -> bool:
 func has_outfit(id: String) -> bool:
 	return id.capitalize() in wardrobe.outfits
 
+## Her helmet off her head, for the owner to place. Free it with her.
+func spare_helmet() -> Node3D:
+	var out := wardrobe.spare()
+	materials.Shield = wardrobe.materials.Shield
+	return out
+
 ## Through her own eyes the camera sits inside her head, so only its shadow is drawn.
 func show_head(on: bool) -> void:
 	for node: MeshInstance3D in head.moving+wardrobe.shells():
@@ -168,7 +174,11 @@ func sample(m: Motion) -> void:
 	var sight := Vector2(.54*rig.glance+.42*m.turn+.55*m.look_turn,-m.climbing*.47+maxf(0.,-m.pitch)*1.8)
 	var focus := .46*m.drive+.35*m.climbing+.31*m.plant_load+.21*m.impact
 	var drag := Vector3.UP*3.*m.launch*m.air-Vector3.BACK*2.6*m.speed
-	settle(Transform3D(model.basis,m.pos),m.time,sight,focus,drag)
+	var smile := 0.
+	if m.carry!=null:
+		sight = sight.lerp(rig.regard,m.carry.poise)
+		smile = .62*m.carry.poise
+	settle(Transform3D(model.basis,m.pos),m.time,sight,focus,drag,smile)
 
 ## In a seat. She stands in the stage's frame, so parent her to the stage.
 func sit(s: Sitting) -> void:
@@ -179,7 +189,7 @@ func sit(s: Sitting) -> void:
 
 ## The rest of a posed figure: loose cloth, face, hair and light. `body` places the
 ## ground under her in the scene.
-func settle(body: Transform3D, now: float, sight: Vector2, focus: float, drag: Vector3) -> void:
+func settle(body: Transform3D, now: float, sight: Vector2, focus: float, drag: Vector3, smile := 0.) -> void:
 	cloth.update(rig,body,now)
 	wardrobe.hang(rig.closed,rig.tight,cloth.out)
 	var turn: Transform3D = rig.pose.Head
@@ -187,7 +197,7 @@ func settle(body: Transform3D, now: float, sight: Vector2, focus: float, drag: V
 	facing = turn
 	for node in head.moving: node.transform = turn
 	var blink := Head.blink(fposmod(now,3.87),1.18)
-	head.express(sight,Vector2.ONE*blink,look.shapes.Smile,maxf(focus,look.shapes.Focus))
+	head.express(sight,Vector2.ONE*blink,maxf(look.shapes.Smile,smile),maxf(focus,look.shapes.Focus))
 	var wave := _trail(now,drag+_breeze(now),model.transform*(turn*Vector3.ZERO))
 	# Nothing moves the air inside a helmet.
 	if sealed(): wave = Vector3.ZERO

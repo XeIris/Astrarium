@@ -132,8 +132,16 @@ func title() -> void:
 	var cam: Camera3D = main.pipe.model_cam
 	var eyes := ex.motion.pos+Vector3.UP*Explorer.EYES
 	var at := cam.unproject_position(eyes)/Vector2(main.pipe.model_vp.size)
-	check("clear of the menu, facing out", at.x > .52 and at.x < .9 and at.y > .05 and at.y < .5
-		and -cam.basis.z.dot(Basis(Vector3.UP, ex.motion.yaw).z) < -.8, "at %s of the frame" % at)
+	check("she fills the middle of the frame, turned three quarters", at.x > .36 and at.x < .50 and at.y > .10 and at.y < .30
+		and absf(cam.basis.z.dot(Basis(Vector3.UP, ex.motion.yaw).z) - .82) < .10, "at %s of the frame" % at)
+	var face := (ex.she.model.transform * ex.she.facing).basis.z
+	# Her eyes make up what her head leaves, and they turn about twenty degrees.
+	var off: float = face.angle_to(cam.position - eyes)
+	check("and looks at whoever is looking", off < .30 and ex.she.rig.regard.length() > .02 and ex.she.rig.regard.length() < .8,
+		"head %.0f deg off, eyes %s" % [rad_to_deg(off), ex.she.rig.regard])
+	var palm: Vector3 = ex.motion.palm[1]
+	check("her helmet is in her hand", ex.motion.carry != null and ex.helmet.visible
+		and ex.helmet.transform.origin.distance_to(ex.motion.carry.at.origin) < .001 and palm.distance_to(ex.helmet.transform * Explorer.Motion.Carry.MIDDLE) < .24)
 	await shot("1-title")
 	main.hud.show_title_menu("expedition")
 	check("no Resume before a first save", main.hud._find_sel("[data-start=expedition:resume]") == null
@@ -143,14 +151,20 @@ func title() -> void:
 	await frames(3)
 	check("a new expedition goes on from the title's terrace", ex.active and ex.campus == campus and ex.at == Expedition.At.SWING and not main.at_start)
 	var last := cam.position
+	var shell := ex.helmet.position
+	var leap := 0.0
 	var jump := 0.0
 	for i in 200:
 		await frames(1)
 		jump = maxf(jump, cam.position.distance_to(last))
 		last = cam.position
+		leap = maxf(leap, ex.helmet.position.distance_to(shell))
+		shell = ex.helmet.position
 		if i == 85: await shot("2-swing")
 	check("the camera comes round without a jump and stops behind her", ex.at == Expedition.At.FOOT and jump < .16
 		and -cam.basis.z.dot(Basis(Vector3.UP, ex.motion.yaw).z) > .85, "largest step %.3f m" % jump)
+	check("she has put her helmet on its case", ex.motion.carry == null and leap < .03
+		and ex.helmet.transform.is_equal_approx(Expedition._on_case()), "largest step %.3f m" % leap)
 
 func walk() -> void:
 	var start := ex.motion.pos
@@ -160,7 +174,7 @@ func walk() -> void:
 	check("S walks her toward the camera", ex.motion.pos.distance_to(start) > .3)
 	await seconds(1.0)
 	check("and she stops when it is let go", ex.motion.settled and ex.motion.speed < .01)
-	check("she runs to the steps", await go(Vector3(0.0, 0.0, 4.6), true))
+	check("she runs round the case to the steps", await go(Vector3(2.2, 0.0, -1.2), true) and await go(Vector3(0.0, 0.0, 4.6), true))
 	await shot("3-steps")
 	check("climbs them and goes in at the door", await go(DOOR_WAY))
 	check("onto the planning room's floor", absf(ex.motion.pos.y-Terrace.FLOOR) < .012, "%.3f m" % ex.motion.pos.y)
@@ -282,7 +296,7 @@ func refused() -> void:
 	var good := ex.capture()
 	check("a good state passes", Expedition.error(good) == "", Expedition.error(good))
 	var bad := {
-		"a later version": ["version", 2], "another planet": ["body", "Mars"], "an unknown place": ["place", "crater"],
+		"a later version": ["version", 3], "another planet": ["body", "Mars"], "an unknown place": ["place", "crater"],
 		"a place inside a planter": ["at", [4.0, 6.2]], "a place in the sea": ["at", [0.0, -30.0]], "no position": ["at", "here"],
 		"a heading that is no number": ["yaw", NAN], "an unknown seat": ["seat", "shuttle-9:port"], "a negative clock": ["clock", -4.0],
 		"no craft": ["craft", []], "a view that is not a switch": ["ownEyes", 1]}
