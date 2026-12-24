@@ -79,7 +79,7 @@ func shot(name_: String) -> void:
 
 # Her weight-bearing boots on the floor, and her body out of the walls, every frame.
 func measure() -> void:
-	if ex.campus == null or ex.at == Expedition.At.SEAT: return
+	if ex.campus == null or ex.at in [Expedition.At.SEAT, Expedition.At.WINDOW]: return
 	for foot in ex.motion.feet:
 		if not foot.planted: continue
 		var sole: Vector3 = foot.anchor.origin
@@ -89,7 +89,9 @@ func measure() -> void:
 			worst_boot_at = sole
 	var p := ex.motion.pos
 	worst_wall = maxf(worst_wall, ex.ground.limit(p, p).distance_to(p))
-	if absf(p.z-Terrace.FRONT-.1) < .16 and absf(p.x) < Terrace.DOOR: narrowest = minf(narrowest, ex.ground.door)
+	for gate in ex.ground.gates:
+		var d := p-gate.at
+		if absf(d.x if gate.turned else d.z) < .16 and absf(d.z if gate.turned else d.x) < gate.half: narrowest = minf(narrowest, gate.open)
 
 func press(action: String, down: bool) -> void:
 	main.keys[int(main.controls.bindings[action][0])] = down
@@ -296,7 +298,7 @@ func refused() -> void:
 	var good := ex.capture()
 	check("a good state passes", Expedition.error(good) == "", Expedition.error(good))
 	var bad := {
-		"a later version": ["version", 3], "another planet": ["body", "Mars"], "an unknown place": ["place", "crater"],
+		"a later version": ["version", Expedition.VERSION+1], "another planet": ["body", "Mars"], "an unknown place": ["place", "crater"],
 		"a place inside a planter": ["at", [4.0, 6.2]], "a place in the sea": ["at", [0.0, -30.0]], "no position": ["at", "here"],
 		"a heading that is no number": ["yaw", NAN], "an unknown seat": ["seat", "shuttle-9:port"], "a negative clock": ["clock", -4.0],
 		"no craft": ["craft", []], "a view that is not a switch": ["ownEyes", 1]}

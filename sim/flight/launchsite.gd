@@ -1308,6 +1308,15 @@ var s_next := 0
 static func create_launch_site(vehicle: Dictionary, height: float, env = null, craft: Node3D = null) -> LaunchSite:
 	return LaunchSite.new(vehicle, height, env, craft)
 
+## What building a vehicle's complex loads, for a caller that wants it in memory first.
+static func files(vehicle: Dictionary) -> PackedStringArray:
+	var out := PackedStringArray(["res://shaders/flight/decal.gdshader", "res://shaders/flight/ground_mark.gdshader", "res://shaders/flight/steam.gdshader"])
+	if not use_authored_pads: return out
+	for name in ["facilities", "pad_" + STYLES.get(str(vehicle.get("id", "")), "lut")]:
+		var path := "res://assets/pads/%s.glb" % name
+		if ResourceLoader.exists(path): out.append(path)
+	return out
+
 static func _authored_pad(pad_style: String) -> Node3D:
 	if not use_authored_pads: return null
 	var path := "res://assets/pads/pad_%s.glb" % pad_style

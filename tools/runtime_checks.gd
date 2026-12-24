@@ -604,7 +604,8 @@ func _soak_check() -> void:
 			if g.active or state.preset_key != "solar": failures.append("join: an edited Solar System was replaced by the Galaxy")
 			stage.load_preset("solar"),
 		"expedition": func():
-			# On foot, through every outfit at the locker, seated in both views, and out by the title.
+			# On foot, through every outfit at the locker, seated in both views, by train to Launch and on
+			# to a pad, and out with the last pad still being built on its worker.
 			stage._start("expedition", true)
 			var ex: Expedition = stage.expedition
 			for i in 900:
@@ -621,6 +622,18 @@ func _soak_check() -> void:
 			ex.restore(held)
 			for i in 60: stage.animate(1.0 / 60.0)
 			await _drawn_frame()
+			held.merge({"place": Expedition.TRAIN, "seat": Expedition.WINDOW, "at": [Crescent.DOCK.x, Crescent.DOCK.z], "ride": {"to": Expedition.LAUNCH, "clock": 60.0}}, true)
+			ex.restore(held)
+			for i in 60: stage.animate(1.0 / 60.0)
+			await _drawn_frame()
+			ex._arrive_by_train()
+			for id in ["pad-a", "pad-b"]:
+				ex.campus.need(id)
+				ex._by_van(id)
+				stage.animate(1.0 / 60.0)
+				await _drawn_frame()
+			if ex.place != "pad-b" or ex.campus.areas.size() != 4: failures.append("expedition: Launch and its pads were not there")
+			ex.campus.attend()
 			stage.set_app_mode("sandbox")
 			for i in 5: stage.animate(1.0 / 60.0),
 		"start_screen": func():

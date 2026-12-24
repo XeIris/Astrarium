@@ -4,7 +4,8 @@ Design direction agreed on 13 December 2026. [Stage 1](#stage-1-the-lead-and-the
 is in the game: the explorer on the title, on foot at the spaceport and in the
 shuttle's seat, with a wardrobe and saves. So is [stage 2](#stage-2-the-lander-kept):
 out of a lander on the Moon and back into the same one, whatever you look at
-in between. The rest is a plan for future work.
+in between. The first two areas of [the campus](#the-campus) and the train between
+them are built too. The rest is a plan for future work.
 Its implementation notes describe the starting point at `4eab159`. The reel
 before the menu has been tried in a separate cinematic study.
 
@@ -55,7 +56,8 @@ Build the campus around those actions. Give the observatory and lab the tools
 to schedule and compare measurements, mission control the route planner, and
 the hangar and launch complexes the real vehicle selected. The dorm holds a
 wardrobe, photos and a mission journal. Consider shortcuts between visited
-facilities so repeat launches stay convenient.
+facilities so repeat launches stay convenient. [The campus](#the-campus) says
+where each one stands.
 
 Favor a small set of authored systems. Give each a scientific question, such
 as seasonal conditions on Mars, flight weather on Titan or the consequences
@@ -286,6 +288,125 @@ Use existing spacecraft throughout these tests. Start later customization
 with equipment and payloads. Full craft construction, an economy, visible
 aging and a life simulation are outside the initial plan.
 
+## The campus
+
+Agreed on 24 December 2026: five separate areas, far apart, joined by a maglev,
+on **the Crescent**, one island round a bay with a launch island across it.
+[Academic's grounds, Launch and the train between them](#what-is-built) are in the
+game. What the other three areas hold is a first draft to correct.
+
+Positions are kilometres east and north of Pad A.
+
+| Area | Station | What she does there | Build first | Later |
+| --- | --- | --- | --- | --- |
+| Academic | −1.2 E, 6.1 N | Set out, take a lesson | Station, quad, lecture hall and planetarium, beside the terrace and small dome | Library and atlas, her room |
+| Launch | −2.2 E, −1.5 N | Suit up, plan the route, go | Station, suit-up building, launch control, forecourt, crew van | Rocket garden |
+| Manufacturing | −6.2 E, −1.9 N | Choose a craft and what it carries | Station, assembly hall, payload hall, yard | Hangar, machine shop |
+| Research | −8.2 E, 10.2 N | Compare readings with the prediction | Station, field lab, cable car, pine court | Instrument shop, ground station |
+| Trade & Recreation | −15.6 E, −5.0 N | Arrive, unwind, show what came home | Station, exhibition hall, harbour walk | Market hall, beach, ferry pier |
+
+The loop runs in the order Academic, Research, Trade, Manufacturing, Launch and
+back across the bay. At 1.5 m/s², 505 km/h and the curve limits of a real maglev
+the first four legs would take 2:31, 3:37, 3:06 and 1:44. The last, as built, is
+7.9 km in 2:27.
+
+Rules any change should keep:
+
+- Launches leave eastward over open sea, clear of every area.
+- Stations and track stay outside the ground cleared for a launch, 1.83 km from
+  the big pads and 0.82 km from Falcon 9's.
+- The terrace is 5.5 km or more from the nearest pad, and the near tower does
+  not hide one.
+- The observatory is 15 km or more from Trade, the brightest area.
+- Everything built first is within three minutes' walk of its station.
+- Rockets reach the pad on their own slow road. The maglev climbs 4% at most, so
+  a cable car goes to the summit.
+
+It is an invented island at Kennedy's latitude, 28.6° N 68° W. Spaceflight keeps
+Kennedy and Starbase. The tower 430 m from the terrace is for training. A
+Saturn V on Pad A, 6.1 km away, stands about 1° tall in her view.
+
+### What is built
+
+The planning room has a back door. Behind it a green with an armillary sphere runs
+260 m to the Academic station, where a train always waits.
+
+| Where | Key | Effect |
+| --- | --- | --- |
+| In the docked car | E / T | Leave for the other station, or go straight there |
+| Under way | E, V, T | Sit by the window, look from outside, skip the rest |
+| Launch: suit-up | E | Pressure suit and helmet on, or off |
+| Launch: control | E, then V | The camera at each pad in turn |
+| Launch: the van | V, E | Choose a pad, ride out to it. **E** beside the van there rides back |
+
+| Part | Where |
+| --- | --- |
+| The map, the coast, the pads and the line | [crescent.gd](../sim/expedition/crescent.gd) |
+| What any place she can walk in has: blocks, doors, floors, spots | [precinct.gd](../sim/expedition/precinct.gd) |
+| The Launch area, and a pad's deck | [launch_park.gd](../sim/expedition/launch_park.gd), [pad_deck.gd](../sim/expedition/pad_deck.gd) |
+| The car, and one ride in it | [carriage.gd](../sim/expedition/carriage.gd), [trip.gd](../sim/expedition/trip.gd) |
+| Sea, coast, summit and guideway, seen from everywhere | [island.gd](../sim/expedition/island.gd) |
+
+- Each place has its own metres, and `Crescent.frame` puts them on the map. Both
+  stations put the docked car at the same metres, and so does the car under way.
+  Changing place swaps the floor under her and moves the island, never her.
+- A ride is where it goes and how long ago its doors began to shut. The line gives
+  the rest, so a save on the train holds nothing else.
+- The pads are the complexes and rockets flights use: a Saturn V, a Falcon 9 and a
+  Starship. They and the Launch area are made on a worker thread while she rides, and
+  nothing of them exists before the first one. Skipping waits only for the forecourt.
+- `campuscheck` rides it whole and by its keys. It holds the line to its speeds, the
+  car to being the same in every place, the doors to being shut before it moves, and
+  the pads' distances to the ground they empty.
+
+#### What it is made of
+
+A finish is a name and a row of data: which tile, how it is tinted, how rough, how
+worn at its edges. Blocks, `Masonry` shapes and models all say the same names, so an
+oak desk and an oak floor are one material.
+
+| Part | Where |
+| --- | --- |
+| The finishes, and every file they need | [finishes.gd](../sim/expedition/finishes.gd), and an area's own `FINISHES` |
+| The shaders that lay them | [finish.gdshaderinc](../shaders/expedition/finish.gdshaderinc), [deck.gdshader](../shaders/expedition/deck.gdshader) for slabs and boards, [glazing.gdshader](../shaders/expedition/glazing.gdshader) for all clear glass |
+| Trees, hedges, turf and what they are at a distance | [garden.gd](../sim/expedition/garden.gd) |
+| The tiles and the models, made by script | [model_sources/campus](../model_sources/campus/AGENTS.md) |
+
+- Geometry carries what the material needs. UVs are metres along each piece's grain,
+  and a box's bevels share its faces' corners, so a worn edge is where the normal turns.
+- A model is put down with the boxes that stop her, by `Precinct.put`, and
+  `campuscheck` holds the two to each other: nothing between her shin and her brow is
+  drawn without being solid, or solid without being drawn.
+- Each room has a reflection probe, taken when she arrives. Only the place she is in
+  keeps its probes on, because under way every other place moves each frame, and a
+  probe that moves is taken again.
+- Strip lamps are area lights, which throw no shadow here. `SoftShade` darkens the
+  floor under her instead. What a room's walls send back is its probe's ambient light
+  (`Precinct.bounce`), which costs nothing more.
+- The train's two ceiling strips are no lights at all. They run the length of the car,
+  so [cabin.gdshaderinc](../shaders/expedition/cabin.gdshaderinc) works out what they
+  give each point from its place in the cross-section. A light there cost a sixth of
+  the frame.
+- A tree is a model near her, a coarser one farther off that also casts its shadow, and
+  beyond that a picture taken of the model. After changing a plant, take the pictures
+  again: `model_sources/campus/build.sh props scenery far`.
+- What is too small to see from far off is not drawn there, and trim casts no shadow
+  (`LaunchDress.THRIFT`, `Terrace.SHADY`). Shadows are what a detail costs most in.
+- The station's signs and its map are drawn from the island's own coast by
+  [station_signs.py](../model_sources/campus/station_signs.py).
+- Ambient occlusion is on at every render quality but low, unless custom lighting
+  turns it off.
+
+`tools/campusshots.tscn` photographs fixed views of every area. With `perf=1` it also times them,
+steady to some 0.03 ms, by drawing without presenting: macOS holds a presented window
+to the display's rate whatever vsync says.
+
+Not built yet: the station's clock and departure board are printed, and always say the
+same. The van and the suit change are fades. The rockets on the pads cannot
+be boarded, which is [the first trip](#implementation-order-and-acceptance-tests).
+The lecture hall, the path to the small dome and the people are missing. The assembly
+hall across the bay is an outline, and the island's other three areas are bare country.
+
 ## Stage 1: the lead and the walk
 
 The title's choices sit on a ring. The one in the middle is selected: arrows,
@@ -306,7 +427,7 @@ The keys are the "On foot" group in Settings › Controls.
 | --- | --- |
 | The mode: camera, errands, what a save holds | [expedition.gd](../sim/expedition/expedition.gd) |
 | The place she can stand on, as one list of blocks | [terrace.gd](../sim/expedition/terrace.gd) |
-| The same blocks drawn, with the sky, sea, observatory and tower | [campus.gd](../sim/expedition/campus.gd) |
+| The same blocks drawn, with the sky, observatory and tower | [campus.gd](../sim/expedition/campus.gd) |
 | Her: mesh, wardrobe, rig and motion | [explorer.gd](../sim/character/explorer.gd) |
 | Her seated pose | [sitting.gd](../sim/character/sitting.gd) |
 | Part ids, palettes and shape weights, with a version | [appearance.gd](../sim/character/appearance.gd) |

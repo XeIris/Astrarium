@@ -139,7 +139,7 @@ func hint(lead := "") -> void:
 func refresh() -> void:
 	if expedition == null or not expedition.here(): return
 	locker.visible = expedition.at == Expedition.At.LOCKER
-	if expedition.at in [Expedition.At.LOCKER, Expedition.At.TABLE, Expedition.At.SEAT, Expedition.At.ABOARD]:
+	if expedition.at in [Expedition.At.LOCKER, Expedition.At.TABLE, Expedition.At.SEAT, Expedition.At.ABOARD, Expedition.At.WINDOW, Expedition.At.SCREEN]:
 		hint_box.visible = false
 		_hint_left = 0.0
 	var look := expedition.look
@@ -158,6 +158,7 @@ func sync() -> void:
 	var offer := expedition.offer()
 	var say: String = offer.get("say", "")
 	for more: Array in offer.get("more", []): say += "        %s  %s" % [Hud.binding_label(c.bindings[more[0]]), more[1]]
+	if offer.has("note"): say += "        " + offer.note
 	_read()
 	if say == _shown: return
 	_shown = say

@@ -90,6 +90,12 @@ func stand(at: Vector3, heading: float) -> void:
 	yaw = heading
 	for foot in feet: foot.reset(pos,yaw)
 
+## Go on walking in another place whose floor is the same where she is.
+func move_to(on: Footing) -> void:
+	ground = on
+	brace.ground = on
+	for foot in feet: foot.ground = on
+
 # Slide the whole stance along the deck without a step.
 func shift(by: Vector3) -> void:
 	pos += by

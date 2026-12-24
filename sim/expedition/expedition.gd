@@ -2,8 +2,9 @@ class_name Expedition
 extends RefCounted
 
 # The Expedition: who the explorer is, where she and her craft are, and what she has set
-# down, which is all a save keeps. The spaceport (Campus over Terrace) is drawn in the
-# pipeline's model view with the orrery held still behind it. On the Moon the craft, clock
+# down, which is all a save keeps. The campus (Campus over the Precincts) is drawn in the
+# pipeline's model view with the orrery held still behind it. Its areas are Academic, whose
+# place is "terrace", and Launch; "train" is the maglev between them (Trip). On the Moon the craft, clock
 # and ground are a flight's (Spaceflight), and Moonwalk has her body, the keys and the
 # camera. While the player looks elsewhere the whole of it waits in `held`. Nothing here
 # exists until the title or the mode asks for it.
@@ -11,11 +12,19 @@ extends RefCounted
 signal ready
 
 ## Where the camera is: the title's, coming round behind her, on foot, at the locker,
-## over the planning table, in the shuttle, out on the Moon, or aboard the lander there.
-enum At {TITLE, SWING, FOOT, LOCKER, TABLE, SEAT, OUT, ABOARD}
+## over the planning table, in the shuttle, out on the Moon, aboard the lander there, at a
+## train's window, or at the pads' cameras in launch control.
+enum At {TITLE, SWING, FOOT, LOCKER, TABLE, SEAT, OUT, ABOARD, WINDOW, SCREEN}
 
-const VERSION := 2
+const Trip := preload("res://sim/expedition/trip.gd")
+const Passenger := preload("res://sim/character/passenger.gd")
+const SoftShade := preload("res://sim/expedition/soft_shade.gd")
+const VERSION := 3
 const PLACE := "terrace"
+const LAUNCH := "launch"
+const TRAIN := "train"
+const WINDOW := "train:window"
+const PLACES := [PLACE,LAUNCH,TRAIN,"pad-a","pad-b","pad-c"]
 const MOON := "moon"
 const CRAFT := "shuttle-1"
 const SEAT := "shuttle-1:port"
@@ -43,7 +52,7 @@ const LOCKER_VIEW := {"pitch": .04, "dist": 3.3, "side": -.30, "up": .96, "fov":
 const TABLE_VIEW := {"yaw": 0., "pitch": .98, "dist": 2.05, "side": 0., "up": 0., "fov": 46.}
 const DAY := [Vector3(1.10,.98,.88),Vector3(.80,.82,.98)]
 const SHADE := [Vector3(.82,.86,1.02),Vector3(.70,.75,.95)]
-const ROOM := [Vector3(1.06,.97,.88),Vector3(.86,.82,.84)]
+const ROOM := [Vector3(1.08,.98,.85),Vector3(.80,.75,.70)]
 
 var main
 var active := false
@@ -59,10 +68,19 @@ var loading := false
 var waiting := false
 var waited := 0.
 var campus: Campus = null
-var ground: Terrace = null
+## The place she walks in, and each one built so far.
+var ground: Precinct = null
+var grounds := {}
+## The ride she is on, or null.
+var trip: Trip = null
+## Seen from beside the train instead of from inside it.
+var outside := false
+## Which pad the cameras are on, or the van goes to.
+var sighted := 0
 var she: Explorer = null
 ## The flight suit's helmet: on her hip on the title, then on its case.
 var helmet: Node3D = null
+var shade: SoftShade = null
 var motion: Explorer.Motion = null
 var seat: Explorer.Sitting = null
 var interior := CraftInterior.new()
@@ -88,6 +106,9 @@ var stranded := false
 var veil := 0.
 var fading := 0.
 var after_fade := Callable()
+## Metres from the train when it is seen from outside, and where the pads' cameras are turned.
+var far := 44.
+var aim := Vector2.ZERO
 var _remainder := 0.
 var _idle := 0.
 var _lit := 1.
@@ -108,7 +129,7 @@ func build_ui(hud: Control) -> void:
 	panel.done.connect(func(): leave_view())
 
 func drives_frame() -> bool:
-	return campus!=null or active and place==PLACE
+	return campus!=null or active and place!=MOON
 
 ## Something of it is on screen to be used.
 func here() -> bool:
@@ -135,7 +156,7 @@ func build() -> void:
 	building = true
 	_generation += 1
 	var mine := _generation
-	var kept: Array = await _load(Explorer.files()+PackedStringArray(["sky","sea","deck","grass","table","land"].map(func(n): return "res://shaders/expedition/%s.gdshader"%n)))
+	var kept: Array = await _load(Explorer.files()+Finishes.files()+PackedStringArray(["sky","sea","grass","table","leaf","shade"].map(func(n): return "res://shaders/expedition/%s.gdshader"%n))+PackedStringArray(["res://shaders/flight/decal.gdshader","res://shaders/flight/steam.gdshader"]))
 	await CraftAssets.craft_models_ready(["ranger"])
 	building = false
 	if mine!=_generation:
@@ -143,6 +164,7 @@ func build() -> void:
 		return
 	var vehicle: Dictionary = Vehicles.get_vehicle("ranger")
 	ground = Terrace.new(vehicle.stages[0])
+	grounds = {PLACE: ground}
 	campus = Campus.new(ground)
 	main.pipe.model_root.add_child(campus)
 	campus.park(vehicle)
@@ -151,6 +173,8 @@ func build() -> void:
 	campus.add_child(she)
 	helmet = she.spare_helmet()
 	campus.add_child(helmet)
+	shade = SoftShade.new()
+	campus.add_child(shade)
 	motion = Explorer.Motion.new(0.,ground)
 	seat = Explorer.Sitting.new(vehicle.interior.seat)
 	_reset()
@@ -165,22 +189,38 @@ func _load(files: PackedStringArray) -> Array:
 	var kept := []
 	var headless := DisplayServer.get_name()=="headless"
 	# Godot 4.7 leaks an object for each #include of a shader loaded on a thread, so the
-	# shaders, a few kilobytes of text each, load here, one to a frame.
+	# shaders, a few kilobytes of text each, load here, as many to a frame as it has time for.
 	var threaded := func(path: String) -> bool: return not headless and path.get_extension()!="gdshader"
 	for path in files:
-		if threaded.call(path): ResourceLoader.load_threaded_request(path)
+		if threaded.call(path) and ResourceLoader.load_threaded_request(path)==OK: _asked.append(path)
+	var began := Time.get_ticks_usec()
 	for path in files:
 		if not threaded.call(path):
 			kept.append(load(path))
-			if not headless: await main.get_tree().process_frame
+			if not headless and Time.get_ticks_usec()-began>4000:
+				await main.get_tree().process_frame
+				began = Time.get_ticks_usec()
 			continue
 		while ResourceLoader.load_threaded_get_status(path)==ResourceLoader.THREAD_LOAD_IN_PROGRESS: await main.get_tree().process_frame
+		_asked.erase(path)
 		kept.append(ResourceLoader.load_threaded_get(path))
 	return kept
+
+# Files asked for on other threads and not yet fetched.
+var _asked: Array[String] = []
+
+## At exit: a load that outlives the renderer uses what is already gone.
+func collect() -> void:
+	for path in _asked: ResourceLoader.load_threaded_get(path)
+	_asked.clear()
+	if not CraftAssets.PENDING.is_empty(): CraftAssets.craft_models_ready(CraftAssets.PENDING.keys())
 
 func _reset() -> void:
 	if at==At.SEAT: _unseat()
 	at = At.TITLE
+	trip = null
+	outside = false
+	_go_to(PLACE)
 	motion = Explorer.Motion.new(0.,ground)
 	motion.stand(START,START_YAW)
 	frame_y = motion.pos.y
@@ -197,9 +237,10 @@ func _reset() -> void:
 	_remainder = 0.
 	_lit = 1.
 	_mixed = []
-	ground.door = 0.
+	for gate in ground.gates: gate.open = 0.
 	helmet.transform = _on_case()
 	campus.slide()
+	_doors_of_train()
 
 static func _on_case() -> Transform3D:
 	return Explorer.Motion.Carry.standing(Terrace.CASE,START_YAW-1.35)
@@ -219,7 +260,7 @@ func _frame_view() -> void:
 	main.model_view.root.visible = false
 	cam.environment = campus.env
 	cam.near = .05
-	cam.far = 6000.
+	cam.far = 32000.
 
 ## Free everything. The next build starts from files.
 func close() -> void:
@@ -253,10 +294,14 @@ func _clear_terrace(keep_her := false) -> void:
 	# A new quality setting has already chosen its own.
 	pipe.model_vp.msaa_3d = _saved.msaa if _saved.quality==main.render_quality else pipe.local_vp.msaa_3d
 	pipe.model_root.remove_child(campus)
+	campus.finish()
 	campus.queue_free()
 	campus = null
 	ground = null
+	grounds = {}
+	trip = null
 	helmet = null
+	shade = null
 	motion = null
 	seat = null
 	at = At.TITLE
@@ -416,10 +461,11 @@ func _chart() -> void:
 
 func capture() -> Dictionary:
 	var out := {"version": VERSION, "system": "solar", "body": "Earth", "place": place,
-		"ownEyes": own_eyes, "look": look.duplicate(true), "clock": clock, "craft": [PARKED.duplicate()]}
-	if place==PLACE:
-		out.merge({"at": [motion.pos.x,motion.pos.z], "yaw": motion.yaw, "seat": SEAT if at==At.SEAT else "",
+		"ownEyes": own_eyes, "look": look.duplicate(true), "clock": clock, "craft": [PARKED.duplicate()], "ride": {}}
+	if place!=MOON:
+		out.merge({"at": [motion.pos.x,motion.pos.z], "yaw": motion.yaw, "seat": {At.SEAT: SEAT, At.WINDOW: WINDOW}.get(at,""),
 			"carried": "", "instruments": [], "prints": []})
+		if trip!=null: out.ride = {"to": trip.to, "clock": trip.clock}
 		return out
 	var v: Vessel = main.flight.vessel
 	out.body = "Moon"
@@ -434,23 +480,28 @@ static func lander(s: Dictionary) -> Dictionary:
 		if row.id==LANDER: return row
 	return {}
 
-## A save from before the Moon, in today's form.
+## A save from before the Moon or the train, in today's form.
 static func upgraded(s: Dictionary) -> Dictionary:
 	if s.version==VERSION: return s
 	var out := s.duplicate(true)
-	out.merge({"carried": "", "instruments": [], "prints": []})
+	out.merge({"carried": "", "instruments": [], "prints": [], "ride": {}})
 	out.version = VERSION
 	return out
 
 ## Where she is, for a list of saves.
 static func whereabouts(s: Dictionary) -> String:
 	if s.place==MOON: return "in the lander on the Moon" if s.seat!="" else "out on the Moon"
-	return "in the Survey Shuttle" if s.seat!="" else "on the terrace"
+	if s.place==TRAIN: return "on the train to %s" % Trip.NAMES[s.ride.to]
+	if s.place==LAUNCH: return "at the Launch area"
+	if Crescent.PADS.has(s.place): return "at %s" % Crescent.PADS[s.place].name
+	if s.seat!="": return "in the Survey Shuttle"
+	return "on the terrace" if s.at[1]<Terrace.BACK else "at Academic"
 
 ## Where she is now, or where she waits.
 func standing() -> String:
 	if not held.is_empty(): return whereabouts(held.expedition)
-	return whereabouts({"place": place, "seat": "x" if at in [At.SEAT,At.ABOARD] else ""})
+	if place==MOON: return whereabouts({"place": place, "seat": "x" if at==At.ABOARD else ""})
+	return whereabouts(capture())
 
 ## "" or why it cannot be saved this moment.
 func why_not() -> String:
@@ -466,27 +517,49 @@ static func error(s: Dictionary, bodies := []) -> String:
 	if s.version<1 or s.version>VERSION: return "the expedition is version %d, and this game reads %d." % [s.version,VERSION]
 	var fields := ["version","system","body","place","at","yaw","seat","ownEyes","look","clock","craft"]
 	if s.version>=2: fields.append_array(["carried","instruments","prints"])
+	if s.version>=3: fields.append("ride")
 	for key in s:
 		if key not in fields: return "the expedition has an unknown field \"%s\"." % str(key)
 	for key in fields:
 		if not s.has(key): return "the expedition has no %s." % key
 	s = upgraded(s)
 	var away: bool = s.place==MOON
-	if s.system!="solar" or [s.body,s.place] not in [["Earth",PLACE],["Moon",MOON]]: return "the expedition is at a place this game does not have."
+	if s.system!="solar" or not (s.body=="Moon" if away else s.body=="Earth" and s.place in PLACES): return "the expedition is at a place this game does not have."
 	var p: Variant = s.get("at")
 	if not p is Array or p.size()!=2 or not _number(p[0]) or not _number(p[1]): return "the expedition does not say where she stands."
 	if not _number(s.get("yaw")): return "the expedition does not say which way she faces."
 	if not _number(s.get("clock")) or s.clock<0.: return "the expedition's clock is malformed."
 	if not s.get("ownEyes") is bool: return "the expedition's cabin view is malformed."
-	if s.get("seat") not in ["",LANDER if away else SEAT]: return "she is in a seat this game does not have."
+	if s.get("seat") not in ["",{MOON: LANDER, PLACE: SEAT, TRAIN: WINDOW}.get(s.place,"")]: return "she is in a seat this game does not have."
+	if not s.ride is Dictionary or s.ride.is_empty()==(s.place==TRAIN): return "the expedition's train ride is malformed."
+	if s.place==TRAIN and (s.ride.size()!=2 or s.ride.get("to") not in [PLACE,LAUNCH] or not _number(s.ride.get("clock")) or s.ride.clock<0. or s.ride.clock>Trip.total()):
+		return "the expedition's train ride is malformed."
 	var bad := Appearance.error(s.get("look"))
 	if bad!="": return bad+"."
 	if not s.craft is Array or s.craft.size()!=(2 if away else 1) or s.craft[0]!=PARKED: return "the parked craft are not ones this game knows."
 	bad = Moonwalk.error(s,bodies)
 	if bad!="": return bad+"."
 	if away: return ""
-	if not Terrace.new(Vehicles.get_vehicle("ranger").stages[0]).standable(Vector3(p[0],0.,p[1])): return "she stands inside something."
+	if not _make(s.place).standable(Vector3(p[0],0.,p[1])): return "she stands inside something."
 	return ""
+
+static func _make(id: String) -> Precinct:
+	match id:
+		LAUNCH: return LaunchPark.new()
+		TRAIN: return _car()
+		"pad-a","pad-b","pad-c": return PadDeck.new(id)
+	return Terrace.new(Vehicles.get_vehicle("ranger").stages[0])
+
+# The middle car by itself, under way.
+static func _car() -> Precinct:
+	var out := Coach.new()
+	Carriage.lay(Terrace.Plot.new(out,Crescent.DOCK,1))
+	for gate in out.gates: gate.barred = true
+	out.settle()
+	return out
+
+class Coach extends Precinct:
+	func height(_x: float, _z: float) -> float: return Crescent.LEVEL
 
 static func _number(v: Variant) -> bool:
 	return (v is float or v is int) and is_finite(float(v))
@@ -502,7 +575,17 @@ func restore(s: Dictionary) -> void:
 	frame_y = motion.pos.y
 	own_eyes = s.ownEyes
 	at = At.FOOT
-	if s.seat!="": _seat()
+	if s.place!=PLACE:
+		_build_launch()
+		campus.need(s.place if s.place!=TRAIN else LAUNCH)
+		_go_to(s.place)
+		if s.place==TRAIN: trip = Trip.new(s.ride.to,float(s.ride.clock))
+		motion.move_to(ground)
+		motion.stand(Vector3(float(s.at[0]),0.,float(s.at[1])),float(s.yaw))
+		frame_y = motion.pos.y
+		_ride(0.)
+	if s.seat==SEAT: _seat()
+	elif s.seat==WINDOW: _sit_down()
 	veil = 1.
 	fading = -1.
 	panel.refresh()
@@ -524,14 +607,22 @@ func input(e: InputEvent) -> bool:
 		if controls.matches("foot_view",key):
 			if at==At.SEAT: _face(not own_eyes)
 			elif at==At.TABLE: _fade(func(): _to_moon())
+			elif at==At.SCREEN: sighted = (sighted+1)%Crescent.PADS.size()
+			elif trip!=null: _look_from(not outside)
+			elif near().get("id","")=="van": sighted = (sighted+1)%Crescent.PADS.size()
 			return true
 		if controls.matches("foot_wait",key):
 			if at==At.ABOARD: wait(not waiting)
+			elif trip!=null: _fade(_arrive_by_train)
+			elif in_car() and errand.is_empty():
+				_fade(func():
+					_leave_for(_other())
+					_arrive_by_train())
 			return true
 		if controls.matches("foot_atlas",key):
-			if at in [At.FOOT,At.TABLE,At.OUT,At.ABOARD] and why_not()=="": main.set_app_mode("explore")
+			if at in [At.FOOT,At.TABLE,At.OUT,At.ABOARD,At.WINDOW] and why_not()=="": main.set_app_mode("explore")
 			return true
-		if at in [At.LOCKER,At.TABLE] and [&"foot_forward",&"foot_back",&"foot_left",&"foot_right"].any(func(a): return controls.matches(a,key)):
+		if at in [At.LOCKER,At.TABLE,At.SCREEN] and [&"foot_forward",&"foot_back",&"foot_left",&"foot_right"].any(func(a): return controls.matches(a,key)):
 			leave_view()
 			return false
 	return false
@@ -541,21 +632,35 @@ func drag(dx: float, dy: float) -> void:
 	if at==At.SEAT:
 		seat.look.x = clampf(seat.look.x+dx*.0032,-1.35,1.35)
 		seat.look.y = clampf(seat.look.y-dy*.0032*(-1. if own_eyes else 1.),-.62,.55)
-	elif at==At.FOOT:
+	elif at==At.SCREEN:
+		aim.x = clampf(aim.x-dx*.002,-.9,.9)
+		aim.y = clampf(aim.y+dy*.0006,0.,.35)
+	elif at==At.FOOT or at==At.WINDOW:
 		yaw = wrapf(yaw-dx*.0055,-PI,PI)
-		pitch = clampf(pitch+dy*.0042,-.10,1.15)
+		pitch = clampf(pitch+dy*.0042,-.10 if not outside else -.02,1.15)
 	elif walk!=null: walk.drag(dx,dy)
 
 func wheel(dy: float) -> void:
 	if walk!=null: walk.wheel(dy)
+	elif outside: far = clampf(far*(1.+dy*.0009),16.,90.)
 	elif at==At.FOOT: dist = clampf(dist*(1.+dy*.0009),1.35,6.)
+
+## Inside the car of a train, docked or under way.
+func in_car() -> bool:
+	if campus==null: return false
+	var p := motion.pos-Crescent.DOCK
+	return absf(p.x)<Carriage.WALL and absf(p.z)<Carriage.LONG
+
+# The station at the other end from here.
+func _other() -> String:
+	return LAUNCH if place==PLACE else PLACE
 
 ## The spot she is close enough to use, or {}.
 func near() -> Dictionary:
-	if at!=At.FOOT or not errand.is_empty(): return {}
+	if at!=At.FOOT or not errand.is_empty() or place==TRAIN: return {}
 	var best := {}
 	var least := REACH
-	for spot: Dictionary in SPOTS:
+	for spot: Dictionary in (SPOTS if place==PLACE else ground.spots):
 		var d := Vector2(motion.pos.x-spot.at.x,motion.pos.z-spot.at.z).length()
 		if d<least and absf(motion.pos.y-ground.height(spot.at.x,spot.at.z))<.3:
 			least = d
@@ -567,9 +672,17 @@ func offer() -> Dictionary:
 	if loading: return {"say": "Going down to the Moon", "key": false} if walk==null and place==MOON else {}
 	if fading>0. or not active: return {}
 	match at:
+		At.WINDOW,At.FOOT when outside: return {"say": "Look from inside", "more": [["foot_wait","Skip the ride"]]}
+		At.WINDOW: return {"say": "Stand up", "more": _on_the_way()}
+		At.SCREEN:
+			return {"say": "Step back", "more": [["foot_view","Next pad"]], "note": _pad_name()}
 		At.FOOT:
+			if trip!=null: return {"say": "Sit by the window", "more": _on_the_way()}
+			if in_car(): return {"say": "Leave for %s" % Trip.NAMES[_other()], "more": [["foot_wait","Go straight there"]]}
 			var spot := near()
-			return {} if spot.is_empty() else {"say": spot.say}
+			if spot.is_empty(): return {}
+			if spot.id=="van": return {"say": "Ride out to %s" % _pad_name(), "more": [["foot_view","Another pad"]]}
+			return {"say": "Take off the pressure suit" if spot.id=="suit" and look.parts.outfit=="pressure" else spot.say}
 		At.TABLE: return {"say": "Step back from the table", "more": [["foot_view","Begin at a lander on the Moon"],["foot_atlas","Look at another world"]]}
 		At.SEAT: return {"say": "Leave the shuttle", "more": [["foot_view","See the cabin" if own_eyes else "Look through her eyes"]]}
 		At.ABOARD:
@@ -580,16 +693,28 @@ func offer() -> Dictionary:
 			return {} if now.is_empty() else {"say": now.say, "key": now.id!=""}
 	return {}
 
+func _on_the_way() -> Array:
+	if trip==null: return []
+	return [["foot_view","Look from outside"],["foot_wait","Skip the ride"]]
+
+func _pad_name() -> String:
+	var pad: Dictionary = Crescent.PADS.values()[sighted]
+	return "%s, %s" % [pad.name,str(Vehicles.get_vehicle(pad.vehicle).name).get_slice(" /",0)]
+
 func use() -> void:
 	match at:
 		At.SEAT: _fade(_step_out)
-		At.LOCKER,At.TABLE: leave_view()
+		At.WINDOW,At.FOOT when outside: _look_from(false)
+		At.WINDOW: _fade(_stand_up)
+		At.LOCKER,At.TABLE,At.SCREEN: leave_view()
 		At.OUT:
 			walk.use()
 			low = false
 		At.ABOARD:
 			wait(false)
 			_fade(_climb_down)
+		At.FOOT when trip!=null: _fade(_sit_down)
+		At.FOOT when in_car(): _leave_for(_other())
 		At.FOOT:
 			var spot := near()
 			if spot.is_empty(): return
@@ -598,7 +723,7 @@ func use() -> void:
 	panel.refresh()
 
 func leave_view() -> void:
-	if at not in [At.LOCKER,At.TABLE]: return
+	if at not in [At.LOCKER,At.TABLE,At.SCREEN]: return
 	at = At.FOOT
 	yaw = motion.yaw
 	pitch = WALK.pitch
@@ -615,6 +740,14 @@ func _arrive(id: String) -> void:
 			at = At.TABLE
 			_go(1.1)
 		"shuttle": _fade(_seat)
+		"suit": _fade(_change)
+		"cameras":
+			aim = Vector2.ZERO
+			_fade(func():
+				at = At.SCREEN
+				panel.refresh())
+		"van": _fade(_by_van.bind(Crescent.PADS.keys()[sighted]))
+		"back": _fade(_by_van.bind(LAUNCH))
 	panel.refresh()
 
 func _choose(group: String, id: String) -> void:
@@ -623,6 +756,129 @@ func _choose(group: String, id: String) -> void:
 	if Appearance.error(next)!="" or not she.has_outfit(next.parts.outfit): return
 	look = next
 	she.wear(look)
+	panel.refresh()
+
+# Into the pressure suit with its helmet on, or back into the flight suit.
+func _change() -> void:
+	var next := look.duplicate(true)
+	var on: bool = look.parts.outfit!="pressure" and she.has_outfit("pressure")
+	next.parts.outfit = "pressure" if on else "flight"
+	next.parts.helmet = "on" if on else "off"
+	look = next
+	she.wear(look)
+	panel.refresh()
+
+# To a pad or back, set down beside the van.
+func _by_van(there: String) -> void:
+	campus.need(there)
+	_go_to(there)
+	motion.move_to(ground)
+	for spot: Dictionary in ground.spots:
+		if spot.id in ["van","back"]: motion.stand(spot.at,0. if there!=LAUNCH else PI*.5)
+	yaw = motion.yaw
+	pitch = WALK.pitch if there==LAUNCH else -.10
+	frame_y = motion.pos.y
+	_mixed = []
+	panel.refresh()
+
+# THE TRAIN
+
+# Stand her world on another place's floor. Both stations and the car between them put the
+# car at the same metres, so a rider is not moved.
+func _go_to(id: String) -> void:
+	place = id
+	if not grounds.has(id): grounds[id] = _make(id)
+	ground = grounds[id]
+	if campus!=null and id!=TRAIN: campus.lay(Crescent.frame(id),id)
+
+func _build_launch() -> void:
+	if not grounds.has(LAUNCH): grounds[LAUNCH] = _make(LAUNCH)
+	campus.raise(grounds[LAUNCH])
+
+func _leave_for(there: String) -> void:
+	errand = {}
+	low = false
+	trip = Trip.new(there)
+	var from_ := ground
+	_go_to(TRAIN)
+	# The doors go on from where they stand.
+	var open := _car_doors(from_)
+	for i in 2: _car_doors(ground)[i].open = open[i].open
+	motion.move_to(ground)
+	panel.refresh()
+
+func _arrive_by_train() -> void:
+	# It may have got there while the view was fading.
+	if trip==null: return
+	if at==At.WINDOW: _stand_up()
+	outside = false
+	var there := trip.to
+	trip = null
+	_build_launch()
+	campus.need(LAUNCH)
+	_go_to(there)
+	for gate in ground.gates: gate.open = 0.
+	motion.move_to(ground)
+	campus.slide()
+	campus.train.trail_to(0. if there==PLACE else Crescent.line().length)
+	campus.train.say(Trip.NAMES[there])
+	_doors_of_train()
+	_mixed = []
+	panel.refresh()
+
+static func _car_doors(on: Precinct) -> Array[Precinct.Gate]:
+	return on.gates.filter(func(g: Precinct.Gate): return g.kind=="car")
+
+func _doors_of_train() -> void:
+	campus.train.slide(_car_doors(ground))
+
+# The world goes by: once a frame aboard.
+func _ride(dt: float) -> void:
+	if trip==null: return
+	trip.clock += dt
+	_build_launch()
+	if trip.done():
+		_arrive_by_train()
+		return
+	var s := trip.along()
+	campus.lay(Crescent.line().frame(s),"")
+	campus.train.trail_to(s)
+	campus.train.say(trip.board())
+
+func _sit_down() -> void:
+	if trip==null: return
+	at = At.WINDOW
+	low = false
+	# Facing the way it goes.
+	var back := trip.to==PLACE
+	var spot := Carriage.SEAT*Vector3(1.,1.,-1. if back else 1.)
+	seat = Passenger.new(Transform3D(Basis(Vector3.UP,0. if back else PI),Crescent.DOCK+spot))
+	yaw = -.52 if not back else PI+.52
+	pitch = .06
+	panel.refresh()
+
+func _stand_up() -> void:
+	if at!=At.WINDOW: return
+	at = At.FOOT
+	var back := absf(angle_difference(0.,(seat as Passenger).facing()))<1.
+	motion.stand(Crescent.DOCK+Vector3(-.1,0.,-2.2 if back else 2.2),-PI*.5)
+	yaw = motion.yaw
+	pitch = WALK.pitch
+	frame_y = motion.pos.y
+	seat = Explorer.Sitting.new(campus.vehicle.interior.seat)
+	panel.refresh()
+
+func _look_from(beside: bool) -> void:
+	if trip==null: return
+	outside = beside
+	if beside:
+		yaw = .62 if trip.to==LAUNCH else PI-.62
+		pitch = .10
+		far = 44.
+	else:
+		yaw = motion.yaw
+		pitch = WALK.pitch
+		if at==At.WINDOW: yaw = -.52 if trip.to==LAUNCH else PI+.52
 	panel.refresh()
 
 # THE SHUTTLE
@@ -674,7 +930,9 @@ func frame(dt: float) -> void:
 		_draw_camera(dt)
 		_light(dt)
 		campus.sun.shadow_enabled = main.render_quality!="low"
-		campus.env.ssao_enabled = main.lighting_effects.ao
+		# Without it nothing here stands on the floor, and it costs a third of a millisecond.
+		# The train's models carry theirs, and nothing else is near enough to show any.
+		campus.env.ssao_enabled = main.lighting_effects.ao if main.lighting_quality=="custom" else main.render_quality!="low" and place!="train"
 		# Her line work breaks up without this, and the scene is light enough to afford it.
 		pipe.model_vp.msaa_3d = Viewport.MSAA_2X if main.render_quality=="low" else Viewport.MSAA_4X
 	pipe.set_mode(RenderPipeline.Mode.MODEL)
@@ -695,22 +953,23 @@ func _veil(dt: float) -> void:
 
 ## Her and the doors, in fixed ticks however long the frame was.
 func advance(dt: float) -> void:
+	campus.eye = main.pipe.model_cam.position if at==At.SCREEN else Vector3.ZERO
 	if active: clock += dt
+	_ride(dt)
+	campus.attend()
 	_remainder += minf(dt,.12)
 	while _remainder>=TICK:
 		_remainder -= TICK
-		if at==At.SEAT: seat.advance(TICK)
+		if at in [At.SEAT,At.WINDOW]: seat.advance(TICK)
 		else: _tick()
-	var middle := Vector2(motion.pos.x,motion.pos.z-Terrace.FRONT)
-	var open := 1. if at!=At.SEAT and absf(middle.x)<2.2 and absf(middle.y)<2.9 else 0.
-	var was := ground.door
-	ground.door = move_toward(ground.door,open,dt*2.4)
-	if ground.door!=was: campus.slide()
-	if at==At.SEAT: she.sit(seat)
+	if ground.attend(motion.pos if at!=At.SEAT else Vector3.INF,dt):
+		campus.slide()
+		_doors_of_train()
+	if at in [At.SEAT,At.WINDOW]: she.sit(seat)
 	else: she.sample(motion)
 	if motion.carry!=null: helmet.transform = motion.carry.at
 	# In the pressure suit she has a helmet of her own.
-	helmet.visible = look.parts.outfit!="pressure"
+	helmet.visible = look.parts.outfit!="pressure" and place==PLACE
 
 func _tick() -> void:
 	var wish := Vector3.ZERO
@@ -725,7 +984,7 @@ func _tick() -> void:
 				motion.stand(errand.at,errand.yaw)
 			_arrive(errand.id)
 			return
-	elif at in [At.FOOT,At.SWING] and at_will():
+	elif at in [At.FOOT,At.SWING] and at_will() and not outside:
 		wish = steer(main,yaw)
 		pace = Explorer.Motion.RUN if main.controls.held("foot_run",main.keys) else Explorer.Motion.BRISK
 	motion.advance(TICK,wish,pace,low,false,false)
@@ -797,6 +1056,9 @@ func _draw_camera(dt: float) -> void:
 	if at==At.SEAT:
 		_cabin_camera(cam)
 		return
+	if outside or at in [At.WINDOW,At.SCREEN]:
+		_long_camera(cam)
+		return
 	# With no hand on the camera it drifts round behind her as she goes.
 	_idle += dt
 	if at==At.FOOT and _idle>1.4 and motion.speed>.4:
@@ -823,6 +1085,7 @@ func _draw_camera(dt: float) -> void:
 		# Measured from her own chest, which is never inside a wall.
 		var chest := body_at()+Vector3.UP*WALK.up
 		eye = chest.lerp(eye,maxf(ground.sight(chest,eye),.05))
+		if in_car(): eye = _in_car(chest,eye)
 		var floor_y := ground.height(eye.x,eye.z)+.14
 		eye.y = maxf(eye.y,floor_y)
 	cam.position = eye
@@ -831,6 +1094,44 @@ func _draw_camera(dt: float) -> void:
 	cam.fov = view.fov
 	cam.near = .05
 	she.visible = eye.distance_to(body_at()+Vector3.UP*WALK.up)>.42
+
+# Keep the camera out of the car's walls, its door recesses and its windows.
+static func _in_car(from_: Vector3, eye: Vector3) -> Vector3:
+	var room_ := AABB(Crescent.DOCK+Vector3(-1.42,.1,-Carriage.LONG+.4),Vector3(2.84,2.18,2.*Carriage.LONG-.8))
+	if room_.has_point(eye) or not room_.has_point(from_): return eye
+	var hit: Variant = room_.intersects_segment(eye,from_)
+	return eye if hit==null else hit
+
+# From beside the train, across the aisle from her window seat, or from a pad's camera.
+func _long_camera(cam: Camera3D) -> void:
+	var up := Vector3.UP
+	she.visible = true
+	cam.near = .05
+	if at==At.SCREEN:
+		# From across the pad's own ground, on the side the sun lights.
+		var id: String = Crescent.PADS.keys()[sighted]
+		var stand: Transform3D = Crescent.frame(LAUNCH).affine_inverse()*Crescent.frame(id)
+		var tall: float = {"pad-a": 125., "pad-b": 84., "pad-c": 146.}[id]
+		var from_ := Basis(Vector3.UP,.62+.12*sin(clock*.05)+aim.x)*Vector3(campus.sun_way.x,0.,campus.sun_way.z).normalized()
+		cam.position = stand.origin+from_*tall*2.5+Vector3.UP*(9.+aim.y*200.)
+		cam.look_at(stand.origin+Vector3.UP*tall*.50)
+		cam.fov = 32.
+		she.visible = false
+	elif outside:
+		var way := Basis(Vector3.UP,yaw)*Basis(Vector3.RIGHT,pitch)
+		var c := Crescent.DOCK+Vector3(0.,1.4,0.)
+		# The horizon stays level while the train leans.
+		up = campus.island.transform.basis.y
+		cam.position = c-way.z*far
+		cam.position += up*maxf(0.,campus.land_under(cam.position)+1.2-cam.position.dot(up))
+		cam.look_at(c,up)
+		cam.fov = 46.
+	else:
+		var hips: Vector3 = seat.frame*Vector3(0.,.98,.10)
+		var way := Basis(Vector3.UP,yaw)*Basis(Vector3.RIGHT,pitch)
+		cam.position = _in_car(hips,hips-way.z*2.35)
+		cam.look_at(hips+Vector3(-.10,.02,0.))
+		cam.fov = 50.
 
 func _cabin_camera(cam: Camera3D) -> void:
 	var cabin: Node3D = campus.cabin()
@@ -850,16 +1151,18 @@ func _cabin_camera(cam: Camera3D) -> void:
 func _light(dt: float) -> void:
 	var key: Vector3
 	var fill: Vector3
-	var way := Campus.SUN.normalized()
+	var way := campus.sun_way
+	shade.visible = false
 	if at==At.SEAT:
 		key = Vector3(1.0,.95,.90)
 		fill = Vector3(.78,.80,.92)
 		way = (Vector3(-.35,.55,-.75)).normalized()
 	else:
-		var chest := motion.pos+Vector3.UP*1.2
+		var chest: Vector3 = motion.pos+Vector3.UP*1.2 if at!=At.WINDOW else seat.frame*Vector3(0.,1.1,0.)
 		var want := 1. if ground.sight(chest,chest+way*40.)>=1. else 0.
 		_lit = want if _mixed.is_empty() else lerpf(_lit,want,1.-exp(-dt*7.))
-		var inside := smoothstep(Terrace.FRONT-.6,Terrace.FRONT+1.2,motion.pos.z) if absf(motion.pos.x)<Terrace.PORCH else 0.
+		var inside := ground.indoors(motion.pos)
+		shade.follow(motion,ground,maxf(inside,.55)*(1.-.75*_lit) if at!=At.WINDOW else 0.)
 		key = SHADE[0].lerp(ROOM[0],inside).lerp(DAY[0],_lit)
 		fill = SHADE[1].lerp(ROOM[1],inside).lerp(DAY[1],_lit)
 		way = way.slerp(Vector3(-.15,.80,-.58).normalized(),inside*(1.-_lit))

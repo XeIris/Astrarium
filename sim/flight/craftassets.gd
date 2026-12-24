@@ -274,6 +274,10 @@ static func has_model(id: String) -> bool:
 static func is_pending(id: String) -> bool:
 	return PENDING.has(id)
 
+## Whether craft_models_ready() would return without waiting for `id` to load.
+static func arrived(id: String) -> bool:
+	return not PENDING.has(id) or ResourceLoader.load_threaded_get_status(PENDING[id]) != ResourceLoader.THREAD_LOAD_IN_PROGRESS
+
 ## Settle the models for these ids (all if none), blocking until each has loaded or
 ## fallen back. Call before building, or audit() measures the fallback.
 static func craft_models_ready(ids: Array = []) -> void:

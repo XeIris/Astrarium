@@ -31,7 +31,7 @@ const GROUPS := [
 		["mouse_aim", "Show the cursor / point with the mouse"]]],
 	["On foot", [["foot_forward", "Walk forward"], ["foot_back", "Walk back"], ["foot_left", "Walk left"],
 		["foot_right", "Walk right"], ["foot_run", "Run"], ["foot_crouch", "Crouch"],
-		["foot_use", "Use / board / leave"], ["foot_view", "Change the cabin view"], ["foot_wait", "Let time pass aboard"],
+		["foot_use", "Use / board / leave"], ["foot_view", "Change the view"], ["foot_wait", "Let time pass, or skip a ride"],
 		["foot_atlas", "Look at another world"]]],
 	["Observatory", [["site_previous", "Previous site"], ["site_next", "Next site"],
 		["site_observe", "Observe from this site"]]],

@@ -1181,7 +1181,9 @@ func _exit_tree() -> void:
 	# A frame on a worker reads the stage's statics; nothing may go while it runs.
 	if observatory != null: observatory.desk.finish()
 	if events != null: events.dispose()
-	if expedition != null: expedition.close()
+	if expedition != null:
+		expedition.close()
+		expedition.collect()
 	if galaxy != null: galaxy.leave()
 	if flight != null: flight.release()
 	if model_view != null: model_view.dispose()
