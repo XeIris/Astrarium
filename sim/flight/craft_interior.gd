@@ -27,7 +27,7 @@ func set_enabled(enabled: bool, craft, vehicle: Dictionary) -> void:
 		if scene is PackedScene:
 			group = scene.instantiate()
 			authored = true
-	if group == null: group = RangerCraft.cabin(st.spec) if st.spec.get("look", {}).get("ranger", false) else _fallback(st.spec)
+	if group == null: group = RangerCraft.cabin(st.spec, spec) if st.spec.get("look", {}).get("ranger", false) else _fallback(st.spec)
 	group.name = "FlightInterior"
 	CraftAssets._prepare(group)
 	_prepare(group)

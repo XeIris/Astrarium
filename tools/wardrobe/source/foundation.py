@@ -522,7 +522,7 @@ def build():
     uv[:,1] = 1.-uv[:,1]
     mapping.uv.foreach_set('vector',uv[index].astype(np.float32).ravel())
     print('Standing fit',len(light),'vertices',sum(len(f)-2 for f in cells),'triangles')
-    export_figure(obj,figure,Path(__file__).resolve().parents[1]/'foundation.glb')
+    export_figure(obj,figure,Path(__file__).resolve().parents[3]/'assets/character/foundation.glb')
 
 
 if __name__=='__main__':

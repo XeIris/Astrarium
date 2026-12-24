@@ -127,4 +127,4 @@ def build(folder):
 
 
 if __name__=='__main__':
-    build(Path(__file__).resolve().parents[1])
+    build(Path(__file__).resolve().parents[3]/'assets/character')

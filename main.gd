@@ -32,6 +32,7 @@ var painter = null                # Painter
 var observer = null               # SurfaceObserver
 var observatory: Observatory = null
 var events: CosmicEvents = null
+var expedition: Expedition = null
 var showcase: Showcase = null
 var galaxy: GalaxyScene = null
 var sky_pass = null               # SkyPass
@@ -177,6 +178,7 @@ func _ready() -> void:
 	sky_pass = SkyView.create_sky_pass()
 	observatory = Observatory.new(self)
 	events = CosmicEvents.new(self)
+	expedition = Expedition.new(self)
 	showcase = Showcase.new(self)
 	galaxy = GalaxyScene.new(self)
 	# Under the HUD, over the frame: the overlay is drawn in screen space.
@@ -234,6 +236,7 @@ func _ready() -> void:
 	explore_map.explore.connect(enter_world)
 	explore_map.back.connect(quit_to_start)
 	events.build_ui(hud)
+	expedition.build_ui(hud)
 	# Last, so it is over Settings, which it is opened from.
 	saves_ui = SaveBrowser.new()
 	saves_ui.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -292,7 +295,7 @@ func _ready() -> void:
 		if _cmd.title != "0": title_reel.begin(String(_cmd.title))
 		else: hud.set_title_veil(0.0)
 	elif _cmd.has("preset") or _cmd.has("mode") or _cmd.has("out") or _cmd.has("eval"):
-		var k: String = _cmd.get("preset", "solar" if _cmd.get("mode", "") in ["flight", "observatory", "showcase", "explore", "events"] else "sandbox")
+		var k: String = _cmd.get("preset", "solar" if _cmd.get("mode", "") in ["flight", "observatory", "showcase", "explore", "events", "expedition"] else "sandbox")
 		load_preset(k if Presets.PRESETS.has(k) or GalaxyScene.has_preset(k) else "sandbox")
 		if _cmd.has("craft"): last_craft = String(_cmd.craft)
 		_start(String(_cmd.get("mode", "sandbox")), true)
@@ -1163,7 +1166,7 @@ func _view_size() -> Vector2:
 	return Vector2(pipe.view_size)
 
 func handle_pick(pos: Vector2) -> void:
-	if state.cam_mode == "flight" or galaxy.active or events.drives_frame(): return
+	if state.cam_mode == "flight" or galaxy.active or events.drives_frame() or expedition.drives_frame(): return
 	# At a vehicle's controls a click is the vehicle's, not a pick.
 	var tr := showcase.traverse()
 	if tr != null and tr.driving: return
@@ -1178,6 +1181,7 @@ func _exit_tree() -> void:
 	# A frame on a worker reads the stage's statics; nothing may go while it runs.
 	if observatory != null: observatory.desk.finish()
 	if events != null: events.dispose()
+	if expedition != null: expedition.close()
 	if galaxy != null: galaxy.leave()
 	if flight != null: flight.release()
 	if model_view != null: model_view.dispose()
@@ -1209,6 +1213,10 @@ func _unhandled_input(e: InputEvent) -> void:
 		if events.input(e):
 			get_viewport().set_input_as_handled()
 			return
+	if expedition != null and expedition.active and e is InputEventKey and (e as InputEventKey).pressed:
+		if expedition.input(e):
+			get_viewport().set_input_as_handled()
+			return
 	# Pointing a rotorcraft: the captured mouse's own motion is the aim.
 	if e is InputEventMouseMotion and showcase.aiming():
 		showcase.traverse().aim((e as InputEventMouseMotion).relative)
@@ -1225,7 +1233,7 @@ func _unhandled_input(e: InputEvent) -> void:
 				# Only interactions that began on the canvas are picks.
 				var was := dragging
 				dragging = false
-				if was and not drag_moved and not model_open: handle_pick(mb.position)
+				if was and not drag_moved and not model_open and not expedition.active: handle_pick(mb.position)
 		elif mb.pressed and (mb.button_index == MOUSE_BUTTON_WHEEL_UP or mb.button_index == MOUSE_BUTTON_WHEEL_DOWN):
 			# A wheel notch is ~100 deltaY in a browser.
 			var dy := -100.0 * mb.factor if mb.button_index == MOUSE_BUTTON_WHEEL_UP else 100.0 * mb.factor
@@ -1242,6 +1250,8 @@ func _unhandled_input(e: InputEvent) -> void:
 			model_view.drag(dx, dy)
 		elif events != null and events.drives_frame():
 			events.view.drag(dx, dy)
+		elif expedition != null and expedition.active:
+			expedition.drag(dx, dy)
 		elif state.cam_mode == "flight":
 			flight.drag(dx, dy)
 		elif state.cam_mode == "orbit":
@@ -1348,6 +1358,7 @@ func _wheel(delta_y: float) -> void:
 	# The zoom floor only has to stay clear of float32 denormals.
 	if model_open: model_view.wheel(delta_y)
 	elif events != null and events.drives_frame(): events.view.wheel(delta_y)
+	elif expedition != null and expedition.active: expedition.wheel(delta_y)
 	elif state.cam_mode == "flight": flight.wheel(delta_y)
 	elif state.cam_mode == "orbit":
 		var before := cam.radius
@@ -1374,6 +1385,8 @@ func _key(e: InputEventKey) -> void:
 		return
 	keys[code] = true
 	if e.echo: return
+	# The orrery's keys would move a stage nobody is looking at.
+	if expedition.active and not (controls.matches("pause", e) or controls.matches("hide_hud", e)): return
 	# Flight takes the keys it needs first; everything it does not claim falls
 	# through to the orrery's own bindings.
 	if state.cam_mode == "flight":
@@ -1912,12 +1925,13 @@ func set_app_mode(mode: String, opts: Dictionary = {}) -> void:
 	_sync_showcase_open()
 	if mode != "learn" and lessons: lessons.close()
 	if events.active: events.leave()
+	if mode != "expedition" and expedition.active: expedition.close()
 	if mode != "observatory" and observatory.active:
 		observatory.leave()
 		if state.cam_mode == "surface": set_cam_mode("orbit")
 	if mode != "showcase" and showcase.active: showcase.leave()
 	# Flight, the Observatory and the showcase need the orrery's Solar System.
-	if mode in ["flight", "observatory", "showcase", "explore", "events"] and galaxy.active: leave_galaxy()
+	if mode in ["flight", "observatory", "showcase", "explore", "events", "expedition"] and galaxy.active: leave_galaxy()
 	if mode == "observatory":
 		close_model_viewer()
 		if flight.active: end_flight()
@@ -1931,6 +1945,13 @@ func set_app_mode(mode: String, opts: Dictionary = {}) -> void:
 		for id in ["scenarioPanel", "controlPanel", "xsecPanel"]: set_panel_open(id, false)
 		xsec_open = false
 		events.enter(_events_cli() if opts.get("direct", false) else {})
+	elif mode == "expedition":
+		close_model_viewer()
+		if flight.active: end_flight()
+		for id in ["scenarioPanel", "controlPanel", "xsecPanel"]: set_panel_open(id, false)
+		xsec_open = false
+		if state.preset_key != "solar" and not opts.has("saved"): load_preset("solar")
+		expedition.enter(opts.get("saved", {}))
 	elif mode == "showcase":
 		close_model_viewer()
 		if flight.active: end_flight()
@@ -1981,11 +2002,13 @@ func set_app_mode(mode: String, opts: Dictionary = {}) -> void:
 
 ## `direct`: straight onto the pad with last_craft, past the hangar (command-line runs).
 func _start(m: String, direct := false) -> void:
+	# The title's terrace is the Expedition's own: the camera walks on from it.
+	var held := m == "expedition" and expedition.on_title()
 	if at_start and title_reel.running:
-		title_reel.stop()
-		reset_stage()
+		title_reel.stop(held)
+		if not held: reset_stage()
 	if at_start and state.preset == null and not galaxy.active:
-		load_preset("solar" if m in ["flight", "observatory", "explore", "events"] else "sandbox")
+		load_preset("solar" if m in ["flight", "observatory", "explore", "events", "expedition"] else "sandbox")
 	at_start = false
 	hud.dismiss_start()
 	hud.set_hud_hidden(false)
@@ -1995,6 +2018,7 @@ func _start(m: String, direct := false) -> void:
 
 func quit_to_start() -> void:
 	if events.active: events.leave()
+	expedition.close()
 	if observatory.active: observatory.leave()
 	if showcase.active: showcase.leave()
 	close_explore_map()
@@ -2014,6 +2038,7 @@ func reset_stage() -> void:
 	Mission.invalidate_transfers()
 	_invalidate_hangar_cache()
 	close_hangar()
+	expedition.close()
 	if showcase.active: showcase.leave()
 	if galaxy.active: leave_galaxy()
 	close_map()
@@ -2153,6 +2178,10 @@ func restore_save(kind: String, st: Dictionary) -> String:
 		sync_warp_label()
 	elif kind == "planetary":
 		SaveGame.restore_explore(self, st.explore)
+	elif kind == "expedition":
+		set_app_mode("expedition", {"saved": st.expedition})
+		# Its place loads in the background.
+		while expedition.active and expedition.campus == null: await get_tree().process_frame
 	hud.layout_left_column()
 	return ""
 
@@ -2193,6 +2222,7 @@ func _sync_saves_page() -> void:
 		var what := ""
 		if kind == "spaceflight" and flight.active and flight.vessel != null: what = flight.vessel.vehicle.name
 		elif kind == "planetary" and showcase.body != null: what = showcase.body.name
+		elif kind == "expedition": what = "the terrace"
 		elif state.preset is Dictionary: what = str(state.preset.get("name", ""))
 		text = "%s%s%s" % [SaveStore.KINDS[kind], (" · " + what) if what != "" else "", (". " + why) if why != "" else ""]
 	hud.set_prose("savesNow", text)
@@ -2515,6 +2545,9 @@ func _bind_hud() -> void:
 	controls.persistence_failed.connect(func(message: String): toast(message, 6000))
 	hud.start_chosen.connect(_start)
 	hud.load_chosen.connect(func(kind: String): open_save_browser(kind, "load"))
+	hud.resume_chosen.connect(func(kind: String):
+		var slot := SaveStore.latest(kind)
+		if slot >= 0: load_game(kind, slot))
 	hud.saves_action.connect(_on_saves_action)
 	hud.quit_to_start.connect(request_quit_to_start)
 	hud.quit_app.connect(request_quit_app)
@@ -3939,6 +3972,10 @@ func animate(dt: float) -> void:
 	if events.drives_frame():
 		# An event's own scene, in place of the orrery's.
 		events.frame(dt)
+		return
+	if expedition.drives_frame():
+		expedition.frame(dt)
+		update_hud(dt)
 		return
 
 	var sim_stepped := 0.0

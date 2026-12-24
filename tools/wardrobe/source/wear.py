@@ -28,7 +28,7 @@ DEPTH = {"Knee":.7,"Elbow":1.,"Hip":0.}
 
 
 def skeleton(knee,hip,ankle,toe,elbow,forward,out,twist,lean):
-    """Matrices from the bind pose, the way tools/field/rig.gd places them."""
+    """Matrices from the bind pose, the way sim/character/rig.gd places them."""
     X,Y,Z = (1,0,0),(0,1,0),(0,0,1)
     turn = lambda angle,axis: Matrix.Rotation(angle,3,axis)
     pose = {}

@@ -62,7 +62,15 @@ def normals(points,tris):
     n = np.cross(p[:,1]-p[:,0],p[:,2]-p[:,0])
     out = np.zeros_like(points)
     for k in range(3): np.add.at(out,tris[:,k],n)
-    return unit(out)
+    out = unit(out)
+    # The middle of a stud is a ring of coincident points, some with no face of any area.
+    # A normal of no length leaves the exporter to invent one.
+    blank = np.linalg.norm(out,axis=1)<.5
+    if blank.any():
+        near = np.zeros_like(points)
+        for k in range(3): np.add.at(near,tris[:,k],out[tris].sum(1))
+        out[blank] = unit(near[blank])
+    return out
 
 
 def unit(v):

@@ -1,4 +1,4 @@
-"""Skin the cut pieces of the two Terrace outfits on the barefoot rig."""
+"""Skin the cut pieces of the Terrace outfits on the barefoot rig."""
 from pathlib import Path
 
 import bpy
@@ -62,7 +62,8 @@ def bump(x,a,w):
 
 
 # Fold strength of each outfit, and trim too rigid to follow a fold.
-WEIGHT = {"Flight":{"leg":1.15,"sleeve":1.1,"jacket":1.15},"Base":{"leg":.80,"sleeve":.82,"jacket":.55}}
+WEIGHT = {"Flight":{"leg":1.15,"sleeve":1.1,"jacket":1.15},"Base":{"leg":.80,"sleeve":.82,"jacket":.55},
+          "Pressure":{"leg":.85,"sleeve":.85,"jacket":.40}}
 RIGID = ("Alloy","Brass","Glass","Light","Hide","Bound","Tape")
 ZONES = {"collar":1,"leg":2,"sleeve":4}
 
@@ -78,7 +79,7 @@ def outside(raw,region,centre):
 
 def hang(data,pattern,centre):
     """Lay the still folds on the graded cloth and mark what can swing."""
-    flight = pattern.name=="Flight"
+    loose = pattern.name!="Base"
     raw = np.array(data["raw"],dtype=float)
     data["raw"] = raw
     data["flat"],data["drape"] = data["graded"].copy(),np.zeros((len(raw),2))
@@ -94,7 +95,7 @@ def hang(data,pattern,centre):
             data["graded"][start:end] += outside(at,region,lambda h: centre(region,h))*lift[:,None]*.001
         side = 1 if own[:,0].mean()<0 else 0
         zone = ZONES.get(region,0)+(side if region in ("leg","sleeve") else 0)
-        swing = folds.loose(at,region,flight)
+        swing = folds.loose(at,region,loose)
         if stiff: swing = np.maximum(swing,.35)
         data["drape"][start:end] = np.column_stack((np.full(len(own),zone),swing))
 
@@ -102,7 +103,7 @@ def hang(data,pattern,centre):
 def skin():
     """The finished figure and its weights, as a surface to borrow from."""
     known = set(bpy.data.objects)
-    bpy.ops.import_scene.gltf(filepath=str(Path(__file__).resolve().parents[1]/"foundation.glb"))
+    bpy.ops.import_scene.gltf(filepath=str(Path(__file__).resolve().parents[3]/"assets/character/foundation.glb"))
     new = [o for o in bpy.data.objects if o not in known]
     body = max((o for o in new if o.type=="MESH"),key=lambda o: len(o.data.vertices))
     mesh = body.data
@@ -390,20 +391,52 @@ def wear(low):
             start += n
 
 
-def tailor(pattern,centre):
-    """Everything a mesh needs, per cloth, as arrays. Also writes the fold maps."""
+def settle(low):
+    """Give the sides of trim near a crease the direction of the cloth they sit on.
+
+    swing.gdshaderinc presses a crease in along the normals. Left alone, that swells
+    a round cord into a ball and splays the sides of a buckle.
+    """
+    for cloth in low.values():
+        for values in cloth.parts:
+            zone = int(np.rint(values["drape"][0,0]))
+            if zone<2 or values["ground"]: continue
+            crease,names = (.508,("Hip","Knee","Foot")) if zone<4 else (1.1,("Shoulder","Elbow","Hand"))
+            joints = np.array([BONES[n+(".L" if zone%2==0 else ".R")][1] for n in names])[::-1]
+            p = values["graded"]
+            axis = np.column_stack([np.interp(p[:,1],joints[:,1],joints[:,k]) for k in range(3)])
+            out = topo.unit((p-axis)*[1.,0.,1.])
+            at = values["bind"]
+            inner = smooth(-.015,.035,.5-at[:,2]) if zone<4 else smooth(-.010,.030,at[:,2]-.5)
+            turned = np.minimum(1.,4*inner*(1-smooth(.12,.22,abs(2*at[:,0]-crease))))
+            # A wide panel keeps its folds: turn only its rolled edge.
+            if values["wide"]: turned *= smooth(.88,.62,(values["normal"]*out).sum(1))
+            values["normal"] = topo.unit(values["normal"]*(1-turned)[:,None]+out*turned[:,None])
+
+
+def tailor(pattern,centre,rigid=None):
+    """Everything a mesh needs, per cloth, as arrays. Also writes the fold maps.
+
+    rigid(flat) adds parts that are not cut from cloth.
+    """
     cut = draft(pattern,centre)
     atlas = topo.Atlas(1024,.62)
     low = simplify(cut,atlas,pattern,centre)
     wear(low)
-    folder = Path(__file__).resolve().parents[1]
+    settle(low)
+    folder = Path(__file__).resolve().parents[3]/"assets/character"
     atlas.save(folder/("folds_%s.png"%pattern.name.lower()),atlas.pixels)
     atlas.save(folder/("flex_%s.png"%pattern.name.lower()),atlas.flex)
     out = {}
     for cloth,data in low.items():
-        used,tris = np.unique(data.tris[0],return_inverse=True)
+        # A stud closes to a point. Its faces of no area would leave Blender without a
+        # frame to store the normals there in, and it writes arbitrary ones.
+        p = data.value("graded")[data.tris[0]]
+        area = np.linalg.norm(np.cross(p[:,1]-p[:,0],p[:,2]-p[:,0]),axis=1)
+        used,tris = np.unique(data.tris[0][area>1e-10],return_inverse=True)
         out[cloth] = {k:data.value(k)[used] for k in KEYS+("fold",)}
         out[cloth]["tris"] = tris.reshape(-1,3)
+    if rigid: out.update(rigid(atlas.flat()))
     return out
 
 

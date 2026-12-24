@@ -2,8 +2,8 @@ extends RefCounted
 
 # The studio's walk and reach, posed by the field course's rig. The walk
 # runs the field controller on a treadmill, so there is one gait to tune.
-const Motion := preload("res://tools/field/motion.gd")
-const Rig := preload("res://tools/field/rig.gd")
+const Motion := preload("res://sim/character/motion.gd")
+const Rig := preload("res://sim/character/rig.gd")
 # Fine enough that the floor under a planted heel stays within a millimetre.
 const TICKS := 480
 const LENGTH := {&"Walk":2.*Motion.WALK_PERIOD, &"Reach":6.}

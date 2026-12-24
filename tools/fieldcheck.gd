@@ -2,8 +2,8 @@ extends SceneTree
 
 const LAB := preload("res://tools/field_lab.tscn")
 const Ground := preload("res://tools/field/ground.gd")
-const Motion := preload("res://tools/field/motion.gd")
-const Rig := preload("res://tools/field/rig.gd")
+const Motion := preload("res://sim/character/motion.gd")
+const Rig := preload("res://sim/character/rig.gd")
 
 var checks := 0
 var failures := 0
@@ -64,7 +64,7 @@ func contacts(rig: Rig, m: Motion, samples: Array) -> void:
 			var point := Vector3.ZERO
 			for entry: Array in row:
 				point += (transforms[entry[0]]*entry[1])*entry[2]
-			var gap := point.y-Ground.height(point.x,point.z)
+			var gap := point.y-Ground.surface(point.x,point.z)
 			if m.on_ladder():
 				for j in range(1,Ground.STEPS):
 					var at := Ground.rung(j,0.)
@@ -207,7 +207,7 @@ func reversals(lab) -> void:
 	# between contacts. Either foot must be able to take the load.
 	for reverse in [false,true]:
 		for frame in range(157,228,2):
-			var m := Motion.new()
+			var m := Motion.new(0.,Ground.new())
 			for i in frame:
 				m.advance(lab.STEP,Vector3.BACK,Motion.SPRINT,false,false,false)
 			rig.apply(m)
@@ -250,7 +250,7 @@ func cuts(lab) -> void:
 	var finished := 0
 	for direction: Vector3 in [Vector3.RIGHT,Vector3.LEFT,Vector3.FORWARD]:
 		for frame in range(157,228,6):
-			var m := Motion.new()
+			var m := Motion.new(0.,Ground.new())
 			for i in frame:
 				m.advance(lab.STEP,Vector3.BACK,Motion.SPRINT,false,false,false)
 			var clean := false
@@ -353,7 +353,7 @@ func free_arms(lab) -> void:
 	# at the side boundary after a hard cut.
 	for frame in range(157,228,6):
 		for jump in [true,false]:
-			var m := Motion.new()
+			var m := Motion.new(0.,Ground.new())
 			for i in frame: m.advance(lab.STEP,Vector3.BACK,Motion.SPRINT,false,false,false)
 			var previous := {}
 			for i in 200:
@@ -400,7 +400,7 @@ func clothing(lab) -> void:
 				for t in [.35,.7,1.]:
 					# A little under the sleeve's radius, which leaves the cloth 5 mm to give.
 					deep = maxf(deep,Rig.Clearance.trunk(rig.pose.Pelvis,rig.pose.Chest,elbow.lerp(wrist,t),.030).length())
-	var m := Motion.new()
+	var m := Motion.new(0.,Ground.new())
 	for i in 90: m.advance(lab.STEP,Vector3.BACK,Motion.SPRINT,false,false,false)
 	for i in 400:
 		m.advance(lab.STEP,Vector3.ZERO,0.,false,false,false)
@@ -601,7 +601,7 @@ func hands(lab) -> void:
 func gait(lab) -> void:
 	var rig: Rig = lab.actor.rig
 	for pace: float in [Motion.WALK,Motion.SPRINT]:
-		var m := Motion.new()
+		var m := Motion.new(0.,Ground.new())
 		for i in 360: m.advance(lab.STEP,Vector3.BACK if m.pos.z<30. else Vector3.ZERO,pace,false,false,false)
 		var knee := Vector2(INF,-INF)
 		var stance := INF
@@ -649,7 +649,7 @@ func flow(lab) -> void:
 	var rig: Rig = lab.actor.rig
 	const TICK := 1./480.
 	for pace: float in [.7,Motion.WALK,1.7,3.05,Motion.SPRINT]:
-		var m := Motion.new()
+		var m := Motion.new(0.,Ground.new())
 		for i in 480*4:
 			m.advance(TICK,Vector3.BACK,pace,false,false,false)
 			if m.pos.z>12.: m.shift(Vector3.BACK*(-3.-m.pos.z))

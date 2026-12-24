@@ -1,4 +1,4 @@
-"""Build the two full-length fits for the Terrace wardrobe lab in Blender."""
+"""Build the explorer's full-length outfits in Blender."""
 import pickle
 import subprocess
 import sys
@@ -13,6 +13,8 @@ sys.path.insert(0,str(Path(__file__).parent))
 from cut import Pattern, SIDES, TAU, bell, ease, export, fit_arm, mix, round_power, spline
 from extremities import boot
 from hands import hand
+from helmet import helmet
+import pressure
 from rig import skeleton
 from tailoring import sew, tailor
 
@@ -93,41 +95,47 @@ def badge(p,surface):
         p.stud("Light",surface,x,y,r,3.6)
 
 
+def bodice(s,flight):
+    """The torso's surface by angle and height, and by distance across the front."""
+    power = .83
+    def chest(a,h,d=0):
+        w,front,back = spline(JACKET,h)
+        side = sin(a)
+        c = cos(a)
+        if not flight:
+            ease_at_hip = 1.-ease(1054,1150,h)
+            w += 14*ease_at_hip
+            front += 20*ease_at_hip
+            back += 29*ease_at_hip
+        r = d
+        x = (w+r)*round_power(side,power)
+        if c>0:
+            depth = (r+front)*round_power(c,power)
+            depth += chest_relief(x,h,flight)*ease(0,.46,c)
+        else:
+            blade = 7*bell((h-1330)/80)*bell((a-2.45)/.42)
+            depth = (r+back+blade)*round_power(c,power)
+        return s*x,h,depth
+    def across(x,h,d=0,back=False):
+        w = spline(JACKET,h)[0]
+        a = asin(min(abs(x)/w,1.)**(1/power))
+        # Re-project onto the folded cloth so hardware and webbing
+        # sit above the seam as the silhouette changes.
+        for _ in range(2):
+            rx,_,z = chest(pi-a if back else a,h)
+            if abs(rx)<.01:
+                break
+            a = asin(min(1.,sin(a)*(abs(x/rx))**(1/power)))
+        _,_,z = chest(pi-a if back else a,h)
+        return s*x,h,z+(-d if back else d)
+    return chest,across
+
+
 def jacket(p,flight):
     cloth = "Canvas" if flight else "Marine"
-    power = .83
     hem = 1106 if flight else 1045
     for s in SIDES:
-        def chest(a,h,d=0):
-            w,front,back = spline(JACKET,h)
-            side = sin(a)
-            c = cos(a)
-            if not flight:
-                ease_at_hip = 1.-ease(1054,1150,h)
-                w += 14*ease_at_hip
-                front += 20*ease_at_hip
-                back += 29*ease_at_hip
-            r = d
-            x = (w+r)*round_power(side,power)
-            if c>0:
-                depth = (r+front)*round_power(c,power)
-                depth += chest_relief(x,h,flight)*ease(0,.46,c)
-            else:
-                blade = 7*bell((h-1330)/80)*bell((a-2.45)/.42)
-                depth = (r+back+blade)*round_power(c,power)
-            return s*x,h,depth
-        def across(x,h,d=0,back=False):
-            w = spline(JACKET,h)[0]
-            a = asin(min(abs(x)/w,1.)**(1/power))
-            # Re-project onto the folded cloth so hardware and webbing
-            # sit above the seam as the silhouette changes.
-            for _ in range(2):
-                rx,_,z = chest(pi-a if back else a,h)
-                if abs(rx)<.01:
-                    break
-                a = asin(min(1.,sin(a)*(abs(x/rx))**(1/power)))
-            _,_,z = chest(pi-a if back else a,h)
-            return s*x,h,z+(-d if back else d)
+        chest,across = bodice(s,flight)
         def split(h):
             return .161*ease(1325 if flight else 1304,1380,h)+.63*ease(1380,1421,h)
         def main(u,v,d):
@@ -316,14 +324,19 @@ def utility(p,surface,w,h,cloth,metal):
     p.stiff = False
 
 
-def sleeve(p,flight,s):
-    cloth = "Canvas" if flight else "Marine"
+def tube(s,flight):
     def arm(a,h,d=0):
         x,z,w,r = spline(SLEEVE,h)
         lift = d-(0 if flight else 5)
         if flight:
             lift += 5*bell((h-997)/64)+3*bell((h-1170)/103)
         return s*(x+(w+lift)*sin(a)),h,z+(r+lift)*cos(a)
+    return arm
+
+
+def sleeve(p,flight,s):
+    cloth = "Canvas" if flight else "Marine"
+    arm = tube(s,flight)
     p.grid(cloth,48,96,lambda u,v,d: arm(TAU*u,mix(956,1411,v)),(310,462),ground=True)
     p.grid("Indigo" if flight else "Canvas",24,20,
            lambda u,v,d: arm(mix(-.62,3.8,u),mix(1335+24*cos(TAU*u),1411,v),2-d),
@@ -364,9 +377,7 @@ def sleeve(p,flight,s):
             p.clasp(lambda x,y,d: cuff(.20+x/220,.5+y/31,-d),21,23,5)
 
 
-def trousers(p,flight,s):
-    cloth = "Canvas" if flight else "Twill"
-    bottom = 209 if flight else 153
+def limb(s,flight,bottom):
     def leg(a,h,d=0):
         x,z,w,r = spline(LEG,h)
         seat = ease(864,952,h)
@@ -395,6 +406,13 @@ def trousers(p,flight,s):
         # Draw a continuous cloth plane over the rising centre seam.
         front_join = mix(front_join,half+(-6 if front>0 else 3)*(1-seat),centre)
         return s*mix(side,broad,seat),h,z+front_join
+    return leg
+
+
+def trousers(p,flight,s):
+    cloth = "Canvas" if flight else "Twill"
+    bottom = 209 if flight else 153
+    leg = limb(s,flight,bottom)
     p.grid(cloth,68,154,lambda u,v,d: leg(TAU*u-pi/2,mix(bottom,1115 if flight else 1064,v)),(445,902),"x",.2,
            ground=True)
     def stripe(t):
@@ -434,8 +452,15 @@ def centre(region,h):
     return [np.interp(h,rows[0],rows[k]) for k in (1,2)]
 
 
-def build(flight):
-    p = Pattern("Flight" if flight else "Base")
+def build(name):
+    p = Pattern(name)
+    if name=="Pressure":
+        # This file runs as a script, so hand over its surfaces rather than import it back.
+        pressure.suit(p,sys.modules[__name__])
+        p.fit = fit_arm
+        pressure.arms(p,sys.modules[__name__])
+        return tailor(p,centre,helmet)
+    flight = name=="Flight"
     jacket(p,flight)
     if flight:
         belt(p)
@@ -455,8 +480,8 @@ def build(flight):
 
 
 def both():
-    """Cut the two outfits side by side, each in its own Blender."""
-    names = ("Flight","Base")
+    """Cut the outfits side by side, each in its own Blender."""
+    names = ("Flight","Base","Pressure")
     with tempfile.TemporaryDirectory() as folder:
         jobs = [subprocess.Popen([bpy.app.binary_path,"-b","--factory-startup","--python-exit-code","1",
                                   "-P",__file__,"--","outfit",name,str(Path(folder)/name)]) for name in names]
@@ -469,9 +494,9 @@ if __name__ == "__main__":
     bpy.context.preferences.filepaths.file_preview_type = 'NONE'
     if "outfit" in sys.argv:
         name,path = sys.argv[-2:]
-        Path(path).write_bytes(pickle.dumps(build(name=="Flight")))
+        Path(path).write_bytes(pickle.dumps(build(name)))
     else:
         outfits = both()
         rig = skeleton()
         for name,parts in outfits.items(): sew(name,parts,rig)
-        export(Path(__file__).resolve().parents[1]/'wardrobe.glb')
+        export(Path(__file__).resolve().parents[3]/'assets/character/wardrobe.glb')

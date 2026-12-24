@@ -7,6 +7,8 @@ extends Control
 signal start_chosen(mode: String)
 ## Load game from the title: the saves of `kind` (SaveStore.KINDS).
 signal load_chosen(kind: String)
+## The newest save of a kind, from the title.
+signal resume_chosen(kind: String)
 ## Settings › Saves: "save", or "load" with the kind whose saves to list.
 signal saves_action(action: String, kind: String)
 signal quit_to_start()
@@ -739,7 +741,7 @@ func build_bindings(groups: Array, bindings: Dictionary) -> void:
 func _on_binding_pressed(action: String) -> void:
 	binding_chosen.emit(action)
 
-func binding_label(binding: Array) -> String:
+static func binding_label(binding: Array) -> String:
 	var key := OS.get_keycode_string(int(binding[0]))
 	if key == "": key = str(binding[0])
 	if int(binding[0]) == KEY_SHIFT or int(binding[0]) == KEY_CTRL or int(binding[0]) == KEY_ALT:
@@ -1711,18 +1713,19 @@ func _build_start() -> void:
 ## The title's menus. An id with a colon starts or loads that kind of game; a bare id
 ## that names a menu opens it.
 const TITLE_MENUS := {
-	"root": [["sandbox", "Sandbox"], ["explore", "Explore"], ["learn", "Learn"], ["observatory", "Observatory"], ["events", "Cosmic events"], ["settings", "Settings"]],
+	"root": [["sandbox", "Sandbox"], ["expedition", "Expedition"], ["explore", "Explore"], ["learn", "Learn"], ["observatory", "Observatory"], ["events", "Cosmic events"], ["settings", "Settings"]],
 	"sandbox": [["sandbox:new", "New game"], ["sandbox:load", "Load game"], ["back", "Back"]],
+	"expedition": [["expedition:resume", "Resume"], ["expedition:new", "New expedition"], ["expedition:load", "Load expedition"], ["back", "Back"]],
 	"explore": [["flight", "Spaceflight"], ["planetary", "Planetary exploration"], ["back", "Back"]],
 	"flight": [["flight:new", "New game"], ["flight:load", "Load game"], ["back", "Back"]],
 	"planetary": [["planetary:new", "New game"], ["planetary:load", "Load game"], ["back", "Back"]],
 }
-const TITLE_PARENT := {"sandbox": "root", "explore": "root", "flight": "explore", "planetary": "explore"}
-const TITLE_PATH := {"root": "", "sandbox": "Sandbox", "explore": "Explore", "flight": "Explore › Spaceflight",
+const TITLE_PARENT := {"sandbox": "root", "expedition": "root", "explore": "root", "flight": "explore", "planetary": "explore"}
+const TITLE_PATH := {"root": "", "sandbox": "Sandbox", "expedition": "Expedition", "explore": "Explore", "flight": "Explore › Spaceflight",
 	"planetary": "Explore › Planetary exploration"}
 ## What a menu's New game starts (main.set_app_mode) and whose saves its Load game lists.
-const TITLE_MODE := {"sandbox": "sandbox", "flight": "flight", "planetary": "explore"}
-const TITLE_KIND := {"sandbox": "sandbox", "flight": "spaceflight", "planetary": "planetary"}
+const TITLE_MODE := {"sandbox": "sandbox", "expedition": "expedition", "flight": "flight", "planetary": "explore"}
+const TITLE_KIND := {"sandbox": "sandbox", "expedition": "expedition", "flight": "spaceflight", "planetary": "planetary"}
 
 func show_title_menu(menu: String) -> void:
 	title_menu = menu if TITLE_MENUS.has(menu) else "root"
@@ -1735,6 +1738,8 @@ func show_title_menu(menu: String) -> void:
 	for key in sels.keys():
 		if str(key).begins_with("[data-start="): sels.erase(key)
 	for c in TITLE_MENUS[title_menu]:
+		# There is nothing to resume before the first save.
+		if str(c[0]).ends_with(":resume") and SaveStore.latest(TITLE_KIND[str(c[0]).get_slice(":", 0)]) < 0: continue
 		var item := TitleItem.new(c[1])
 		_start_inner.add_child(item)
 		reg("[data-start=%s]" % c[0], item)
@@ -1752,6 +1757,8 @@ func title_chosen(id: String) -> void:
 		show_title_menu(id)
 	elif id.ends_with(":new"):
 		start_chosen.emit(TITLE_MODE[id.get_slice(":", 0)])
+	elif id.ends_with(":resume"):
+		resume_chosen.emit(TITLE_KIND[id.get_slice(":", 0)])
 	elif id.ends_with(":load"):
 		load_chosen.emit(TITLE_KIND[id.get_slice(":", 0)])
 	else:
@@ -1851,8 +1858,8 @@ func _apply_body_classes() -> void:
 	var mo := body.has("model-open")
 	var hh := body.has("hud-hidden")
 	var ob := body.has("observatory-mode")
-	# An event brings its own controls (ui/events/event_deck.gd).
-	var ev := body.has("events-mode")
+	# An event and the Expedition bring their own controls.
+	var ev := body.has("events-mode") or body.has("expedition-mode")
 	var at_desk := ob and not body.has("obs-picking")
 	for r in [scenario_panel, course_panel, lesson_card, control_panel, model_panel, xsec_panel, flight_panel, instrument_panel, tab_col, tab_right, readout, flight_console_host,
 			drive_console_host, drive_reticle_host]:
@@ -1914,6 +1921,7 @@ func set_app_mode(mode: String) -> void:
 	_set_body("learn-mode", mode == "learn")
 	_set_body("observatory-mode", mode == "observatory")
 	_set_body("events-mode", mode == "events")
+	_set_body("expedition-mode", mode == "expedition")
 	_apply_body_classes()
 
 func set_galaxy_scene(on: bool) -> void:
@@ -2728,10 +2736,14 @@ func _layout_all() -> void:
 	var fs := int(clampf(H * 0.021, 15.0, 28.0))
 	for item: TitleItem in _start_inner.get_children():
 		item.set_font_size(fs)
-	_start_inner.add_theme_constant_override("separation", int(H * 0.045))
+	var menu_y := roundf(maxf(_title_logo.position.y + lh * 0.92, H * 0.38))
+	# A long menu closes up rather than run off the bottom of a short window.
+	_start_inner.add_theme_constant_override("separation", 0)
+	var spare := H * 0.965 - menu_y - _start_inner.get_combined_minimum_size().y
+	_start_inner.add_theme_constant_override("separation", int(clampf(spare / maxi(_start_inner.get_child_count() - 1, 1), 0.0, H * 0.045)))
 	_start_inner.size = Vector2(0, 0)
 	var ms := _start_inner.get_combined_minimum_size()
-	_start_inner.position = Vector2(left + 4.0, roundf(maxf(_title_logo.position.y + lh * 0.92, H * 0.38)))
+	_start_inner.position = Vector2(left + 4.0, menu_y)
 	_start_inner.size = ms
 	_title_path.reset_size()
 	_title_path.position = Vector2(left + 4.0, _start_inner.position.y - _title_path.size.y - roundf(H * 0.012))

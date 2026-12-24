@@ -2,7 +2,7 @@
 
 Half joints (Shoulder, Elbow, Hip, Knee) carry half of a bend and push out to
 hold volume. ArmRoot, ArmMid and UpperArm share the twist of the upper arm and
-Forearm, ForeMid and Wrist that of the forearm. tools/field/rig.gd poses them.
+Forearm, ForeMid and Wrist that of the forearm. sim/character/rig.gd poses them.
 """
 import numpy as np
 from mathutils import Vector

@@ -326,15 +326,39 @@ static func build(spec: Dictionary, parts: Dictionary) -> Dictionary:
 		EvaPod._box(flap,Vector3(-.36,0,0),Vector3(.70,.08,FLAP_WIDTH),mats.tiles)
 	return {"group":root,"parts":parts}
 
-static func cabin(spec: Dictionary) -> Node3D:
+## `interior` is the vehicle's: its seat places both chairs and the controls in front of them.
+static func cabin(spec: Dictionary, interior: Dictionary) -> Node3D:
 	var root := Node3D.new()
 	var m := CraftModel._mat("surveyCabin",0x555b60,.82,.03)
 	for row: Dictionary in geometry(spec).faces:
 		if row.name=="aft" or row.name=="nose" or row.name.begins_with("skin_") and int(row.name.get_slice("_",1))>5: continue
 		_poly(root,row,m,-.06)
 	var dark := CraftModel._mat("surveySeat",0x23292c,.83,.02)
-	for x in [-.72,.72]:
-		EvaPod._box(root,Vector3(x,7.2,.025),Vector3(.65,.65,.14),dark)
-		EvaPod._box(root,Vector3(x,6.96,.39),Vector3(.65,.15,.79),dark)
+	var black := CraftModel._mat("surveyRubber",0x17191b,.9,.0)
+	var seat: Dictionary = interior.seat
+	var at := Vector3(seat.at[0],seat.at[1],seat.at[2])
+	var pan := float(seat.pan)
+	var deck := float(seat.deck)
+	EvaPod._box(root,Vector3(0,6.0,deck-.03),Vector3(3.5,6.3,.06),m)
+	for x in [at.x,-at.x]:
+		EvaPod._box(root,Vector3(x,at.y+pan*.5-.04,at.z-.074),Vector3(.60,pan+.08,.148),dark)
+		EvaPod._box(root,Vector3(x,at.y+pan*.5,(deck+at.z-.148)*.5),Vector3(.24,.26,at.z-.148-deck),m)
+		var back := Node3D.new()
+		back.position = Vector3(x,at.y,at.z)
+		back.rotation.x = float(seat.recline)
+		root.add_child(back)
+		EvaPod._box(back,Vector3(0,-.075,.30),Vector3(.56,.15,.64),dark)
+		EvaPod._box(back,Vector3(0,-.150,.745),Vector3(.34,.10,.20),dark)
+		for side in [-1,1]:
+			EvaPod._box(root,Vector3(x+side*float(seat.armrest[0]),seat.armrest[1],float(seat.armrest[2])-.03),Vector3(.085,.42,.06),dark)
+			var pedal := Node3D.new()
+			pedal.position = Vector3(x+side*float(seat.pedal[0]),seat.pedal[1],deck)
+			pedal.rotation.x = float(seat.pedalPitch)
+			root.add_child(pedal)
+			EvaPod._box(pedal,Vector3(0,.165,-.014),Vector3(.115,.15,.026),black)
+		var grip := CraftModel._mesh(CraftModel._cylinder(seat.stickRadius,seat.stickRadius,.16,16),black)
+		grip.position = Vector3(x,seat.stick[1],seat.stick[2])
+		grip.rotation.x = PI*.5+float(seat.stickTilt)
+		root.add_child(grip)
 	EvaPod._box(root,Vector3(0,8.67,.23),Vector3(3.0,.3,.4),dark)
 	return root

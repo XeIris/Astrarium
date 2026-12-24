@@ -25,13 +25,21 @@ double-precision build).
    The first open imports everything, which takes a minute.
 
 The app opens on a title screen over a reel of live scenes rendered by the game
-itself: the Hail Mary passing a lensed black hole, a Saturn V clearing its tower,
+itself: an explorer on a coastal spaceport's terrace at dawn, the Hail Mary passing a lensed black hole, a Saturn V clearing its tower,
 and Jupiter seen past Io at true scale, both drawn from Cassini and Galileo
 maps ([sim/titlereel.gd](sim/titlereel.gd), [map sources](assets/planet-maps/README.md)).
-Choose **Sandbox**, **Explore**, **Learn**, **Observatory** or **Cosmic events**, or **Settings**.
+Choose **Sandbox**, **Expedition**, **Explore**, **Learn**, **Observatory** or **Cosmic events**, or **Settings**.
 **Sandbox** offers **New game** or **Load game**. **Explore** holds the two ways to
 explore, **Spaceflight** and **Planetary exploration**, each with its own **New game**
 and **Load game**. Esc goes back a menu.
+
+**Expedition** puts you on foot at the spaceport. Walk with **W A S D**, run with
+**Shift**, crouch with **C**, drag to look round, and press **E** at whatever the
+prompt names. The locker in the planning room holds a flight suit, a base uniform and
+a pressure suit with its helmet, and colours for hair, eyes and trim. The planning
+table shows where the planets are. A Survey Shuttle stands on the apron: board it, and
+**V** changes between her eyes and the cabin. It does not fly from here yet. **Resume**
+on the title goes back to the latest save. [What it is becoming](docs/expedition.md).
 
 **Cosmic events** is six things that happened, to be observed when they happened:
 the eclipse of 1919 that weighed light, Supernova 1987A, Shoemaker–Levy 9 falling on Jupiter, the black-hole merger GW150914,
@@ -67,10 +75,10 @@ and **U** or **I** leaves the controls with the vehicle parked where it stands.
 **Settings › Controls › Mouse** inverts the mouse's Y axis for flying.
 [How it works](docs/traverse.md).
 
-**Saved games.** Sandbox, Spaceflight and Planetary exploration each have ten save
-slots of their own. **Settings › Saves › Save game…** saves the scene into a slot.
+**Saved games.** Sandbox, Expedition, Spaceflight and Planetary exploration each have
+ten save slots of their own. **Settings › Saves › Save game…** saves the scene into a slot.
 It keeps every body where it is and how it moves, the clock, the camera, and the
-vehicle in flight or the world being explored with its pin. **Load game** on the
+vehicle in flight, the world being explored with its pin, or the explorer's place and look. **Load game** on the
 title, or the per-kind buttons in Settings › Saves, list the saves by date or by
 name with a one-line description. You can rename or delete any of them. Overwriting,
 renaming, deleting and loading over a scene in play each ask first. A damaged or
@@ -206,14 +214,14 @@ and its `SIM` console handle:
 | option | effect |
 |---|---|
 | `preset=vega` | start in a scenario (the web build's `#vega`) |
-| `mode=sandbox\|learn\|flight\|observatory\|events\|explore` | skip the start screen and load that mode (`explore` is Planetary exploration's world map) |
+| `mode=sandbox\|learn\|flight\|observatory\|events\|explore\|expedition` | skip the start screen and load that mode (`explore` is Planetary exploration's world map) |
 | `mode=showcase`, `body=Earth`, `pin=3`, `stand=1` | a world in full focus, starting at that pin of its sequence (`seed=` moves the sequence), and optionally standing there |
 | `vehicle=lrv\|perseverance\|ingenuity\|dragonfly\|quadcopter` | with `stand=1`: take that vehicle at the pin once the ground is ready (an error is printed if this pin does not offer it) |
 | `site=jodrell\|maunakea\|paranal\|hubble`…, `date=2026-12-21T00:00`, `look=180,30`, `rate=pause\|1x\|60x\|3600x`, `view=lines,names,bounds\|none`, `point=Jupiter`, `picker=1 orbit=0.3` | with `mode=observatory`: the site, the UTC date and time, the compass azimuth and altitude to face (degrees), the clock rate, the overlays shown, the body to follow at its true size, and opening on the picker at a point in its film |
 | `eclipse=principe\|dallas\|luxor`…, `latlon=36.87,-87.49,170`, `solarfilter=1` | with `mode=observatory`: a solar eclipse from the finder's list, 100 s before totality (`EclipseGuide.PLACES`); any place on Earth by latitude, longitude and height (m) in place of `site=`; and the solar filter |
 | `inst=fors2\|deimos\|omegacam\|lovell_l\|alma\|iram30\|eht\|wfpc2_pc`…, `filter=F336W`, `target=Saturn`, `exposure=30`, `seeing=0.7`, `field=pixels\|wide\|full`, `nd=0\|5\|10`, `expose=1` | with `mode=observatory`: the instrument desk. `target` is a body, a bright star, a radio source or coordinates; `expose=1` takes a frame |
 | `event=sn1987a\|sl9\|gw150914\|m87\|gw170817\|eclipse1919`, `view=site\|source\|data`, `station=<key>`, `t=-3`, `rate=0`, `seed=7`, `do=<action>:<arg>;…` | with `mode=events`: the event, what fills the frame, the station, the clock in seconds from the event's zero, its rate, the seed of the run's noise and weather, and the run's own actions (`EventRun.act`) |
-| `title=hole\|launch\|jupiter` | hold the title on one reel shot (for screenshots); `title=0` shows it over the bare sky |
+| `title=terrace\|hole\|launch\|jupiter` | hold the title on one reel shot (for screenshots); `title=0` shows it over the bare sky |
 | `craft=saturnv\|falcon9\|shuttle\|starship` | select a launcher when starting flight mode |
 | `scenario=shuttle:peak_heating` | jump straight into a flight scenario (`vehicle:id`, listed in [sim/flight/scenarios.gd](sim/flight/scenarios.gd)); with `frames=… out=…` the frames count from the hand-over, and an unknown or failed scenario exits 1 |
 | `padaz=180 padel=-0.2` | rotate and lower the flight pad camera for a screenshot |
@@ -544,6 +552,8 @@ fail explicitly. Multiple requested methods run in order.
 | `tools/assetcheck.gd` | authored rig contracts and articulation, or procedural parts with `assets=0`; every dropped stage must leave by its separation physics (`stage_separations`, `booster_pieces`), and a residual thrust must carry its stage its closed-form travel (`residual_push`); `inject_invalid=1` must fail on a missing driven part |
 | `tools/savecheck.gd` | isolated JSON write/recovery failures, malformed controls/course/icon settings, binding conflicts and Reset rollback |
 | `tools/gamesavecheck.tscn` | saved games through the stage: the codec keeps ints, non-finite floats and every double's bits; ten slots per kind, sorting, rename, overwrite and delete; 23 damaged or incompatible files listed and refused; 30 invalid states refused with the stage untouched; a sandbox, a Falcon 9 mid-burn, a Saturn V on the pad and a Mars exploration (in orbit and on the surface) loaded back bit for bit, a sandbox played on identically and a flight within 0.5 m; the title menus, the save card's confirmations and the exit prompt |
+| `tools/expeditioncheck.tscn` | headless: the Expedition played by its keys: the title, the walk to the planning room, the locker and every outfit, the table, the shuttle's seat in both views, saved seated and standing and loaded back; damaged saves refused; sixty runs into walls; nothing left behind after closing (`-- settings=default title=0`; with a window and `shots=/abs/dir` it writes a frame of each stop) |
+| `tools/seatcheck.gd` | headless: the explorer in the Survey Shuttle's seat in every outfit, against the cabin's own triangles: eye point, hands on the controls, knees, and how deep anything goes into anything hard (`-- assets=0` for the procedural cabin, `verbose` lists every contact) |
 | `tools/mapcheck.tscn` | headless: the two flat maps through real clicks: Planetary exploration's picker turns its quickest orbit in a minute, and holds a world chosen from its list or clicked within a pixel of the middle; the flight map holds a clicked body there at 1000× warp |
 | `tools/sunlab.tscn` | the solar lab: the Sun (or `star=` any catalogue star) alone with hand-placed active regions and one flare at a chosen phase, for the photosphere, chromosphere, loops and eruptions (`x=0.45` the flare's progress, `at=limb\|top\|disc` where it sits, `top` showing its loops side-on, `close=1` the camera on the region, `band=5` X-ray, `teff=` another temperature, `qlon= qlat= qtilt=` a quiescent prominence, `puff=r,lat,lon` an ejected puff of an evolved star's envelope); `out=/abs/x.png frames=12` writes a picture, and `xto=0.8 puffto=4 orbit=0.6 spin=0.05 seq=/abs/f every=2` a clip's frames |
 | `tools/fxlab.tscn` | the effects lab: one vehicle held at an altitude and airspeed with the air streaming past, through the real flight renderer, for the plume, trail, condensation collars and re-entry plasma (`alpha=` holds the nose above the airflow, belly into it: `craft=shuttle stage=2 alt=70000 speed=7000 pitch=91 alpha=40 throttle=0`). Interactive with no arguments (sliders, `[ ]` vehicle, `1`–`4` stage); `crafts=a,b alts=10000,30000 out=/abs/dir` writes one picture per vehicle and altitude; `mode=fly` photographs a real ascent as it passes each altitude; `qualities=low,high` and `views=az:el[:dist],…` add a quality × camera matrix, each cell drawn at the same instant after an undrawn approach; `humidity=`, `speed=`, `pitch=`, `az=`/`el=`/`dist=`/`aim=` set the air and camera. Prints the shoulders it found for vapour |

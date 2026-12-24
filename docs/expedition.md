@@ -1,9 +1,10 @@
 # Astrarium Expedition
 
-Design direction agreed on 13 December 2026. This is a plan for future work.
-The implementation notes describe the starting point at `4eab159`. The opening
-has been tried in a separate cinematic study. The game still uses its existing
-title screen, modes and [save format](save-format.md).
+Design direction agreed on 13 December 2026. [Stage 1](#stage-1-the-lead-and-the-walk)
+is in the game: the explorer on the title, on foot at the spaceport and in the
+shuttle's seat, with a wardrobe and saves. The rest is a plan for future work.
+Its implementation notes describe the starting point at `4eab159`. The reel
+before the menu has been tried in a separate cinematic study.
 
 ## Decisions to carry forward
 
@@ -252,7 +253,7 @@ visible texture change in the first study.
 1. **Prove the lead and the walk.** Test the same rig in the menu, walking
    from terrace to planning room and seated in the cockpit. Change outfit,
    save and restore the appearance and location. Validate the suit fit before
-   expanding the wardrobe or campus.
+   expanding the wardrobe or campus. [Built](#stage-1-the-lead-and-the-walk).
 2. **Keep the lander.** Start with a landed lunar craft. Exit, walk, deploy
    a sensor, save, reload and reboard the same craft. Opening a remote
    preview must preserve the vessel. Today [the stage](../main.gd) ends an
@@ -281,3 +282,45 @@ AU and local movement in metres with explicit frame conversions.
 Use existing spacecraft throughout these tests. Start later customization
 with equipment and payloads. Full craft construction, an economy, visible
 aging and a life simulation are outside the initial plan.
+
+## Stage 1: the lead and the walk
+
+Choose **Expedition** on the title. **New expedition** brings the camera round
+behind her and hands over. **Resume** opens the latest save.
+
+| Default key | Effect |
+| --- | --- |
+| W A S D, Shift, C | Walk, run, crouch. Drag to look round, scroll to come closer |
+| E | Use what the prompt names: the locker, the planning table, the shuttle |
+| V | In the seat, look through her eyes or see the cabin |
+
+The keys are the "On foot" group in Settings › Controls.
+
+| Part | Where |
+| --- | --- |
+| The mode: camera, errands, what a save holds | [expedition.gd](../sim/expedition/expedition.gd) |
+| The place she can stand on, as one list of blocks | [terrace.gd](../sim/expedition/terrace.gd) |
+| The same blocks drawn, with the sky, sea, observatory and tower | [campus.gd](../sim/expedition/campus.gd) |
+| Her: mesh, wardrobe, rig and motion | [explorer.gd](../sim/character/explorer.gd) |
+| Her seated pose | [sitting.gd](../sim/character/sitting.gd) |
+| Part ids, palettes and shape weights, with a version | [appearance.gd](../sim/character/appearance.gd) |
+
+- Drawing and collision read the same block list, so a wall cannot be in one
+  and missing from the other. Everything is in metres in the model view. The
+  orrery holds still behind it and none of it exists in other modes.
+- The planning table shows the Solar System as it stands on the stage, from the
+  bodies' own positions. Picking a target there is stage 3.
+- The seat, stick, pedals and armrests come from `interior.seat` of the shuttle
+  in [vehicles.gd](../sim/flight/vehicles.gd). Blender, the procedural cabin and
+  her seated pose all read it. The eye point moved down 69 mm, because a helmet
+  did not fit under the canopy frame.
+- `seatcheck` measures the fit against the cabin's own triangles in every
+  outfit. Her eyes are within 12 mm of the eye point, both hands on their
+  controls, the knees bent 84° and at most 1.7 mm of boot in anything hard.
+- `expeditioncheck` plays it by its keys: title, walk, locker, table, seat,
+  save, quit and load. It also runs her into walls from sixty places and refuses
+  damaged saves.
+
+Not built yet: she boards through a fade, not a hatch and a cabin walk. The
+throttle quadrant is past her reach without leaning. The locker is a recess with
+nothing hanging in it. Nobody else is at the spaceport.

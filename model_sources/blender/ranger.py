@@ -328,6 +328,75 @@ def fitted_furnishings(name, parent, scale, y=0):
     return mount
 
 
+def pilot_seat(x, m, root, seating):
+    """A crew seat on its deck rails. Every datum a pilot touches comes from the vehicle."""
+    seat=S['interior']['seat']
+    _,back,top=seat['at']; pan=seat['pan']; deck=seat['deck']; lean=seat['recline']
+    mid=back+pan*.5
+    for dx in [-.22,.22]:
+        block('seat track',(x+dx,7.0,-.319),(.081,1.12,.061),m['rubber'],seating,.008)
+        block('seat track cap',(x+dx,7.0,-.286),(.048,1.06,.028),m['alloy'],seating,.004)
+    # The lift carries the pan. Its rams stand on the rails, clear of the heels.
+    under=top-.148
+    block('seat height actuator',(x,mid-.02,(deck+under)*.5),(.24,.30,under-deck-.02),m['panel'],root,.040)
+    for dx in [-.142,.142]:
+        for y in [mid-.15,mid+.11]:
+            rod('seat lift ram',(x+dx,y,deck+.01),(x+dx,y,under+.02),.027,m['alloy'],root)
+            rod('actuator dust boot',(x+dx,y,deck+.02),(x+dx,y,deck+.02+(under-deck)*.55),.034,m['rubber'],root)
+    block('seat cushion',(x,back+pan*.5-.04,top-.074),(.60,pan+.08,.148),m['seat'],root,.055)
+    for side in [-1,1]:
+        block('cushion bolster',(x+side*.268,back+pan*.5,top-.050),(.075,pan-.03,.130),m['seat'],root,.034)
+        for y in [mid-.18,mid+.16]:
+            rod('seat pan pivot',(x+side*.262,y,top-.16),(x+side*.31,y,top-.16),.036,m['alloy'],root)
+        rod('seat carriage link',(x+side*.29,mid-.18,top-.16),(x+side*.27,mid+.14,deck+.03),.021,m['panel'],root)
+    # Back, harness and headrest share one reclined frame, its front face on the datum.
+    rest=mounted('reclined seat back',(x,back,top),root)
+    rest.rotation_euler.x=lean
+    block('seat back',(0,-.075,.300),(.56,.150,.640),m['seat'],rest,.060)
+    block('backrest centre insert',(0,-.012,.310),(.34,.030,.520),m['seat'],rest,.012)
+    for z in [.11,.24,.37,.50]:
+        rod('seat insert seam',(-.140,.0035,z),(.140,.0035,z),.0028,m['webbing'],rest)
+    for side in [-1,1]:
+        shell=block('contoured shoulder bolster',(side*.246,-.030,.375),(.090,.140,.470),m['seat'],rest,.042)
+        shell.rotation_euler.z=side*.17
+        block('rear seatback rail',(side*.22,-.165,.300),(.048,.034,.600),m['alloy'],rest,.006)
+        # Straps hang from the shoulder slots and wait on the bolsters while the seat is empty.
+        block('harness',(side*.150,.001,.395),(.050,.012,.390),m['webbing'],rest,.005)
+        block('headrest post',(side*.085,-.105,.655),(.024,.024,.130),m['alloy'],rest,.005)
+        for k in range(7):
+            block('slotted seatback pressing',(side*.12,-.160,.250+k*.046),(.105,.022,.015),m['panel'],rest,.004)
+    block('rear seatback crossbar',(0,-.168,.060),(.48,.036,.070),m['panel'],rest,.010)
+    # Set back from the shoulders, or a helmet would push the head forward.
+    block('headrest',(0,-.150,.745),(.34,.100,.200),m['seat'],rest,.046)
+    ax,ay,az=seat['armrest']
+    for side in [-1,1]:
+        block('armrest',(x+side*ax,ay,az-.030),(.085,.42,.060),m['seat'],root,.026)
+        block('armrest beam',(x+side*(ax+.012),ay-.03,az-.078),(.030,.38,.040),m['alloy'],root,.008)
+        rod('armrest post',(x+side*(ax+.012),ay-.16,az-.080),(x+side*(ax-.012),ay-.13,top-.150),.017,m['alloy'],root)
+    _,gy,gz=seat['stick']; tilt=seat['stickTilt']; r=seat['stickRadius']
+    grip=mounted('flight controller grip',(x,gy,gz),root)
+    grip.rotation_euler.x=tilt
+    rod('control stalk',(x,gy+.045,deck+.12),(x,gy+.072*tilt,gz-.072),.016,m['alloy'],root)
+    block('controller pedestal',(x,gy+.05,deck+.150),(.150,.170,.300),m['panel'],root,.022)
+    revolve('stick gaiter',[(0,0),(.052,0),(.046,.012),(.034,.026),(.036,.034),(.022,.058),(0,.060)],
+            m['rubber'],seg=24,parent=mounted('stick gaiter seat',(x,gy+.045,deck+.298),root)).rotation_euler.x=pi/2
+    handle=revolve('tapered elastomer grip',[(0,-.072),(r*1.35,-.072),(r*1.42,-.060),(r*.99,-.046),(r*.97,.046),
+                   (r*1.12,.058),(r*1.16,.074),(r*.86,.088),(0,.090)],m['rubber'],seg=24,parent=grip)
+    handle.rotation_euler.x=pi/2
+    block('trigger paddle',(0,r+.010,.052),(.017,.016,.030),m['panel'],grip,.005)
+    rod('thumb hat collar',(0,-.006,.086),(0,-.010,.096),.011,m['alloy'],grip)
+    rod('thumb hat',(0,-.010,.096),(0,-.012,.102),.008,m['rubber'],grip)
+    # The tread lies in the plane of a foot whose heel rests on the deck.
+    px,heel=seat['pedal']; pitch=seat['pedalPitch']
+    for side in [-1,1]:
+        pedal=mounted('pedal frame',(x+side*px,heel,deck),root)
+        pedal.rotation_euler.x=pitch
+        block('rudder pedal',(0,.180,-.014),(.115,.190,.026),m['rubber'],pedal,.009)
+        for k in range(4): block('pedal tread',(0,.115+k*.034,-.0015),(.098,.010,.005),m['tps'],pedal,.002)
+        block('pedal toe guard',(0,.279,.010),(.115,.012,.050),m['alloy'],pedal,.004)
+        rod('pedal support',(0,.165,-.026),(0,.165*cos(pitch)**2+.02,-.165*sin(pitch)+.006),.013,m['alloy'],pedal)
+
+
 def interior(m):
     root=stage('ranger')
     m['phosphor']=instrument_atlas('Ranger MFD',[(.60,.95,.99),(.18,.68,.77),(.05,.26,.34),(.99,.67,.25)])
@@ -392,55 +461,7 @@ def interior(m):
                 for t in [.14,.44,.75]:
                     v=start.lerp(end,t)+top
                     rod('arch spigot',v-along*.024,v+along*.024,.020,m['panel'],root)
-    for x in [-.72,.72]:
-        block('seat height actuator',(x,7.0,-.18),(.24,.44,.36),m['panel'],seating,.048)
-        for dx in [-.142,.142]:
-            for y in [6.82,7.18]:
-                rod('seat lift ram',(x+dx,y,-.31),(x+dx,y,.004),.035,m['alloy'],seating)
-                rod('actuator dust boot',(x+dx,y,-.30),(x+dx,y,-.12),.043,m['rubber'],seating)
-        block('seat cushion',(x,7.05,.06),(.64,.72,.19),m['seat'],seating,.09)
-        block('seat back',(x,6.72,.51),(.64,.18,.88),m['seat'],seating,.08)
-        for j in range(4):
-            block('sewn transverse back roll',(x,6.631,.36+j*.134),
-                  (.56-.020*abs(j-1),.070,.13),m['seat'],seating,.031)
-        block('headrest',(x,6.71,1.04),(.47,.20,.25),m['seat'],seating,.07)
-        block('backrest centre insert',(x,6.803,.54),(.36,.040,.72),m['seat'],seating,.025)
-        for z in [.30,.47,.64,.81]:
-            rod('seat insert seam',(x-.145,6.825,z),(x+.145,6.825,z),.0028,m['webbing'],seating)
-        for dx in [-.22,.22]:
-            block('harness',(x+dx,6.817,.54),(.065,.025,.79),m['webbing'],seating,.007)
-            block('armrest',(x+dx*1.65,7.05,.37),(.12,.66,.12),m['seat'],seating)
-            block('seat track',(x+dx,7.0,-.319),(.081,1.12,.061),m['rubber'],seating,.008)
-            block('seat track cap',(x+dx,7.0,-.286),(.048,1.06,.028),m['alloy'],seating,.004)
-            block('rear seatback rail',(x+dx,6.626,.49),(.048,.039,.82),m['alloy'],seating,.006)
-        for side in [-1,1]:
-            shell=block('contoured shoulder bolster',(x+side*.236,6.82,.62),(.135,.18,.67),m['seat'],seating,.060)
-            shell.rotation_euler.z=side*.17
-            for y in [6.71,7.23]:
-                rod('seat pan pivot',(x+side*.262,y,-.13),(x+side*.30,y,-.13),.047,m['alloy'],seating)
-            rod('seat carriage link',(x+side*.28,6.72,-.13),(x+side*.28,7.15,-.28),.026,m['panel'],seating)
-            for k in range(7):
-                block('slotted seatback pressing',(x+side*.20,6.599,.45+k*.052),(.105,.028,.017),m['panel'],seating,.005)
-        block('rear seatback crossbar',(x,6.608,.28),(.48,.043,.09),m['panel'],seating,.010)
-        block('lap harness',(x,6.818,.18),(.49,.023,.058),m['webbing'],seating,.006)
-        block('harness buckle',(x,6.836,.18),(.12,.025,.082),m['alloy'],seating,.009)
-        rod('control stalk',(x,7.58,.1),(x,7.58,.49),.025,m['alloy'],seating)
-        block('controller pedestal',(x,7.58,-.10),(.25,.28,.46),m['panel'],seating)
-        grip=mounted('flight controller grip',(x,7.58,.47),seating)
-        grip.rotation_euler.x=.20
-        handle=revolve('tapered elastomer grip',[(0,0),(.047,0),(.052,.025),(.040,.064),
-                       (.042,.13),(.054,.17),(.049,.196),(0,.201)],m['rubber'],seg=24,parent=grip)
-        handle.rotation_euler.x=pi/2
-        handle.scale.y=.78
-        for j in range(3):
-            z=.052+j*.031
-            rod('finger ledge',(-.032,.014,z),(.032,.014,z),.017,m['rubber'],grip)
-        block('trigger paddle',(0,.044,.131),(.046,.022,.058),m['panel'],grip,.010)
-        rod('thumb hat collar',(0,-.025,.17),(0,-.055,.17),.019,m['alloy'],grip)
-        rod('thumb hat',(0,-.054,.17),(0,-.061,.17),.014,m['rubber'],grip)
-        for dx in [-.16,.16]:
-            block('rudder pedal',(x+dx,8.0,-.14),(.2,.30,.07),m['rubber'],seating)
-            rod('pedal support',(x+dx,8.05,-.33),(x+dx,8.0,-.16),.025,m['alloy'],seating)
+    for x in [-.72,.72]: pilot_seat(x,m,root,seating)
     instrument_deck(m,root)
     overhead(m,root)
     for side in [-1,1]:

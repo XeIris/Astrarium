@@ -1,23 +1,15 @@
 extends "res://tools/portrait/lab.gd"
 
 const Guides := preload("res://tools/wardrobe/guides.gd")
-const FIGURE := preload("res://tools/wardrobe/foundation.glb")
-const FIBRE := preload("res://tools/wardrobe/foundation.gdshader")
-const FOOTBED := .034
-const BODY := "res://tools/wardrobe/wardrobe.glb"
-const CLOTH := preload("res://tools/wardrobe/cloth.gdshader")
-const FOLDS := {"Base":preload("res://tools/wardrobe/folds_base.png"),
-	"Flight":preload("res://tools/wardrobe/folds_flight.png")}
-const FLEXED := {"Base":preload("res://tools/wardrobe/flex_base.png"),
-	"Flight":preload("res://tools/wardrobe/flex_flight.png")}
-const Rig := preload("res://tools/field/rig.gd")
+const Wardrobe := preload("res://sim/character/wardrobe.gd")
+const FOOTBED := Wardrobe.FOOTBED
+const Rig := preload("res://sim/character/rig.gd")
 const Clips := preload("res://tools/wardrobe/clips.gd")
-const Drape := preload("res://tools/field/drape.gd")
-const FINISH := {"Tape":1, "Bound":1, "Alloy":2, "Brass":2, "Glove":3, "Hide":3,
-	"Rubber":4, "Crepe":4, "Skin":5, "Nail":5, "Knit":6, "Glass":7}
-const EYES := 1.578
+const Drape := preload("res://sim/character/drape.gd")
+const EYES := Wardrobe.EYES
 const VIEWS := [Vector2(.852,1.92),Vector2(1.302,.915),Vector2(1.286,.602),
 	Vector2(.779,.873),Vector2(.218,.518),Vector2(EYES,.344)]
+var wardrobe: Wardrobe
 var clothes: Node3D
 var flight := true
 var fitting := true
@@ -35,7 +27,6 @@ var elapsed := 0.
 var motion_clock := 0.
 var scrub: HSlider
 var cloth := Drape.new()
-var cloths: Array[ShaderMaterial] = []
 var scrubbing := false
 var transport: PanelContainer
 var playback: Button
@@ -56,70 +47,20 @@ var floor_card := MeshInstance3D.new()
 func _ready() -> void:
 	super()
 	if not model: return
-	if not ResourceLoader.exists(BODY):
+	if not ResourceLoader.exists(Wardrobe.GARMENTS):
 		push_error("Build the wardrobe with tools/wardrobe/source/wardrobe.py first.")
 		get_tree().quit(1)
 		return
-	for id in ["Neck","Rib","Piping","Lining","Canvas","Edge"]:
-		model.get_node(id).hide()
 	# Pitch in camera space so a profile stays upright when viewed from below.
 	model.rotation_order = EULER_ORDER_XYZ
-	figure = FIGURE.instantiate()
-	model.add_child(figure)
-	figure.position.y = FOOTBED-EYES
-	skeleton = figure.get_node("Terrace/Skeleton3D")
+	wardrobe = Wardrobe.new(head)
+	figure = wardrobe.figure
+	clothes = wardrobe.clothes
+	skeleton = wardrobe.skeleton
+	materials.merge(wardrobe.materials)
+	fit_materials = wardrobe.split
 	rig = Rig.new(skeleton)
 	clips = Clips.new(rig)
-	# Both GLBs use the same barefoot bind matrices. Reuse the body
-	# skeleton so an outfit change never seeks or restarts a clip.
-	clothes = Node3D.new()
-	model.add_child(clothes)
-	clothes.position.y = -EYES
-	for id in ["Base","Flight"]:
-		var group := Node3D.new()
-		group.name = id
-		clothes.add_child(group)
-		group.position.y = FOOTBED
-	var wardrobe := load(BODY).instantiate() as Node3D
-	for node: MeshInstance3D in wardrobe.find_children("*","MeshInstance3D"):
-		var fit := "Base" if str(node.name).begins_with("Base") else "Flight"
-		var id := str(node.name).trim_prefix(fit)
-		node.owner = null
-		node.reparent(clothes.get_node(fit),false)
-		node.owner = clothes
-		node.skeleton = node.get_path_to(skeleton)
-		var mat := ShaderMaterial.new()
-		mat.shader = CLOTH
-		var src: StandardMaterial3D = node.mesh.surface_get_material(0)
-		var rgb := src.albedo_color
-		mat.set_shader_parameter("base",Vector3(rgb.r,rgb.g,rgb.b))
-		mat.set_shader_parameter("finish",FINISH.get(id,0))
-		mat.set_shader_parameter("eye_height",EYES)
-		mat.set_shader_parameter("folds",FOLDS[fit])
-		mat.set_shader_parameter("flexed",FLEXED[fit])
-		materials[str(node.name)] = mat
-		cloths.append(mat)
-		node.material_override = mat
-		fit_materials.append(mat)
-		var tint: Color = rgb.darkened(.62).lerp(Color("2a1a26"),.45)
-		mat.next_pass = ink(tint,false,.0008 if id in ["Skin","Nail"] else .0011)
-		mat.next_pass.set_shader_parameter("keep",1.)
-		mat.next_pass.set_shader_parameter("cloth",true)
-		fit_materials.append(mat.next_pass)
-	wardrobe.free()
-	var shell := skeleton.get_node("Figure") as MeshInstance3D
-	for i in shell.mesh.get_surface_count():
-		var id := shell.mesh.surface_get_material(i).resource_name
-		var mat := ShaderMaterial.new()
-		mat.shader = FIBRE
-		mat.set_shader_parameter("eye_height",EYES-FOOTBED)
-		mat.set_shader_parameter("fabric",["Skin","Jersey","Binding","Elastic"].find(id))
-		shell.set_surface_override_material(i,mat)
-		fit_materials.append(mat)
-		mat.next_pass = ink(Color("7a3b38") if id=="Skin" else Color("1d1825"))
-		mat.next_pass.set_shader_parameter("keep",-1.)
-		fit_materials.append(mat.next_pass)
-		materials["Figure"+id] = mat
 	fitting = dump.is_empty() and not talk_requested
 	var card := QuadMesh.new()
 	card.size = Vector2(8.,2.)
@@ -198,7 +139,7 @@ func _advance_motion(seconds: float, turn: float) -> void:
 		travelled += Vector2(sin(mid),cos(mid))*STRIDE*seconds/duration
 		heading = wrapf(heading+angle,-PI,PI)
 	if not Input.is_key_pressed(KEY_B):
-		lids = Vector2.ONE*_blink(fposmod(motion_clock,3.41),.94)
+		lids = Vector2.ONE*Head.blink(fposmod(motion_clock,3.41),.94)
 
 func _choose(index: int) -> void:
 	if index==7:
@@ -299,11 +240,7 @@ func line_view() -> void:
 	camera.size = .373
 
 func _hang() -> void:
-	for mat in cloths:
-		mat.set_shader_parameter("bend",rig.closed)
-		for layer: ShaderMaterial in [mat,mat.next_pass]:
-			layer.set_shader_parameter("drape",cloth.out)
-			layer.set_shader_parameter("tight",rig.tight)
+	wardrobe.hang(rig.closed,rig.tight,cloth.out)
 
 func apply() -> void:
 	super()
@@ -313,8 +250,8 @@ func apply() -> void:
 	# Keep the chosen landmark fixed on screen through a pitch or an outfit change.
 	model.position = model.basis*Vector3.UP*(EYES-pivot)
 	figure.visible = fitting or split
-	clothes.get_node("Flight").visible = flight and (not fitting or split)
-	clothes.get_node("Base").visible = not flight and (not fitting or split)
+	for fit in wardrobe.outfits:
+		clothes.get_node(fit).visible = fit==("Flight" if flight else "Base") and (not fitting or split)
 	var cut := divider if split else 0.
 	for mat: ShaderMaterial in fit_materials:
 		mat.set_shader_parameter("divider",cut)
@@ -395,7 +332,7 @@ func _process(dt: float) -> void:
 		if not paused:
 			yaw = wrapf(yaw+dt*.48,-PI,PI)
 			clock += dt
-			lids = Vector2.ONE*maxf(_blink(fposmod(clock,3.2),1.8),float(Input.is_key_pressed(KEY_B)))
+			lids = Vector2.ONE*maxf(Head.blink(fposmod(clock,3.2),1.8),float(Input.is_key_pressed(KEY_B)))
 		var tool := "Shift + drag   Divider" if split else "M   Heights"
 		status.text = "U   Body    F   Outfit    X   Compare    %s    Z   Frame    Drag   Turn    Wheel   Zoom    T   %s    L   %s    Space   Spin    R   Reset    Tab   Hide" % [
 			tool,"Stop" if speaking else "Talk",LIGHTS[light][0]]

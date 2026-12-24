@@ -295,8 +295,8 @@ python3 tools/check.py --only portraitcheck --only wardrobecheck
 
 The build was tested with Blender 5.3. Preserve the GLB import settings for
 the fine facial contours. The Blender materials are modeling colors. The
-[portrait shader](../tools/portrait/portrait.gdshader) supplies the original
-finish and hair lighting. The [face shader](../tools/portrait/face.gdshader)
+[portrait shader](../shaders/character/portrait.gdshader) supplies the original
+finish and hair lighting. The [face shader](../shaders/character/face.gdshader)
 supplies the default iris painting, skin gradients and expression shading. The shader expects
 the original part names, axes, local origin and UVs. Shape keys drive the
 two lids, four gaze directions, smile and brow focus. The hair and pin are
@@ -510,7 +510,7 @@ surface fitting calculation.
 
 For the upper hair, Blender estimates how much nearby hair covers each
 vertex and writes the result into the first component of the second UV
-set. The [studio shader](../tools/portrait/portrait.gdshader) reads this
+set. The [studio shader](../shaders/character/portrait.gdshader) reads this
 value as local shadow and varies the highlights along the locks. Keep both
 UV sets through export. Rebuild the contact data after changing the guides.
 The shapes suggest wind in a still pose. The locks have no motion rig, and
@@ -547,7 +547,7 @@ fringe. It is still a rigid portrait model with overlapping layers.
 Run [the wardrobe lab](../tools/wardrobe_lab.tscn) as the current scene.
 This study reuses the Terrace VIII head, expressions and lighting. The
 portrait's cropped neck and collar are hidden. The new neck, clothes and
-footwear come from [wardrobe.glb](../tools/wardrobe/wardrobe.glb).
+footwear come from [wardrobe.glb](../assets/character/wardrobe.glb).
 
 ```sh
 python3 tools/check.py --timeout 1800 --run --resolution 960x960 res://tools/wardrobe_lab.tscn
@@ -593,7 +593,7 @@ and trouser stations in millimetres. [extremities.py](../tools/wardrobe/source/e
 builds the hands and boots. [cut.py](../tools/wardrobe/source/cut.py) applies
 the standing fit and bakes each outfit separately. UV follows the cut.
 UV2 stores contact shading and distance to the nearest stitched edge.
-The [cloth shader](../tools/wardrobe/cloth.gdshader) uses these channels for
+The [cloth shader](../shaders/character/cloth.gdshader) uses these channels for
 the weave, seams, fabric shadows and hardware highlights. Keep import
 compression and automatic levels of detail off for this close-up test.
 The check measures both soles, checks material assignments, switches
@@ -662,7 +662,7 @@ or changing the hair. The texture is linear data in drawing units,
 with one byte per depth sample and zero for clear sky. Keep it lossless.
 The shader uses a short projected shadow in head space, so it assumes
 the bob stays fixed. The cheeks, eyelids and jaw have separate lighting
-boundaries. [Neck shading](../tools/portrait/neck.gdshaderinc) uses the
+boundaries. [Neck shading](../shaders/character/neck.gdshaderinc) uses the
 same eye-relative coordinates in the cropped portrait and the standing fit.
 
 ## Terrace XII and the spoken line
@@ -692,7 +692,7 @@ audio, cues and acting choices.
 
 [oral.py](../tools/portrait/source/oral.py) adds a recessed lining, an
 upper tooth arch, a tongue and the inside lip edges to the stroke asset.
-Run finish.py to rebuild them. [The speech shader](../tools/portrait/speech.gdshaderinc)
+Run finish.py to rebuild them. [The speech shader](../shaders/character/speech.gdshaderinc)
 opens the face along the lip curves and deforms the cheeks, jaw and
 inner lip edges. The studio's still poses keep the original resting
 mouth. Inspect in profile as well as head-on. The mouth interior is
@@ -971,7 +971,7 @@ Godot test range uses the same head, armature and two sets of clothing
 as the wardrobe. It leaves the main game and its clocks alone.
 
 The [demonstration](../tools/field/route.gd) and manual controls feed
-the same [motion controller](../tools/field/motion.gd) at 120 Hz. The
+the same [motion controller](../sim/character/motion.gd) at 120 Hz. The
 flat-ground targets are 1.15, 1.70, 3.05 and 4.15 m/s. Acceleration, turns,
 crouching and uneven terrain adjust the actual speed. One continuous step
 phase coordinates arm swing, weight transfer, braking and foot timing.
@@ -981,9 +981,9 @@ in reverse on descent.
 
 - [Ground](../tools/field/ground.gd) supplies metre heights to the course
   mesh and foot planner. The root follows a continuous ramp over stairs.
-  Each [step](../tools/field/step.gd) chooses a discrete landing, probes the
+  Each [step](../sim/character/step.gd) chooses a discrete landing, probes the
   boot width and length on slopes, and rolls around the heel or ball.
-- The [pose solver](../tools/field/rig.gd) reads bind axes and limb lengths
+- The [pose solver](../sim/character/rig.gd) reads bind axes and limb lengths
   from the imported skeleton. The pelvis lowers to keep the planted
   ankles reachable. The knees and climbing elbows use two-link inverse
   kinematics. The face, shoulders, wrists and hair follow the motion.
@@ -1008,7 +1008,7 @@ movement. The checks vary the command over the whole stride to exercise
 both feet and the time between footfalls.
 
 - Above 2.65 m/s, releasing movement or requesting a near reversal
-  starts a [braking step](../tools/field/brake.gd). The phase determines
+  starts a [braking step](../sim/character/brake.gd). The phase determines
   which boot catches the body and which braces. A pivot swivels around
   the ball of the bracing foot. The eyes and shoulders lead the hips
   and the trailing heel stays raised through push-off. Smaller turns
@@ -1026,7 +1026,7 @@ both feet and the time between footfalls.
 The ribs and collarbones respond separately to stride, reaching and load.
 During a climb the upper arm and forearm share a bend axis. The rig
 distributes the remaining palm rotation along the forearm and wrist.
-The [grip poses](../tools/field/grasp.gd) use the palm coordinates from
+The [grip poses](../sim/character/grasp.gd) use the palm coordinates from
 [the hand model](../tools/wardrobe/source/hands.py). Each hand has a
 closed pose and a release pose. Both use the 19 mm rail radius shared
 with the course. The rig aligns the hand to the rail before closing the
@@ -1040,7 +1040,7 @@ specific to these ladders. A fitted sleeve can still crease or clip.
 
 ## Terrace XXI and arm recovery
 
-The [arm rig](../tools/field/rig.gd) blends elbow rotation relative to
+The [arm rig](../sim/character/rig.gd) blends elbow rotation relative to
 the upper arm and wrist rotation relative to the forearm. The open
 hand travels around the rail before the fingers close. The palm sits
 at an angle to the rail while the finger pads stay on the cylinder.
@@ -1103,7 +1103,7 @@ What the three had in common, and what changed here:
   to back by what skin loses when it cuts the corner between two rigid bones.
   Three bones share the twist of the upper arm and three that of the forearm.
   The elbow itself only hinges.
-- [gait.gd](../tools/field/gait.gd) sets the hip height from the knee of the
+- [gait.gd](../sim/character/gait.gd) sets the hip height from the knee of the
   loaded leg. The old solver chose the hip height first, which left the knees
   bent all the way through the step. Its knee curve approximates an ordinary
   walk. It has not been fitted to motion capture or to a published table. On stairs and slopes the hips follow the
@@ -1113,7 +1113,7 @@ What the three had in common, and what changed here:
   At rest the weight changes from leg to leg every few seconds.
 - When a loaded hand is out of reach, the body moves toward it.
 - Hair tips hang on a damped spring driven by the head's acceleration.
-- [ink.gdshader](../tools/portrait/ink.gdshader) draws the contour with an
+- [ink.gdshader](../shaders/character/ink.gdshader) draws the contour with an
   enlarged copy of the back faces. It needs every piece of cloth and hair to
   wind outward, which cut.py and terrace.py now check piece by piece. Skin and
   cloth shade in two clear steps.
@@ -1179,16 +1179,16 @@ where the fold would otherwise draw two dots.
   between a place that holds the cloth and one that pulls it: the fork, the
   armpit, behind the knee, the gathered cuff.
 - A second map holds the folds of a **bent** joint. The
-  [rig](../tools/field/rig.gd) reports how far each knee, hip, elbow and
+  [rig](../sim/character/rig.gd) reports how far each knee, hip, elbow and
   shoulder has closed, and the shader blends that map in and flattens the folds
   on the stretched side.
-- [drape.gd](../tools/field/drape.gd) hangs the hem, collar, trouser legs and
+- [drape.gd](../sim/character/drape.gd) hangs the hem, collar, trouser legs and
   sleeves on springs. They lag, overshoot and sag by at most 14 mm, and are
   held at the boot and cuff. This is six springs and not a cloth simulation:
   the cloth does not collide with anything.
 - Around the armhole, sleeve and jacket take their weights from the skin below.
   Before, an arm overhead opened the sleeve head like the mouth of a tube.
-- [clearance.gd](../tools/field/clearance.gd) keeps a free arm outside the
+- [clearance.gd](../sim/character/clearance.gd) keeps a free arm outside the
   trunk and thighs. A hand on a rail is left alone.
 
 Clipping was measured in Blender on 45 poses from the tour, sprint, jump,
@@ -1220,7 +1220,7 @@ part in a bend are new.
 Traced at 480 steps a second, the old trailing foot turned at 319° a second,
 stopped dead before it left the floor, and began its swing from rest. That was
 the pause after each landing: the front foot was down and the rear one waited.
-[step.gd](../tools/field/step.gd) and [gait.gd](../tools/field/gait.gd) now work
+[step.gd](../sim/character/step.gd) and [gait.gd](../sim/character/gait.gd) now work
 like this:
 
 - The heel lifts slowly at first and is still speeding up as the toe leaves.
@@ -1260,7 +1260,7 @@ simulated cloth off simple shapes. This figure uses each of those:
 | [Delete the body under clothes](https://ss3d.gitbook.io/art-guide/3d/rigging/rig-formatting/body-clipping) | Suits hide the body; `retopo.py` drops buried faces |
 | [One weight field for boot layers, rigid trim on one bone](https://wanna.helpjuice.com/high-boots-skinning-guide) | `rig.py`: the instep creases well behind the hinge of the sole |
 | Bake a push from test poses | [wear.py](../tools/wardrobe/source/wear.py) |
-| [Corrective shapes driven by a pose](https://help.autodesk.com/cloudhelp/2016/ENU/Maya/files/GUID-45D389D6-B8E4-4225-B27B-9927BB61C28D.htm) | `press` in [swing.gdshaderinc](../tools/wardrobe/swing.gdshaderinc) |
+| [Corrective shapes driven by a pose](https://help.autodesk.com/cloudhelp/2016/ENU/Maya/files/GUID-45D389D6-B8E4-4225-B27B-9927BB61C28D.htm) | `press` in [swing.gdshaderinc](../shaders/character/swing.gdshaderinc) |
 | [Capsules](https://docs.unity.com/en-us/engine/current/manual/physics-section/physics-overview/class-cloth) and a [backstop](https://dev.epicgames.com/documentation/en-us/unreal-engine/clothing-tool-in-unreal-engine) | `clearance.gd` for the arms. The springs have no backstop, only a 14 mm limit |
 
 - `wear.py` bends the finished suit through seven poses while it is built. Where
@@ -1290,3 +1290,43 @@ where sleeve and jacket are one piece. The clipping figures are not part of the
 checks. `fieldcheck` holds the turning rate, the knee, the hips and the toe-off,
 and `wardrobecheck` bends both pairs of boots as far as the walk does. Both
 reject XXIV.
+
+## Terrace XXVI: the game's own character, and a pressure suit
+
+The figure, outfits and motion moved out of the labs. `assets/character/`,
+`shaders/character/` and `sim/character/` are what the game loads, and the labs
+in `tools/` now use the same files.
+
+### The pressure suit
+
+[pressure.py](../tools/wardrobe/source/pressure.py) cuts it over the flight
+suit's block, so it takes the same weights, fold strokes and boots. It is a suit
+for inside a cabin, close enough to climb and sit in.
+
+- The front is drawn most of the way to a straight line under the bust, as a
+  restraint layer over a bladder would be. A jacket follows that hollow.
+- The neck ring is a circle about the neck's axis, and so is the helmet's rim.
+  The two stay together when she turns her head.
+- [helmet.py](../tools/wardrobe/source/helmet.py) draws the shell on a chart of
+  angle and height. One ring of its grid is the visor's edge. It rides on the
+  head bone, and every part of it is taken off together.
+- A helmet holds back 45% of the neck's bend. Without that her head tipped up
+  34° against the chest in a sprint, and the rim sank into the yoke.
+- The hair stops swinging inside. It clears the shell by 9.6 mm at the closest.
+
+The suit is 77,489 triangles, about 14,000 of them the helmet. Over 42 poses
+from the walk, sprint, jump, stairs and ladder, 4.4 cm² of covered cloth shows
+through on average, against 3.1 on the flight suit and 2.8 on the base uniform.
+The upper arm still overlaps the side of the chest at the armpit, as it does on
+the other two.
+
+### Trim in a crease
+
+`press` in [swing.gdshaderinc](../shaders/character/swing.gdshaderinc) moves a
+crease along its normals. A round cord's normals point every way, so the ring on
+the wrist screen swelled into a ball when the elbow closed, on the base uniform
+too. `settle` in [tailoring.py](../tools/wardrobe/source/tailoring.py) now gives
+small trim near a joint the direction of the cloth it is sewn to. The centre of
+every stud also had a normal of no length, which the exporter replaced with an
+arbitrary one. `wardrobecheck` presses every trim fully: its edges grow by at
+most 2.3 mm. They grew by 10.6 mm with the stray normals left in.

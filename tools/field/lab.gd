@@ -3,13 +3,14 @@ extends Node3D
 const Actor := preload("res://tools/field/actor.gd")
 const Course := preload("res://tools/field/course.gd")
 const Ground := preload("res://tools/field/ground.gd")
-const Motion := preload("res://tools/field/motion.gd")
+const Motion := preload("res://sim/character/motion.gd")
 const Route := preload("res://tools/field/route.gd")
 const STEP := 1./120.
 
 var actor := Actor.new()
 var camera := Camera3D.new()
-var motion := Motion.new()
+var ground := Ground.new()
+var motion := Motion.new(0.,ground)
 var route := Route.new()
 var guided := true
 var frozen := false
@@ -117,10 +118,8 @@ func restart(index: int, watch: bool, vertical := false) -> void:
 	bearing = 0.
 	elevation = .19
 	distance = 4.1
-	motion = Motion.new(Ground.STARTS[index])
-	if vertical:
-		motion.pos.x = Ground.LADDER_X
-		for foot in motion.feet: foot.reset(motion.pos,motion.yaw)
+	motion = Motion.new(Ground.STARTS[index],ground)
+	if vertical: motion.stand(Vector3(Ground.LADDER_X,0.,motion.pos.z),0.)
 	frame_y = motion.pos.y
 	route = Route.new()
 	display()
@@ -271,7 +270,7 @@ func display() -> void:
 	if motion.pos.z<Ground.TOP-.2 and eye.z>Ground.TOP-.2 and target.y<Ground.HIGH+.2:
 		var gap := Ground.TOP-.2-motion.pos.z
 		eye.y = maxf(eye.y,target.y+(Ground.HIGH+.18-target.y)*(eye.z-motion.pos.z)/maxf(gap,.5))
-	eye.y = maxf(eye.y,Ground.height(eye.x,eye.z)+.16)
+	eye.y = maxf(eye.y,Ground.surface(eye.x,eye.z)+.16)
 	camera.position = eye
 	camera.look_at(target)
 	var rate := "%.2f m/s"%motion.speed

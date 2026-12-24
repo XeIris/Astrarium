@@ -149,7 +149,7 @@ func check_finish(lab) -> void:
 	var count := get_node_count()
 	for i in 4:
 		key(lab,KEY_P)
-		expect(not lab.refined and lab.materials.Face.shader==lab.SURFACE,"original lighting")
+		expect(not lab.refined and lab.materials.Face.shader==load(lab.Head.SURFACE),"original lighting")
 		expect(mouth.mesh!=strokes and not lab.controls.has("Part"),"restore original expression meshes")
 		expect(morph(mouth,"Smile")==1. and morph(iris,"LookRight")>.7,"keep expression and gaze")
 		key(lab,KEY_P)

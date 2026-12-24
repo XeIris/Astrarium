@@ -9,6 +9,7 @@ FILES = ("LICENSE", "icon.svg", "icon.svg.import", "ui/theme.gd*", "ui/widgets/b
          "tools/portrait_lab.tscn", "tools/wardrobe_lab.tscn", "tools/portraitcheck.gd*",
          "tools/field_lab.tscn", "tools/field/*", "tools/fieldcheck.gd*",
          "tools/wardrobecheck.gd*", "tools/portrait/*", "tools/wardrobe/*",
+         "assets/character/*", "shaders/character/*", "sim/character/*",
          "tools/portrait/source/*.py", "tools/wardrobe/source/*.py")
 
 PROJECT = """config_version=5

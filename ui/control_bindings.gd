@@ -29,6 +29,9 @@ const GROUPS := [
 		["steer_left", "Steer / yaw left"], ["steer_right", "Steer / yaw right"],
 		["helicopter", "Deploy helicopter / take or leave its controls"], ["climb", "Climb"], ["descend", "Descend"],
 		["mouse_aim", "Show the cursor / point with the mouse"]]],
+	["On foot", [["foot_forward", "Walk forward"], ["foot_back", "Walk back"], ["foot_left", "Walk left"],
+		["foot_right", "Walk right"], ["foot_run", "Run"], ["foot_crouch", "Crouch"],
+		["foot_use", "Use / board / leave"], ["foot_view", "Change the cabin view"]]],
 	["Observatory", [["site_previous", "Previous site"], ["site_next", "Next site"],
 		["site_observe", "Observe from this site"]]],
 ]
@@ -76,6 +79,14 @@ const DEFAULTS := {
 	"climb": [KEY_E, false, false, false],
 	"descend": [KEY_Q, false, false, false],
 	"mouse_aim": [KEY_TAB, false, false, false],
+	"foot_forward": [KEY_W, false, false, false],
+	"foot_back": [KEY_S, false, false, false],
+	"foot_left": [KEY_A, false, false, false],
+	"foot_right": [KEY_D, false, false, false],
+	"foot_run": [KEY_SHIFT, false, false, false],
+	"foot_crouch": [KEY_C, false, false, false],
+	"foot_use": [KEY_E, false, false, false],
+	"foot_view": [KEY_V, false, false, false],
 	"site_previous": [KEY_LEFT, false, false, false],
 	"site_next": [KEY_RIGHT, false, false, false],
 	"site_observe": [KEY_ENTER, false, false, false],
@@ -180,7 +191,8 @@ func _valid_saved_bindings(data: Dictionary) -> bool:
 ## Actions added after controls.json first shipped. A file written before them cannot
 ## hold them, so their defaults give way to its keys rather than reject it.
 const ADDED := ["dock_command", "space_map", "flight_follow", "site_previous", "site_next", "site_observe",
-	"rover", "drive_forward", "drive_back", "steer_left", "steer_right", "helicopter", "climb", "descend", "mouse_aim"]
+	"rover", "drive_forward", "drive_back", "steer_left", "steer_right", "helicopter", "climb", "descend", "mouse_aim",
+	"foot_forward", "foot_back", "foot_left", "foot_right", "foot_run", "foot_crouch", "foot_use", "foot_view"]
 
 ## A saved file's bindings, with defaults for what it leaves out. An ADDED action it
 ## lacks keeps its default key unless the file already uses it in the same context;
@@ -217,7 +229,8 @@ func _validated_binding(action: String, value) -> Array:
 	for i in range(1, 4):
 		if not value[i] is bool: return []
 	if action != "settings" and int(code) == KEY_ESCAPE: return []
-	if action.begins_with("move_") or int(code) in [KEY_SHIFT, KEY_CTRL, KEY_ALT]: return [int(code), false, false, false]
+	# Held while Shift is down to run, so they carry no modifiers of their own.
+	if action.begins_with("move_") or action.begins_with("foot_") or int(code) in [KEY_SHIFT, KEY_CTRL, KEY_ALT]: return [int(code), false, false, false]
 	return [int(code), value[1], value[2], value[3]]
 
 func _conflict(candidate: Dictionary) -> String:
@@ -236,11 +249,17 @@ func _report(message: String) -> void:
 
 func _same_context(a: String, b: String) -> bool:
 	if a == "settings" or b == "settings": return true
-	var af := _is_flight(a)
-	var bf := _is_flight(b)
-	return af == bf or a == "pause" or b == "pause"
+	if a == "pause" or b == "pause": return true
+	var ac := _context(a)
+	var bc := _context(b)
+	# On foot the HUD can still be hidden.
+	return ac == bc or (a == "hide_hud" and bc == "foot") or (b == "hide_hud" and ac == "foot")
 
-func _is_flight(action: String) -> bool:
+static func _context(action: String) -> String:
+	if action.begins_with("foot_"): return "foot"
+	return "flight" if _is_flight(action) else ""
+
+static func _is_flight(action: String) -> bool:
 	return ["warp_down", "warp_up", "throttle_cut", "throttle_full", "throttle_up",
 		"throttle_down", "dock_command", "stage", "gear", "flight_camera", "flight_follow",
 		"rover", "drive_forward", "drive_back", "steer_left", "steer_right", "helicopter", "climb", "descend", "mouse_aim"].has(action)
@@ -249,7 +268,7 @@ func matches(action: String, event: InputEventKey) -> bool:
 	var b: Array = bindings[action]
 	var code := event.physical_keycode if event.physical_keycode != 0 else event.keycode
 	if code != int(b[0]): return false
-	if code == KEY_SHIFT or code == KEY_CTRL or code == KEY_ALT: return true
+	if code == KEY_SHIFT or code == KEY_CTRL or code == KEY_ALT or action.begins_with("foot_"): return true
 	return event.shift_pressed == b[1] and event.ctrl_pressed == b[2] and event.alt_pressed == b[3]
 
 func held(action: String, keys: Dictionary) -> bool:

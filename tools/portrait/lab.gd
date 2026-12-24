@@ -1,21 +1,11 @@
 extends Node3D
 
 const Dialogue := preload("res://tools/portrait/dialogue.gd")
-const ORAL := {"Cavity":17,"Teeth":18,"Tongue":19,"LipReturn":20}
-const MODEL := "res://tools/portrait/terrace.glb"
-const SURFACE := preload("res://tools/portrait/portrait.gdshader")
-const FACE_SHADER := preload("res://tools/portrait/face.gdshader")
-const INK := preload("res://tools/portrait/ink.gdshader")
-# Parts of the head that carry a line, with its colour.
-const LINED := {"Hair":Color("1c1522"),"Fringe":Color("1c1522"),"Face":Color("7a3b38"),"Ears":Color("7a3b38")}
-const STROKES := preload("res://tools/portrait/strokes.glb")
-const FRINGE_DEPTH := preload("res://tools/portrait/fringe_depth.png")
-const FACE_PARTS := {"Face":1,"Sclera":2,"Iris":3,"Brow":8,"Liner":11,"Umber":12,
-	"Crease":13,"Mouth":14,"Waterline":16}
-const KINDS := {"Face":1,"Sclera":2,"Iris":3,"Neck":4,"Rib":5,"Piping":6,"Stud":6,
-	"Ears":7,"Brow":8,"Hair":9,"Fringe":9,"Pin":6,"Lining":10,"Canvas":10,"Edge":10}
-# Offset on the curved iris surface in portrait drawing units (0.76 mm).
-const IRIS_LIFT := 1.75
+const Head := preload("res://sim/character/head.gd")
+const ORAL := Head.ORAL
+const FACE_SHADER := preload("res://shaders/character/face.gdshader")
+const FACE_PARTS := Head.FACE_PARTS
+const IRIS_LIFT := Head.IRIS_LIFT
 const LIGHTS := [
 	["Window",Vector3(-.55,.42,.94),Vector3(1.02,1.,.99),Vector3(.9,.91,1.)],
 	["Dawn",Vector3(.86,.24,.58),Vector3(1.11,.944,.82),Vector3(.80,.80,.94)],
@@ -23,13 +13,11 @@ const LIGHTS := [
 	["Rim",Vector3(-.69,.28,-.8),Vector3(1.3,1.04,.8),Vector3(.92,.94,1.)],
 ]
 
+var head: Head
 var model: Node3D
 var camera: Camera3D
 var materials := {}
 var controls := {}
-var portrait_nodes: Array[MeshInstance3D] = []
-var original_face := {}
-var new_face := {}
 var refined := true
 var watch_camera := false
 var corners := Vector2.ZERO
@@ -73,52 +61,16 @@ func _ready() -> void:
 		if arg == "reel": reel = true
 		if arg == "talk": talk_requested = true
 		if arg.begins_with("dump="): dump = arg.trim_prefix("dump=")
-	if not ResourceLoader.exists(MODEL):
+	if not ResourceLoader.exists(Head.MODEL):
 		push_error("Build the portrait with tools/portrait/source/terrace.py first.")
 		get_tree().quit(1)
 		return
-	model = load(MODEL).instantiate()
+	head = Head.new()
+	model = head.model
+	materials = head.materials
+	controls = head.controls
+	head_nodes = head.moving
 	add_child(model)
-	var details := STROKES.instantiate()
-	for node: MeshInstance3D in model.find_children("*","MeshInstance3D"):
-		portrait_nodes.append(node)
-		var mat := ShaderMaterial.new()
-		mat.shader = SURFACE
-		var src: StandardMaterial3D = node.mesh.surface_get_material(0)
-		var rgb := src.albedo_color
-		mat.set_shader_parameter("base",Vector3(rgb.r,rgb.g,rgb.b))
-		var id := str(node.name)
-		mat.set_shader_parameter("part",KINDS.get(id,0))
-		materials[id] = mat
-		node.material_override = mat
-		var lock := id in ["Hair","Fringe"]
-		if LINED.has(id): mat.next_pass = ink(LINED[id],lock,.0005 if lock else .0009)
-		if id=="Face": mat.next_pass.set_shader_parameter("face",true)
-		if id in FACE_PARTS:
-			original_face[id] = [node.mesh,mat]
-			var replacement := details.get_node_or_null(id) as MeshInstance3D
-			var paint := ShaderMaterial.new()
-			paint.shader = FACE_SHADER
-			paint.set_shader_parameter("part",FACE_PARTS[id])
-			paint.set_shader_parameter("hair_depth",FRINGE_DEPTH)
-			paint.next_pass = mat.next_pass
-			new_face[id] = [replacement.mesh if replacement else node.mesh,paint]
-	# These parts share the portrait origin, behind the lip aperture.
-	for id in ORAL:
-		var node: MeshInstance3D = details.get_node(id)
-		node.hide()
-		node.owner = null
-		node.reparent(model,false)
-		var mat := ShaderMaterial.new()
-		mat.shader = FACE_SHADER
-		mat.set_shader_parameter("part",ORAL[id])
-		node.material_override = mat
-		materials[id] = mat
-		portrait_nodes.append(node)
-	for node in portrait_nodes:
-		if str(node.name) not in ["Neck","Rib","Piping","Lining","Canvas","Edge"]:
-			head_nodes.append(node)
-	details.free()
 	voice.stream = Dialogue.VOICE
 	add_child(voice)
 	voice.finished.connect(stop_line)
@@ -140,14 +92,6 @@ func _ready() -> void:
 	camera.environment.background_mode = Environment.BG_COLOR
 	camera.environment.background_color = Color("d8d3ce")
 	get_viewport().msaa_3d = Viewport.MSAA_4X
-
-func ink(tint: Color, hair_part := false, width := .0011) -> ShaderMaterial:
-	var line_mat := ShaderMaterial.new()
-	line_mat.shader = INK
-	line_mat.set_shader_parameter("ink",Vector3(tint.r,tint.g,tint.b))
-	line_mat.set_shader_parameter("width",width)
-	line_mat.set_shader_parameter("hair",hair_part)
-	return line_mat
 
 func line_view() -> void:
 	camera.size = .338
@@ -217,20 +161,7 @@ func face_label() -> String:
 
 func select_face(enabled: bool) -> void:
 	refined = enabled
-	var parts := new_face if refined else original_face
-	# Shape indices belong to the mesh, not its node. Resolve by name
-	# on swap so an expression survives a change of line topology.
-	controls.clear()
-	for node in portrait_nodes:
-		var id := str(node.name)
-		if parts.has(id):
-			node.mesh = parts[id][0]
-			node.material_override = parts[id][1]
-			materials[id] = node.material_override
-		for i in node.get_blend_shape_count():
-			var key := str(node.mesh.get_blend_shape_name(i))
-			if not controls.has(key): controls[key] = []
-			controls[key].append([node,i])
+	head.select(enabled)
 
 func set_expression(index: int) -> void:
 	smile = 1. if index==2 else 0.
@@ -239,14 +170,8 @@ func set_expression(index: int) -> void:
 	part_lips = 1. if index==5 else 0.
 
 func set_key(key: String, amount: float) -> void:
-	for entry: Array in controls[key]:
-		var weight := amount
-		# Both lids follow a vertical glance. Let the blink take over
-		# at closure while the iris holds its aim under the lid.
-		var lid: bool = entry[0].name in [&"Face",&"Waterline",&"Liner",&"Crease",&"Umber"]
-		if lid and (key in ["LookUp","LookDown"] or (refined and key=="Smile")):
-			weight *= 1.-minf(lids.x,lids.y)
-		entry[0].set_blend_shape_value(entry[1],weight)
+	head.lids = lids
+	head.set_key(key,amount)
 
 func _camera_aim() -> Vector2:
 	# Parallel rays in the two orthographic studios. Clamp the travel
@@ -309,13 +234,8 @@ func apply() -> void:
 				# Ease off the lift when following a downward glance.
 				mat.set_shader_parameter("iris_lift",IRIS_LIFT*(1.-.56*maxf(0.,aim.y)))
 		if id in ["Hair","Fringe","Pin"]:
-			_sway(id,Vector3(line.sway.x,0.,line.sway.y) if speaking else Vector3.ZERO)
+			head.sway(id,Vector3(line.sway.x,0.,line.sway.y) if speaking else Vector3.ZERO)
 			model.get_node(id).visible = hair
-
-# Offset of the hair tips across, up and forward, in portrait units.
-func _sway(id: String, amount: Vector3) -> void:
-	materials[id].set_shader_parameter("sway",amount)
-	if materials[id].next_pass: materials[id].next_pass.set_shader_parameter("sway",amount)
 
 func _pose(idx: int) -> void:
 	yaw = deg_to_rad([0,30,60,90,-30,-60,-90,0,0,0,0,0,0,0,0,0][idx])
@@ -404,9 +324,6 @@ func _input(e: InputEvent) -> void:
 				if e.keycode>=KEY_4 and not refined: select_face(true)
 				set_expression(e.keycode-KEY_0)
 
-func _blink(t: float, at: float) -> float:
-	return smoothstep(at-.098,at,t)*(1.-smoothstep(at+.025,at+.16,t))
-
 func _film(t: float) -> void:
 	# Hold the light through each turn so the silhouette and shadow can be compared.
 	hair = t>=3.
@@ -421,19 +338,19 @@ func _film(t: float) -> void:
 	camera.size = .33
 	if t<3.:
 		yaw = lerpf(-.6,PI*.5,smoothstep(0.,2.85,t))
-		lids = Vector2.ONE*_blink(t,1.26)
+		lids = Vector2.ONE*Head.blink(t,1.26)
 	elif t<7.:
 		yaw = lerpf(PI*.5,-1.31,smoothstep(3.,7.2,t))
 		tilt = -.06*sin(t-3.)
 		gaze.x = -.51*sin(t-3.)
-		lids = Vector2.ONE*_blink(t,5.78)
+		lids = Vector2.ONE*Head.blink(t,5.78)
 	elif t<9.5:
 		camera.size = .218
 		focus = 1.-smoothstep(7.65,8.34,t)
 		gaze = Vector2(-.52,.8).lerp(Vector2(.47,-.29),smoothstep(7.78,8.03,t))
 		yaw = lerpf(-.17,.31,smoothstep(7.96,8.72,t))
 		tilt = lerpf(.13,-.07,smoothstep(7.99,8.68,t))
-		lids = Vector2.ONE*_blink(t,7.88)
+		lids = Vector2.ONE*Head.blink(t,7.88)
 		smile = .68*smoothstep(8.23,9.,t)
 	else:
 		light = 1
@@ -441,7 +358,7 @@ func _film(t: float) -> void:
 		yaw = lerpf(.49,.21,smoothstep(9.64,11.5,t))
 		roll = -.064
 		tilt = -.09
-		lids = Vector2.ONE*_blink(t,10.33)
+		lids = Vector2.ONE*Head.blink(t,10.33)
 		gaze.x = lerpf(.2,-.58,smoothstep(10.26,10.45,t))
 		smile = .3+.68*smoothstep(10.49,11.4,t)
 
@@ -461,7 +378,7 @@ func _process(dt: float) -> void:
 		if not paused:
 			clock += dt
 			yaw = sin(clock*.67)*1.4
-			lids = Vector2.ONE*maxf(_blink(fposmod(clock,3.2),1.8),float(Input.is_key_pressed(KEY_B)))
+			lids = Vector2.ONE*maxf(Head.blink(fposmod(clock,3.2),1.8),float(Input.is_key_pressed(KEY_B)))
 			gaze = Vector2(-.44*sin(clock*.67),.29*sin(1.5*clock))
 		status.text = "P  %s    T  %s    %s  /  %s    C  %s    Drag  Turn    Right drag  Gaze    G  %s    V  Angles    B  Blink    1–5  Expression    H  Hair    L  Light    Space  Play    R  Reset    Tab  Hide" % [
 			face_label(), "Stop" if speaking else "Talk", LIGHTS[light][0], "Still" if paused else "Turn", "Cel" if cel else "Soft", "Camera" if watch_camera else "Free gaze"]

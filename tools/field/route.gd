@@ -1,7 +1,7 @@
 extends RefCounted
 
 const Ground := preload("res://tools/field/ground.gd")
-const Motion := preload("res://tools/field/motion.gd")
+const Motion := preload("res://sim/character/motion.gd")
 
 enum Mode { TOUR, SPRINT, LADDER }
 var mode := Mode.TOUR

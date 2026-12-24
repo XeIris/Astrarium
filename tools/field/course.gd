@@ -81,12 +81,12 @@ func _runway() -> void:
 	section(-4.,Ground.FIRST,0.)
 	for i in 9:
 		var start := Ground.FIRST+i*Ground.DEPTH
-		section(start,start+Ground.DEPTH,Ground.height(0.,start+.01))
+		section(start,start+Ground.DEPTH,Ground.surface(0.,start+.01))
 		if i<5: _lip(start,true)
 	for i in 5:
 		var start := Ground.DOWN+i*Ground.DEPTH
 		_lip(start,false)
-		if i<4: section(start,start+Ground.DEPTH,Ground.height(0.,start+.01))
+		if i<4: section(start,start+Ground.DEPTH,Ground.surface(0.,start+.01))
 	section(Ground.END,Ground.HILLS,0.)
 	section(Ground.FLAT,Ground.BASE+.24,0.)
 	section(Ground.TOP-.2,40.,Ground.HIGH)
@@ -98,7 +98,7 @@ func _runway() -> void:
 		for i in W:
 			var x := 10.*i/(W-1)-5.
 			var z := lerpf(Ground.HILLS,Ground.FLAT,float(j)/(D-1))
-			st.add_vertex(Vector3(x,Ground.height(x,z),z))
+			st.add_vertex(Vector3(x,Ground.surface(x,z),z))
 			if i>0 and j>0:
 				var n := i+j*W
 				for k: int in [n-W-1,n-W,n,n,n-1,n-W-1]: st.add_index(k)
@@ -106,7 +106,7 @@ func _runway() -> void:
 	_mesh(st.commit(),Vector3.ZERO,Color.TRANSPARENT)
 	for x in range(-5,6):
 		for z in [-4.,40.]:
-			var q := Vector3(x,Ground.height(x,z),z)
+			var q := Vector3(x,Ground.surface(x,z),z)
 			box(q+.27*Y,Vector3(.07,.57,.07),STEEL)
 			box(q+.58*Y,Vector3(.075,.055,.075),GOLD)
 			if x<5:
@@ -114,16 +114,16 @@ func _runway() -> void:
 	for side in [-1.,1.]:
 		for z in range(-4,40,2):
 			if z==34: continue
-			var p := Vector3(4.92*side,Ground.height(4.92*side,z),z)
+			var p := Vector3(4.92*side,Ground.surface(4.92*side,z),z)
 			box(p+.25*Y,Vector3(.10,.58,.10),STEEL)
 			box(p+.56*Y,Vector3(.103,.075,.103),GOLD)
 			if z==32: continue
-			var next := Vector3(p.x,Ground.height(p.x,z+2),z+2)
+			var next := Vector3(p.x,Ground.surface(p.x,z+2),z+2)
 			for h in [.22,.52]: rod(p+Y*h,next+Y*h,.018,STEEL)
 	for n in Ground.STARTS.size():
 		var z: float = Ground.STARTS[n]
 		for side in [-1.,1.]:
-			var p := Vector3(4.72*side,Ground.height(4.72*side,z),z)
+			var p := Vector3(4.72*side,Ground.surface(4.72*side,z),z)
 			box(p+.44*Y,Vector3(.37,.89,.15),DARK)
 			box(p+.9*Y,Vector3(.37,.066,.15),GOLD)
 			var mark := Label3D.new()
@@ -136,7 +136,7 @@ func _runway() -> void:
 
 func _lip(z: float, up: bool) -> void:
 	var sign_z := 1. if up else -1.
-	var y := Ground.height(0.,z+sign_z*.04)
+	var y := Ground.surface(0.,z+sign_z*.04)
 	box(Vector3(0.,y-.061,z),Vector3(10.,.122,.008),STEEL)
 	box(Vector3(0.,y,z+.017*sign_z),Vector3(10.,.004,.034),GOLD)
 

@@ -209,8 +209,14 @@ static func _build_vehicles() -> Dictionary:
 		"blurb": "A slender lifting-body shuttle with a 22-window canopy and two-seat flight deck. Reference-judged 17.9 × 8.35 m visual reconstruction. Estimated chemical propulsion and Shuttle-derived aerodynamics support orbital manoeuvres and a gliding runway return; the film's single-stage ascent is not claimed. C enters the cockpit; G lowers the gear.",
 		"limits": {"maxQ": 35e3, "maxG": 4.0, "qAlpha": 1e12, "heatLoad": 1.2e9},
 		"interior": {"asset": "res://assets/craft/ranger_interior.glb", "stage": "ranger",
-			"eye": [-0.72, 7.15, 0.895], "forward": [0.0, 1.0, 0.0],
+			"eye": [-0.72, 7.135, 0.826], "forward": [0.0, 1.0, 0.0],
 			"up": [0.0, 0.0, 1.0], "pitch": 0.0,
+			# The port seat, fitted to the explorer (tools/seatcheck.gd): where the backrest meets
+			# the cushion, the grip's middle, and the heel line of a foot on its pedal. The canopy
+			# frame is 1.04 m up here, so this is as high as a helmet lets her sit.
+			"seat": {"at": [-0.72, 7.02, 0.14], "recline": 0.16, "pan": 0.42, "deck": -0.257,
+				"stick": [-0.72, 7.455, 0.40], "stickTilt": 0.20, "stickRadius": 0.019,
+				"pedal": [0.17, 7.66], "pedalPitch": 0.52, "armrest": [0.32, 7.27, 0.352]},
 			"lighting": {"color": [0.86, 0.90, 1.0], "energy": 0.30, "range": 4.2,
 				"keys": [1, 4], "keyColor": [1.0, 0.90, 0.76], "keyEnergy": 2.1, "sourceRadius": 0.075,
 				"fill": [0.24, 8.08, 0.47], "fillEnergy": 0.16, "fillRange": 2.0}},

@@ -35,7 +35,7 @@ ALONE = {"perf", "m5-budget", "m5-medium", "stability", "stability-study", "clea
 # The soak's features in runtime_checks.gd's order, one process each.
 SOAK_FEATURES = ("spawn_remove", "edit_mass", "true_scale", "editor", "paint", "xsec", "cam_modes", "quality",
                  "lessons", "voyager", "model_viewer", "eva_pod", "ranger", "discovery", "docking", "kerr",
-                 "flight_stage", "flight_catch", "scenario", "showcase", "surface", "observatory", "events", "galaxy", "encounter", "join", "start_screen")
+                 "flight_stage", "flight_catch", "scenario", "showcase", "surface", "observatory", "events", "galaxy", "encounter", "join", "expedition", "start_screen")
 # The full launches sharedflightcheck flies, one process each.
 SHARED_FLIGHTS = ("saturnv", "falcon9", "shuttle", "starship")
 # The descent gates, one flightcheck process each.
@@ -53,10 +53,16 @@ PARITY_FRAMES = 13000
 # names it. Documentation selects nothing; any other unmapped path selects `dev`.
 # Keep this in step with AGENTS.md "Checks" when a check or a subsystem is added.
 CHANGED_RULES = (
-    (("tools/portrait/*", "tools/portrait_lab.tscn", "tools/portraitcheck.gd"), ("portraitcheck", "wardrobecheck", "fieldcheck")),
+    (("tools/portrait/*", "tools/portrait_lab.tscn", "tools/portraitcheck.gd", "assets/character/*", "shaders/character/*", "sim/character/*"), ("portraitcheck", "wardrobecheck", "fieldcheck", "seatcheck-*", "expeditioncheck")),
     (("tools/wardrobe/*", "tools/wardrobe_lab.tscn", "tools/wardrobecheck.gd"), ("portraitcheck", "wardrobecheck", "fieldcheck")),
     (("tools/field/*", "tools/field_lab.tscn", "tools/fieldcheck.gd*"), ("wardrobecheck", "fieldcheck")),
-    (("tools/character/*", "tools/character_lab.tscn", "tools/charactercheck.gd"), ("charactercheck",)),
+    (("tools/character/*", "tools/character_lab.tscn", "tools/charactercheck.gd"), ("charactercheck", "seatcheck-*")),
+    # The Expedition: its place, its mode and its save, the pilot's seat she takes, and the title she stands on.
+    (("sim/expedition/*", "shaders/expedition/*", "ui/expedition_panel.gd", "sim/titlereel.gd", "tools/expeditioncheck.*"),
+     ("expeditioncheck", "gamesavecheck", "hud*", "_soak_check-expedition", "_soak_check-start_screen")),
+    (("sim/flight/ranger_craft.gd", "sim/flight/vehicles.gd", "model_sources/blender/ranger.py", "sim/flight/craft_interior.gd"),
+     ("seatcheck-*", "expeditioncheck")),
+    (("sim/save_game.gd", "sim/save_store.gd", "ui/hud.gd", "ui/control_bindings.gd"), ("expeditioncheck",)),
     (("sim/voyager/*", "ui/voyager_*.gd", "assets/voyager/*", "model_sources/voyager.py",
       "tools/build_voyager.py", "tools/voyagercheck.*", "sim/flight/modelviewer.gd", "ui/hangar.gd"),
      ("voyagercheck", "_soak_check-voyager")),
@@ -547,6 +553,9 @@ def checks(suite, godot, output, repeat, export_preset):
         # Saved games through the stage: slots, damaged files, and a sandbox, a flight and
         # an exploration each loaded back bit for bit and played on.
         yield headless_scene("gamesavecheck", r"^GAMESAVECHECK DONE checks=[1-9]\d* failures=0$", "settings=default")
+        # The Expedition played through by its keys: title, walk, locker, table, seat, save and reload.
+        # title=0: it opens the title itself.
+        yield headless_scene("expeditioncheck", r"^EXPEDITIONCHECK DONE checks=[1-9]\d* failures=0$", "settings=default", "title=0")
         # The flat maps through real clicks: the picker's clock, and a followed body held in the middle.
         yield headless_scene("mapcheck", r"^MAPCHECK DONE checks=[1-9]\d* failures=0$")
         yield headless_scene("editorcheck", r"^EDITORCHECK DONE checks=[1-9]\d* failures=0$")
@@ -574,6 +583,9 @@ def checks(suite, godot, output, repeat, export_preset):
         for assets in (("1", "0") if suite == "assets" else ("0",)):
             yield script("evapodcheck", r"^EVAPODCHECK DONE checks=[1-9]\d* failures=0$", f"assets={assets}")._replace(name=f"evapodcheck-{assets}")
             yield script("rangercheck", r"^RANGERCHECK DONE checks=[1-9]\d* failures=0$", f"assets={assets}")._replace(name=f"rangercheck-{assets}")
+            # Her in the pilot's seat, in every outfit: eyes, reach, knees, and nothing through her.
+            yield script("seatcheck", (rf"^Cabin {'authored' if assets == '1' else 'procedural'},", r"^SEATCHECK DONE checks=[1-9]\d* failures=0$"),
+                         f"assets={assets}")._replace(name=f"seatcheck-{assets}")
             yield script("discoverycheck", r"^DISCOVERYCHECK DONE checks=[1-9]\d* failures=0$", f"assets={assets}")._replace(name=f"discoverycheck-{assets}")
             yield script("endurancecheck", r"^ENDURANCECHECK DONE checks=[1-9]\d* failures=0$", f"assets={assets}")._replace(name=f"endurancecheck-{assets}")
             # The authored gate cannot pass by silently substituting optional fallback models:

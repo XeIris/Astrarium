@@ -1,8 +1,8 @@
 # Saved games
 
-Sandbox, Spaceflight and Planetary exploration each have ten slots. A slot is one
-JSON file, `user://saves/<kind>/slot_NN.json`, where kind is `sandbox`, `spaceflight` or
-`planetary`. On macOS that is under
+Sandbox, Spaceflight, Planetary exploration and Expedition each have ten slots. A slot is one
+JSON file, `user://saves/<kind>/slot_NN.json`, where kind is `sandbox`, `spaceflight`,
+`planetary` or `expedition`. On macOS that is under
 `~/Library/Application Support/Godot/app_userdata/Astrarium/saves/`.
 
 The code is in three places. `sim/save_store.gd` owns the slots and the file envelope.
@@ -19,7 +19,7 @@ and `tools/gamesavecheck.tscn` checks all of it.
   "name": "Before the flyby",  // 1–48 characters, no control characters
   "saved": 1796000000.0,       // Unix seconds when it was saved; renaming keeps it
   "summary": "Solar System · 1 star, 8 rocky worlds, 4 gas giants · 12.30 yr in",
-  "state": { "world": { … }, "flight": { … } }   // or "explore"
+  "state": { "world": { … }, "flight": { … } }   // or "explore" or "expedition"
 }
 ```
 
@@ -77,6 +77,12 @@ frame, phase, clocks, throttle and the other control settings, each stage's prop
 RCS, ignition, engines lit and gear, the launch site, the chute, the milestones, the
 last 300 log lines, the autopilot's mode and program, the mission's destination and
 goal, the target, and the camera.
+
+**expedition**: its own version, the system, body and place, where the explorer stands
+and faces, the seat she is in, the cabin view, the clock of the place, the craft parked
+there by id, and her look (`Appearance`: part ids, palette ids and shape weights, with a
+version). `Expedition.error` refuses an unknown field, a place she could not stand in and
+a part this game does not have. It holds no errand or fade under way: saving waits for it.
 
 **explore** (Planetary exploration): the world explored (by index), the pin's number
 in its sequence, whether a pin was still to drop, and whether you were standing on it.

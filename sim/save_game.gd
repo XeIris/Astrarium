@@ -5,15 +5,16 @@ extends RefCounted
 # world: the scenario's settings, each body's spec with its live state (position, velocity,
 # mass, spin, climate), the clock, painted decorations and the camera. A spaceflight adds
 # the vessel; a planetary exploration adds the world explored, its pin and whether you
-# stand on it. A save is validated whole before the stage changes, and a capture is
-# refused if it would not load back. What is and is not kept: docs/save-format.md.
+# stand on it; an expedition adds the explorer, her look and where she is. A save is
+# validated whole before the stage changes, and a capture is refused if it would not load
+# back. What is and is not kept: docs/save-format.md.
 
 const SCENE_KEYS := ["name", "blurb", "sceneScale", "bodyScale", "camRadius", "focus", "massSlider", "surface", "mesh",
 	"spawnAtRest", "lensing", "trueScale", "timeScale", "maxStep", "gwBoost", "discIntensity", "discOuter", "epochJD"]
 const SCENE_KINDS := {"name": "s", "blurb": "s", "focus": "s", "massSlider": "b", "surface": "b", "mesh": "b",
 	"spawnAtRest": "b", "lensing": "b", "trueScale": "b", "sceneScale": "n", "bodyScale": "n", "camRadius": "n",
 	"timeScale": "n", "maxStep": "n", "gwBoost": "n", "discIntensity": "n", "discOuter": "n", "epochJD": "n"}
-const KIND_MODE := {"sandbox": "sandbox", "spaceflight": "flight", "planetary": "explore"}
+const KIND_MODE := {"sandbox": "sandbox", "expedition": "expedition", "spaceflight": "flight", "planetary": "explore"}
 
 # Field kinds: b bool, n finite number, i integer, s text.
 const CLIMATE_FIELDS := {"T": "n", "S": "n", "ocean": "n", "steam": "n", "lost": "n", "ice": "n", "clouds": "n",
@@ -47,12 +48,12 @@ static func kind_now(main) -> String:
 	if mode == "explore": return "planetary"
 	# A showcase belongs to what opened it; one opened from a lesson or the Observatory saves nothing.
 	if mode == "showcase": return {"explore": "planetary", "sandbox": "sandbox"}.get(main.showcase.came_from, "")
-	if mode == "sandbox": return "sandbox"
+	if mode in ["sandbox", "expedition"]: return mode
 	return ""
 
 ## "" when the stage can be saved as `kind` now, or why it cannot.
 static func why_not(main, kind: String) -> String:
-	if kind == "": return "Only Sandbox, Spaceflight and Planetary exploration games are saved."
+	if kind == "": return "Only Sandbox, Expedition, Spaceflight and Planetary exploration games are saved."
 	if main._loading: return "Wait for the scenario to finish loading."
 	if main.galaxy.active: return "A galaxy scene cannot be saved yet."
 	match kind:
@@ -69,6 +70,7 @@ static func why_not(main, kind: String) -> String:
 			if v.phase == Vessel.PHASE.ROLLOUT: return "Wait for the wheels to stop."
 			if v.catch_tower != null: return "A booster coming home to its tower cannot be saved."
 			if v.bridle > 0.0 and v.phase != Vessel.PHASE.LANDED: return "Wait until the Sky Crane has set down."
+		"expedition": return main.expedition.why_not()
 		"planetary":
 			if not main.showcase.active or main.showcase.body == null: return "Choose a world to explore first."
 	return ""
@@ -83,6 +85,7 @@ static func capture(main, kind: String) -> Dictionary:
 	var body_index := _body_index(main)
 	if kind == "spaceflight": state.flight = capture_flight(main, body_index)
 	elif kind == "planetary": state.explore = capture_explore(main, body_index)
+	elif kind == "expedition": state.expedition = main.expedition.capture()
 	# What is written must read back: a body past a supported limit, say, is refused now.
 	var err := validate(kind, state)
 	if err != "": return {"ok": false, "error": "This scene cannot be saved: %s" % err}
@@ -230,6 +233,10 @@ static func summary(main, kind: String, state: Dictionary) -> String:
 			var pin := (" · pin %d" % int(ex.pin)) if int(ex.pin) > 0 else ""
 			return "%s%s · %s · %s" % [_name_at(bodies, int(ex.body)), pin, "on the surface" if ex.standing else "from orbit",
 				str(world.scene.name)]
+		"expedition":
+			var e: Dictionary = state.expedition
+			return "%s · %s · %s" % ["in the Survey Shuttle" if e.seat != "" else "on the terrace",
+				Appearance.OUTFITS[e.look.parts.outfit], Guidance.fmt_dur(float(e.clock))]
 	return "%s · %s · %s in" % [str(world.scene.name), body_counts(bodies), _fmt_years(float(world.live.simYears))]
 
 static func default_name(kind: String, state: Dictionary) -> String:
@@ -243,6 +250,7 @@ static func default_name(kind: String, state: Dictionary) -> String:
 			var ex: Dictionary = state.explore
 			var pin := (", pin %d" % int(ex.pin)) if int(ex.pin) > 0 else ""
 			return ("%s%s" % [_name_at(bodies, int(ex.body)), pin]).left(SaveStore.NAME_MAX)
+		"expedition": return "Expedition"
 	return str(state.world.scene.name).left(SaveStore.NAME_MAX)
 
 ## "1 star, 8 planets": what a world holds, by kind.
@@ -274,6 +282,7 @@ static func validate(kind: String, state: Dictionary) -> String:
 	var allowed := ["world"]
 	if kind == "spaceflight": allowed.append("flight")
 	if kind == "planetary": allowed.append("explore")
+	if kind == "expedition": allowed.append("expedition")
 	for k in state:
 		if k not in allowed: return "unknown section \"%s\"." % str(k)
 	for k in allowed:
@@ -283,6 +292,7 @@ static func validate(kind: String, state: Dictionary) -> String:
 	var bodies: Array = state.world.bodies
 	if kind == "spaceflight": return _flight_error(state.flight, bodies)
 	if kind == "planetary": return _explore_error(state.explore, bodies)
+	if kind == "expedition": return Expedition.error(state.expedition)
 	return ""
 
 static func _num(v) -> bool:

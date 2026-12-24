@@ -494,7 +494,7 @@ def bust():
 
 parts = {}
 if __name__ == '__main__':
-    target = Path(__file__).resolve().parents[1]/'terrace.glb'
+    target = Path(__file__).resolve().parents[3]/'assets/character/terrace.glb'
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.context.preferences.filepaths.file_preview_type = "NONE"
     for name,color in [('Liner','27161e'),('Brow','40262a'),('Crease','b16554'),

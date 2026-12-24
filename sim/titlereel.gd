@@ -6,9 +6,9 @@ extends RefCounted
 # runs. Nothing here touches the physics: a shot chooses where bodies start (on
 # real orbits) and where the camera stands.
 
-const ORDER := ["hole", "launch", "jupiter"]
+const ORDER := ["terrace", "hole", "launch", "jupiter"]
 ## Seconds per shot, and to or from black at each end.
-const LENGTH := {"hole": 16.0, "launch": 19.0, "jupiter": 15.0}
+const LENGTH := {"terrace": 20.0, "hole": 16.0, "launch": 19.0, "jupiter": 15.0}
 const FADE := 1.4
 const KM_AU := 1000.0 / Rocketry.AU_M
 
@@ -47,10 +47,11 @@ func begin(only: String = "") -> void:
 	_index = ORDER.find(only) if _pinned else 0
 	_load(ORDER[_index])
 
-## End the reel and give back what it borrowed. The caller resets the stage.
-func stop() -> void:
+## End the reel and give back what it borrowed. The caller resets the stage, unless it
+## goes on from the terrace shot, which `keep` leaves standing.
+func stop(keep := false) -> void:
 	if not running: return
-	_teardown_shot()
+	if not keep: _teardown_shot()
 	running = false
 	_generation += 1
 	var st: SimState = main.state
@@ -62,12 +63,19 @@ func stop() -> void:
 ## Advance the reel's clock. True when a staged shot should be drawn this frame.
 func update(dt: float) -> bool:
 	if not running: return false
+	# Choosing Expedition holds the terrace, where a new one starts.
+	var wanted: bool = not _pinned and main.hud.title_menu == "expedition"
+	if wanted and _shot != "terrace":
+		_index = ORDER.find("terrace")
+		_load("terrace")
+		return false
 	if not _staged:
 		main.hud.set_title_veil(1.0)
 		return false
 	_t += dt
 	var length: float = LENGTH[_shot]
 	var veil := 0.0
+	if wanted: _t = minf(_t, length * 0.5)
 	if not _pinned:
 		veil = clampf(maxf(1.0 - _t / FADE, (_t - (length - FADE)) / FADE), 0.0, 1.0)
 	main.hud.set_title_veil(veil)
@@ -79,7 +87,7 @@ func update(dt: float) -> bool:
 
 ## Orrery shots place the camera themselves; the launch is framed by the flight pass.
 func drives_camera() -> bool:
-	return running and _staged and _shot != "launch"
+	return running and _staged and _shot not in ["launch", "terrace"]
 
 func place_camera(dt: float) -> void:
 	match _shot:
@@ -98,9 +106,11 @@ func _load(shot: String) -> void:
 		"jupiter": _stage_jupiter()
 		"hole": _stage_hole()
 		"launch": _stage_launch()
+		"terrace": _stage_terrace()
 
 func _teardown_shot() -> void:
 	local_overlay = false
+	if _shot == "terrace": main.expedition.close()
 	# The launch shot's flight is the reel's: end it here, so its teardown puts back the
 	# 1× the reel ran at before stop() restores the viewer's own speed.
 	if main.flight.active: main.end_flight()
@@ -120,6 +130,16 @@ func _quiet_stage() -> void:
 	main.toggle_mesh(false)
 	for b in main.state.bodies:
 		if b.trail != null: b.trail.node.visible = false
+
+# THE TERRACE: the explorer at the spaceport, in the Expedition's own place and light.
+
+func _stage_terrace() -> void:
+	main.load_preset("solar")
+	_quiet_stage()
+	var generation := _generation
+	while generation == _generation and main.expedition.campus == null: await main.expedition.build()
+	if generation != _generation: return
+	_staged = true
 
 # JUPITER: a telephoto view from just beyond Io, all at true scale. Io is the only
 # Galilean moon close enough to Jupiter for both to fill a frame together.

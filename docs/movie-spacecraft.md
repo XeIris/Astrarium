@@ -51,6 +51,11 @@ A six-display sloping pedestal continues into the aisle. The glass faces share a
 atlas of eight static instrument pages. Two ceiling practicals cast local shadows, and the
 brighter visible star illuminates the cabin through the canopy openings.
 
+`interior.seat` in `vehicles.gd` places the pilot seats, sticks, rudder pedals and
+armrests, for Blender and the procedural cabin alike. They were set by seating the
+[explorer](expedition.md#stage-1-the-lead-and-the-walk) in them. `seatcheck` measures
+her eyes, reach and knees, and what she touches, against the cabin's triangles.
+
 The headless return check flew a 250 km orbit through a paid deorbit burn,
 atmospheric entry, banking reversals, glide, preflare and rollout. Touchdown was
 0.73 m/s sink at 79.1 m/s ground speed, and wheel stop followed after 1.86 km.

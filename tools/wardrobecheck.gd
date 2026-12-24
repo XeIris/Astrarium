@@ -1,7 +1,7 @@
 extends SceneTree
 
 const LAB := preload("res://tools/wardrobe_lab.tscn")
-const Step := preload("res://tools/field/step.gd")
+const Step := preload("res://sim/character/step.gd")
 var checks := 0
 var failures := 0
 
@@ -83,7 +83,7 @@ func inspect_fit(lab, name: String) -> void:
 	print("%s fork %.3f m, panel depth %.3f m, zipper %.3f m"%[name,fork,depth.x,zipper])
 	for id in ["Tape","Alloy","Hide","Rubber","Skin","Knit"]:
 		var mat: ShaderMaterial = lab.materials.get(name+id)
-		expect(mat!=null and mat.get_shader_parameter("finish")==lab.FINISH[id],name+" "+id+" finish")
+		expect(mat!=null and mat.get_shader_parameter("finish")==lab.Wardrobe.FINISH[id],name+" "+id+" finish")
 
 # Height and depth of the chest's fullest point on one side. The mesh is too
 # coarse to trust its vertices, so follow the edges across a few planes.
@@ -193,7 +193,7 @@ func check_top(cut: PackedVector2Array, points: PackedVector3Array) -> void:
 func check_body(lab) -> void:
 	var shell: MeshInstance3D = lab.skeleton.get_node("Figure")
 	expect(lab.fitting and shell.is_visible_in_tree(),"open on fitting body")
-	expect(not lab.clothes.get_node("Flight").visible and not lab.clothes.get_node("Base").visible,"only body on entry")
+	expect(not lab.clothes.get_node("Flight").visible and not lab.clothes.get_node("Base").visible and not lab.clothes.get_node("Pressure").visible,"only body on entry")
 	var height := shell.get_aabb().size.y
 	expect(height>1.50 and height<1.52,"barefoot shell reaches portrait")
 	expect(is_equal_approx(lab.figure.position.y-lab.clothes.position.y,lab.FOOTBED),"reference registered at boot footbed")
@@ -337,13 +337,14 @@ func triangles(holder: Node) -> int:
 func check_cloth(lab) -> void:
 	var body := triangles(lab.figure)
 	var counts := {}
-	for fit in ["Flight","Base"]:
+	for fit in lab.wardrobe.outfits:
 		var suit: Node3D = lab.clothes.get_node(fit)
 		counts[fit] = triangles(suit)
 		var zones := {}
 		var held := 0
 		var stray := 0
 		for node: MeshInstance3D in suit.get_children():
+			if node in lab.wardrobe.panes(): continue
 			var mat: ShaderMaterial = node.material_override
 			var folds: Texture2D = mat.get_shader_parameter("folds")
 			var flexed: Texture2D = mat.get_shader_parameter("flexed")
@@ -370,16 +371,91 @@ func check_cloth(lab) -> void:
 		expect(stray==0,fit+" fold coordinates and swing in range")
 		expect(held==0,fit+" cloth held at the boot and cuff")
 		for zone in [2,3,4,5]: expect(zones.get(zone,0.)>.35,fit+" loose cloth in zone %d"%zone)
-	print("Triangles: body %d, Flight %d, Base %d"%[body,counts.Flight,counts.Base])
+	print("Triangles: body %d, suits %s"%[body,counts])
 	expect(body>20000 and body<40000,"body triangle budget")
 	expect(counts.Flight>40000 and counts.Flight<75000 and counts.Base>30000 and counts.Base<60000,"suit triangle budget")
+	# The helmet is about 14,000 of these.
+	expect(counts.Pressure>50000 and counts.Pressure<85000,"pressure suit triangle budget")
+
+# The shader presses a crease in along the normals (swing.gdshaderinc). Piping whose own
+# normals fan out would swell into a ball there, so press every trim fully and measure it.
+func check_trim(lab) -> void:
+	for fit in lab.wardrobe.outfits:
+		var worst := 0.
+		var where := ""
+		for id in ["Light","Glass","Alloy","Brass","Lining"]:
+			var node: MeshInstance3D = lab.clothes.get_node_or_null(fit+"/"+fit+id)
+			if node==null: continue
+			var data := node.mesh.surface_get_arrays(0)
+			var points: PackedVector3Array = data[Mesh.ARRAY_VERTEX]
+			var normals: PackedVector3Array = data[Mesh.ARRAY_NORMAL]
+			var bind: PackedColorArray = data[Mesh.ARRAY_COLOR]
+			var extra: PackedFloat32Array = data[Mesh.ARRAY_CUSTOM0]
+			var index: PackedInt32Array = data[Mesh.ARRAY_INDEX]
+			var pressed := points.duplicate()
+			for i in points.size(): pressed[i] += press(roundi(extra[4*i+2]),bind[i],normals[i])
+			for j in range(0,index.size(),3):
+				for k in 3:
+					var a := index[j+k]
+					var b := index[j+(k+1)%3]
+					var grown := pressed[a].distance_to(pressed[b])-points[a].distance_to(points[b])
+					if grown>worst:
+						worst = grown
+						where = "%s at %.2f, an edge of %.1f mm"%[id,points[a].y,1000.*points[a].distance_to(points[b])]
+		print("%s trim grows %.1f mm in a closed joint (%s)"%[fit,1000.*worst,where])
+		expect(worst<.006,fit+" trim keeps its shape in a closed joint")
+
+func press(zone: int, at: Color, normal: Vector3) -> Vector3:
+	if zone<2: return Vector3.ZERO
+	var knee := zone<4
+	var inner := smoothstep(-.015,.035,.5-at.b) if knee else smoothstep(-.010,.030,at.b-.5)
+	var along := absf(2.*at.r-(.508 if knee else 1.1))
+	var fill := (.016 if knee else .006)*(1.-smoothstep(.015,.065,along))
+	var give := (.010 if knee else .015)*smoothstep(.035,.085,along)*(1.-smoothstep(.12,.22,along))
+	return normal*(fill-give)*inner
+
+# Her hair is not simulated against the helmet, so the shell has to clear all of it.
+func check_helmet(lab) -> void:
+	var middle := Vector3(0.,1.56,-.02)
+	var shell := PackedVector3Array()
+	for id in ["Dome","Visor"]:
+		var data: Array = lab.clothes.get_node("Pressure/Pressure"+id).mesh.surface_get_arrays(0)
+		for i: int in data[Mesh.ARRAY_INDEX]: shell.append(data[Mesh.ARRAY_VERTEX][i]-middle)
+	# The strands farthest out in each direction are the ones that could touch.
+	var far := {}
+	for id in ["Hair","Fringe","Pin"]:
+		var node: MeshInstance3D = lab.model.get_node(id)
+		for s in node.mesh.get_surface_count():
+			for p: Vector3 in node.mesh.surface_get_arrays(s)[Mesh.ARRAY_VERTEX]:
+				var q: Vector3 = node.transform*p+Vector3.UP*(lab.EYES-lab.FOOTBED)-middle
+				var key_ := Vector3i((q.normalized()*7.).round())
+				if q.length_squared()>far.get(key_,Vector3.ZERO).length_squared(): far[key_] = q
+	var least := INF
+	var open := 0
+	for q: Vector3 in far.values():
+		var way := q.normalized()
+		var reach := -1.
+		for i in range(0,shell.size(),3):
+			var hit = Geometry3D.ray_intersects_triangle(Vector3.ZERO,way,shell[i],shell[i+1],shell[i+2])
+			if hit!=null and (reach<0. or hit.length()<reach): reach = hit.length()
+		if reach<0.: open += 1
+		else: least = minf(least,reach-q.length())
+	print("Hair clears the helmet by %.1f mm over %d directions, %d of them out of the neck"%[1000.*least,far.size(),open])
+	expect(far.size()>200 and least>.003,"hair stays inside the helmet")
+	expect(open<far.size()/12,"the shell closes around her head")
+	for node: MeshInstance3D in lab.wardrobe.shells()+lab.wardrobe.panes():
+		var data := node.mesh.surface_get_arrays(0)
+		var loose := 0
+		for i in data[Mesh.ARRAY_WEIGHTS].size():
+			if data[Mesh.ARRAY_WEIGHTS][i]>0. and String(node.skin.get_bind_name(data[Mesh.ARRAY_BONES][i]))!="Head": loose += 1
+		expect(loose==0,str(node.name)+" is rigid and turns with the head")
 
 # Bend the ball of each boot as far as the walk ever does and look for leather
 # that turns inside out.
 func check_boots(lab) -> void:
 	var rig = lab.rig
 	var angle: float = Step.BEND
-	for fit in ["Flight","Base"]:
+	for fit in lab.wardrobe.outfits:
 		var folded := 0.
 		var bent := 0.
 		for node: MeshInstance3D in lab.clothes.get_node(fit).get_children():
@@ -478,6 +554,8 @@ func run() -> void:
 		expect(not lab.model.get_node(id).visible,"portrait crop hidden "+id)
 	check_cloth(lab)
 	check_boots(lab)
+	check_trim(lab)
+	check_helmet(lab)
 	check_motion(lab)
 	check_suits(lab)
 	check_body(lab)

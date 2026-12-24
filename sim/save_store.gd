@@ -14,8 +14,8 @@ const MAX_BYTES := 64 * 1024 * 1024
 static var max_bytes := MAX_BYTES
 const NAME_MAX := 48
 const SUMMARY_MAX := 400
-## Separate slots per kind; Spaceflight and Planetary exploration share nothing yet.
-const KINDS := {"sandbox": "Sandbox", "spaceflight": "Spaceflight", "planetary": "Planetary exploration"}
+## Separate slots per kind; they share nothing yet.
+const KINDS := {"sandbox": "Sandbox", "expedition": "Expedition", "spaceflight": "Spaceflight", "planetary": "Planetary exploration"}
 const TOP_KEYS := ["format", "kind", "name", "saved", "summary", "state"]
 ## Checks point this at a temporary directory so they never read or write the player's.
 static var dir := "user://saves"
@@ -74,6 +74,11 @@ static func first_free(kind: String) -> int:
 	for e in list(kind):
 		if e.status == "empty": return int(e.slot)
 	return -1
+
+## The slot of the newest save of `kind` that reads, or −1.
+static func latest(kind: String) -> int:
+	var rows := sorted(list(kind), "date")
+	return int(rows[0].slot) if not rows.is_empty() and rows[0].status == "ok" else -1
 
 ## {ok, error, save}: the slot's envelope with its state decoded.
 static func read(kind: String, slot: int) -> Dictionary:

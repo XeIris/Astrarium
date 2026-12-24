@@ -670,7 +670,7 @@ func title_and_card() -> void:
 	var hud = main.hud
 	check("the title starts at the top menu", main.at_start and hud.title_menu == "root")
 	var labels: Array = hud._start_inner.get_children().map(func(i): return i.text)
-	check("the title offers every mode and Settings", labels == ["Sandbox", "Explore", "Learn", "Observatory", "Cosmic events", "Settings"], str(labels))
+	check("the title offers every mode and Settings", labels == ["Sandbox", "Expedition", "Explore", "Learn", "Observatory", "Cosmic events", "Settings"], str(labels))
 	hud.title_chosen("explore")
 	labels = hud._start_inner.get_children().map(func(i): return i.text)
 	check("Explore holds Spaceflight and Planetary exploration", labels == ["Spaceflight", "Planetary exploration", "Back"], str(labels))

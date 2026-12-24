@@ -603,6 +603,26 @@ func _soak_check() -> void:
 			stage._wheel(120.0)
 			if g.active or state.preset_key != "solar": failures.append("join: an edited Solar System was replaced by the Galaxy")
 			stage.load_preset("solar"),
+		"expedition": func():
+			# On foot, through every outfit at the locker, seated in both views, and out by the title.
+			stage._start("expedition", true)
+			var ex: Expedition = stage.expedition
+			for i in 900:
+				if ex.active and ex.campus != null: break
+				await stage.get_tree().process_frame
+			if ex.campus == null: failures.append("expedition: the terrace never opened")
+			for i in 20: stage.animate(1.0 / 60.0)
+			for outfit in ["base", "pressure"]:
+				ex._choose("parts.outfit", outfit); ex._choose("parts.helmet", "on")
+				for i in 4: stage.animate(1.0 / 60.0)
+				await _drawn_frame()
+			var held := ex.capture()
+			held.seat = Expedition.SEAT
+			ex.restore(held)
+			for i in 60: stage.animate(1.0 / 60.0)
+			await _drawn_frame()
+			stage.set_app_mode("sandbox")
+			for i in 5: stage.animate(1.0 / 60.0),
 		"start_screen": func():
 			stage.quit_to_start(); await stage.get_tree().process_frame
 			stage._start("sandbox"); stage.load_preset("solar"); stage.set_process(false),

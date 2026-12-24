@@ -143,6 +143,16 @@ nothing back: not to `Climate`, not to any body. Its scales come from the world,
 On Earth, Mars and the Moon the height at a pin and under its far grid is measured (`PlanetElevation`,
 built by `tools/build_planet_relief.py`); the map's coast still decides land or sea.
 
+## The Expedition
+
+`sim/expedition/` is the explorer's own mode, in local metres in `pipe.model_root`; the orrery holds still
+behind it and nothing of it exists until the title or the mode asks. `Terrace` is one list of blocks that both
+`Campus` draws and `Footing` collides with: never add a wall to one alone. She is `sim/character/`, whose mesh
+and folds are built by `tools/portrait/source/` and `tools/wardrobe/source/` (foundation before wardrobe: the
+suits borrow its weights). An outfit, colour or shape is an id in `Appearance`, which a save stores: add ids,
+never rename one. The pilot seats, sticks and pedals are `interior.seat` in `vehicles.gd`, read by Blender, the
+procedural cabin and `Sitting` alike. See [stage 1](docs/expedition.md#stage-1-the-lead-and-the-walk).
+
 ## Cosmic events
 
 `sim/events/` replays observed events on a UTC clock ([docs/events.md](docs/events.md)). The event is
@@ -164,7 +174,7 @@ mass, position or velocity. `ctx` is a `VisualCtx`
 ## Saved games
 
 `sim/save_game.gd` decides what a save holds and puts it back. `sim/save_store.gd` holds
-ten slots per kind (sandbox, spaceflight, planetary), and `sim/save_codec.gd` keeps
+ten slots per kind (sandbox, spaceflight, planetary, expedition), and `sim/save_codec.gd` keeps
 ints, non-finite floats and every double's bits through JSON. A save is validated whole
 before the stage changes, and capture refuses a scene that would not load back. New
 integrated state on a body, a climate or a vessel must be saved too, or a loaded game
@@ -287,6 +297,9 @@ frozen numeric reference must be explained, never hidden by wider tolerances.
 - spawn/edit/preset input domain: `tools/structureinputcheck.tscn`
 - saved games, their slots, the save card, the title menus or Planetary exploration's
   world map: `tools/gamesavecheck.tscn` (`-- settings=default`)
+- the Expedition, its place, locker, seat or save: `tools/expeditioncheck.tscn` (`-- settings=default title=0`);
+  the explorer's mesh, outfits, motion or head: `tools/portraitcheck.gd`, `tools/wardrobecheck.gd` and
+  `tools/fieldcheck.gd`; her fit in the shuttle's seat: `tools/seatcheck.gd`, with and without `assets=0`
 - how the flat maps follow a body, or the picker's clock (`ExploreMap`, `SpaceMap`):
   `tools/mapcheck.tscn`
 - scenario files, their reader, uploads or the Custom group: `tools/scenariofilecheck.tscn`

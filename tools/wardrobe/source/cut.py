@@ -14,11 +14,13 @@ SWATCHES = {
     "Twill":"414153", "Marine":"393b52", "Knit":"222031", "Lining":"d06b32",
     "Tape":"38303b", "Bound":"221e29", "Brass":"dbb37c", "Alloy":"b7a497",
     "Glove":"37303f", "Hide":"56485a", "Crepe":"96867d", "Rubber":"261f2b",
+    "Frost":"dcd7da", "Dove":"a5a4b4", "Carbon":"33364a", "Dome":"dfdadb", "Liner":"262735",
+    "Visor":"a8c4d6", "Crest":"d06b32", "Seal":"b9b2b4",
     "Skin":"ffceae", "Nail":"efac96", "Light":"ffd781", "Glass":"203846"
 }
 
 
-WOVEN = ("Marine","Canvas","Twill","Indigo")
+WOVEN = ("Marine","Canvas","Twill","Indigo","Frost","Dove","Carbon")
 
 
 def mix(a,b,t):
@@ -80,6 +82,8 @@ class Pattern:
         self.patches = {}
         self.raw = {}
         self.stiff = False
+        # Cloths to cut a borrowed pattern from instead of its own.
+        self.swap = {}
 
     def finish_piece(self,region):
         # Fabric sections combine disconnected parts. Preserve the cut
@@ -91,6 +95,7 @@ class Pattern:
                 pieces.append((start,len(verts),region))
 
     def surface(self,cloth,points,quads,flip):
+        cloth = self.swap.get(cloth,cloth)
         verts,faces,uv,edges = self.sections.setdefault(cloth,([],[],[],[]))
         offset = len(verts)
         self.raw.setdefault(cloth,[]).extend(points)
@@ -108,6 +113,7 @@ class Pattern:
         ground marks the garment itself. Trim is sewn to it, so it is thinned first.
         along names the panel axis whose stations this strip has to share.
         """
+        cloth = self.swap.get(cloth,cloth)
         verts,faces,uv,edges = self.sections.setdefault(cloth,([],[],[],[]))
         start = len(verts)
         raw = self.raw.setdefault(cloth,[])
@@ -130,6 +136,7 @@ class Pattern:
 
     def panel(self, cloth, surface, w, h, lift, nx=12, ny=8, hems="xy"):
         # Fold the return under the piece, leaving a raised rolled edge.
+        cloth = self.swap.get(cloth,cloth)
         body = len(self.sections.get(cloth,([],))[0])
         self.grid(cloth,nx,ny,lambda u,v,d: surface(u,v,lift-d),(w,h),hems,min(1.6,lift*.35))
         for along in (True,False):
