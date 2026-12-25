@@ -80,7 +80,7 @@ func _init(on: Terrace) -> void:
 	_here.add_child(berth)
 	add_child(cars)
 	cars.stock("terrace",ground)
-	for part in island.get_children():
+	for part: Node in island.get_children()+[_here]:
 		if part.has_meta("trunks"): cars.root(part.get_meta("trunks"),Transform3D.IDENTITY)
 	lay(Transform3D.IDENTITY,"terrace")
 
@@ -470,14 +470,14 @@ func posts_here() -> Array[Vector3]:
 func stand_train(aboard := false) -> void:
 	train.transform = (Transform3D.IDENTITY if aboard or place==home_stop else _frame.affine_inverse()*Crescent.frame(home_stop)).translated_local(Crescent.DOCK)
 
-# The cable car's cabin, there from the first time she is where it is seen from inside.
+# The cable car's cabin, there from the first time she is where it is seen from, and the other one, at the far end of the
+# rope from it.
 var cab: Node3D = null
+var mate: Node3D = null
 var _leaves: Array[MeshInstance3D] = []
 
 func slide_cab(gates_: Array) -> void:
-	if gates_.is_empty():
-		if cab!=null: cab.visible = false
-		return
+	if gates_.is_empty() and not areas.has("research"): return
 	if cab==null:
 		cab = Node3D.new()
 		cab.name = "Cabin"
@@ -487,10 +487,62 @@ func slide_cab(gates_: Array) -> void:
 		for b in alone.blocks: solid.box(b.box,b.mat,.01)
 		Gondola.dress(solid)
 		solid.build(cab,_finish)
-		for gate in alone.gates: cab.set_meta("doors",cab.get_meta("doors",[])+[_panels(gate,cab)])
+		for gate in alone.gates:
+			cab.set_meta("doors",cab.get_meta("doors",[])+[_panels(gate,cab)])
+			_hang(gate,cab.get_meta("doors")[-1])
+		cab.set_meta("shut",alone.gates)
+		var over := Node3D.new()
+		over.name = "Carriage"
+		over.position = Gondola.CAB+Vector3.UP*Gondola.PIN
+		solid = Masonry.new()
+		Gondola.carriage(solid)
+		solid.build(over,_finish)
+		cab.add_child(over)
+		for mesh: GeometryInstance3D in cab.find_children("*","GeometryInstance3D",true,false): mesh.visibility_range_end = SEEN
+		mate = cab.duplicate()
+		mate.name = "Mate"
 		add_child(cab)
-	cab.visible = true
-	for i in gates_.size(): _hang(gates_[i],cab.get_meta("doors")[i])
+		add_child(mate)
+	for i in 2: _hang(gates_[i] if i<gates_.size() else cab.get_meta("shut")[i],cab.get_meta("doors")[i])
+
+const SEEN := 1600.
+## How fast the rope runs while no cabin is on it, m/s: slow enough for one to take hold of.
+const CREEP := 1.6
+# Which way it runs past her cabin and how fast, + up, and how far it has.
+var _pace := 0.
+var _run := 0.
+
+## Move the cable car on by `dt`: the rope and the wheels it goes round, both cabins, and the carriages over them, which
+## lie along the rope. `trip` is the ride she is on, if she is.
+func hoist(trip: RefCounted, dt: float) -> void:
+	if cab==null: return
+	var line := Crescent.lift()
+	var riding: bool = trip!=null and trip.lifted()
+	var up: bool = trip.ahead() if riding else place!="summit"
+	var s: float = trip.along() if riding else (0. if up else line.length)
+	# It is ready to go the way the next cabin will, and turns round for that once one has come in.
+	var want := (1. if up else -1.)*maxf(CREEP,trip.speed() if riding else 0.)
+	if not riding: _pace = clampf(_pace,-2.*CREEP,2.*CREEP)
+	_pace = move_toward(_pace,want,dt*1.2)
+	_run = fposmod(_run+_pace*dt,TAU*Gondola.ROUND)
+	for id: String in ["research","summit"]:
+		if areas.has(id) and areas[id].has_meta("wheel"): areas[id].get_meta("wheel").rotation.y = -_run/Gondola.ROUND
+	# Where she is in neither station it stands at the foot.
+	cab.transform = Transform3D.IDENTITY if riding or place in ["research","summit"] else _frame.affine_inverse()*Crescent.frame("research")
+	cab.get_node("Carriage").rotation.z = -line.pitch(s)
+	mate.transform = _frame.affine_inverse()*line.other(s)
+	mate.get_node("Carriage").rotation.z = -line.pitch(line.length-s)
+
+## The wheel of one of the cable car's stations, into the area's own node, where hoist() finds it to turn.
+func bullwheel(node: Node3D, foot: bool) -> void:
+	var out := masonry()
+	Gondola.wheel(out)
+	var it := Node3D.new()
+	it.name = "Bullwheel"
+	it.position = Gondola.CAB+Gondola.WHEEL*Vector3(-1. if foot else 1.,1.,1.)
+	out.build(it,_finish)
+	node.add_child(it)
+	node.set_meta("wheel",it)
 
 ## Height of what is underfoot at a point of the current place, along the island's up: an area's ground, the
 ## road, the country or the sea.
@@ -890,10 +942,13 @@ func _coast() -> void:
 	const GRID := Vector2i(205,136)
 	const FINE := Rect2i(63,4,48,16)
 	var step := HILLS.size/Vector2(GRID-Vector2i.ONE)
-	turf(HILLS,GRID,academic,_here,func(p: Vector2) -> bool: return _apart(p)>9. and Vector2(p.x+98.,p.y+40.).length()>19. and track(p)>9. and not Academy.HUMP.has_point(p),1500,FINE.grow(-1))
+	turf(HILLS,GRID,academic,_here,Callable(),1500,FINE.grow(-1))
 	var strand := Rect2(HILLS.position+Vector2(FINE.position)*step,Vector2(FINE.size)*step)
 	turf(strand,FINE.size*3+Vector2i.ONE,_strand.bind(strand),_here,Callable(),0)
 	_land(_noise,Vector2(-104.,-34.),Vector2(58.,40.),13.,.62,true,111)
+	# Planted once all of the ground is there, since pieces of it overlap.
+	_wood(_round[0],_here,func(p: Vector2) -> bool: return _apart(p)>9. and Vector2(p.x+98.,p.y+40.).length()>19. and track(p)>9. and not Academy.HUMP.has_point(p),1500,ground)
+	_wood(_round[2],_here,func(p: Vector2) -> bool: return Vector2(p.x+98.,p.y+40.).length()>17.,900,ground)
 	_land(_noise,Vector2(258.,-352.),Vector2(112.,52.),7.,.25,false,61)
 	_seawall(far)
 	_observatory(far,Vector3(-98.,12.2,-40.))
@@ -962,6 +1017,9 @@ static func academic(p: Vector2) -> float:
 	y += 34.*clampf(broad,.12,1.)*(.62+.38*ridge)*smoothstep(8.,150.,out)*smoothstep(12.,95.,inland)*smoothstep(0.,110.,rim)*cut
 	y += .8*_noise.get_noise_2d(p.x*8.,p.y*8.)*smoothstep(4.,30.,out)*smoothstep(0.,20.,inland)
 	if out<14.: y = lerpf(Crescent.LEVEL-.016,y,smoothstep(1.5,14.,out))
+	# The island road runs in to the car park over it.
+	var aside := absf(p.x-Crescent.ROAD_TO.x)
+	if aside<16. and p.y>Academy.END: y = minf(y,lerpf(y,Crescent.LEVEL-.45,smoothstep(Academy.END,Academy.END+5.,p.y)*(1.-smoothstep(8.,16.,aside))))
 	if rim<45.: y -= .7*(1.-rim/45.)
 	if gap<8. and p.y>-40.: y = minf(y,lerpf(-1.35,y,smoothstep(3.6,8.,gap)))
 	# Nothing rises through the terrace or the apron.
@@ -1013,10 +1071,10 @@ func turf(rect: Rect2, grid: Vector2i, height: Callable, into: Node3D, wooded: C
 	node.material_override = _finish("land")
 	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	into.add_child(node)
-	if pines>0: _wood(rect,grid,tall,into,wooded,pines,ground if on==null else on)
 	var out := Field.new(rect,grid,tall,gap)
 	if into!=_here:
 		into.set_meta("field",out)
+		if pines>0: _wood(out,into,wooded,pines,on)
 		return out
 	_round.append(out)
 	_shoal("bed" if pines>0 else "strand",rect,grid,tall)
@@ -1064,7 +1122,6 @@ func _land(noise: FastNoiseLite, at: Vector2, size: Vector2, high: float, flat: 
 	_round.append(Field.new(Rect2(at-size,size*2.),Vector2i(W,W),tall))
 	Garden.boulders(Rect2(at-size,size*2.),Vector2i(W,W),tall,WATER,170,rng,_here)
 	if wooded: _shoal("head",Rect2(at-size,size*2.),Vector2i(W,W),tall)
-	if wooded: _wood(Rect2(at-size,size*2.),Vector2i(W,W),tall,_here,func(p: Vector2) -> bool: return Vector2(p.x+98.,p.y+40.).length()>17.,900,ground)
 
 # Tell the sea how the ground lies under it, which is what its colour and its foam go by.
 func _shoal(name_: String, rect: Rect2, grid: Vector2i, tall: PackedFloat32Array) -> void:
@@ -1073,15 +1130,34 @@ func _shoal(name_: String, rect: Rect2, grid: Vector2i, tall: PackedFloat32Array
 	var step := rect.size/Vector2(grid-Vector2i.ONE)
 	water.set_shader_parameter(name_+"_at",Vector4(rect.position.x-.5*step.x,rect.position.y-.5*step.y,grid.x*step.x,grid.y*step.y))
 
+# Whether the ground of `on` is bare for `r` round p: nothing laid there, and no road, runway or line across it.
+static func _bare(on: Precinct, p: Vector2, r: float) -> bool:
+	var home := on.frame()*Vector3(p.x,0.,p.y)
+	if Roads.held().clear(Vector2(home.x,home.z))<r or on.built(p): return false
+	for k in 8: if on.built(p+Vector2.from_angle(TAU*k/8.)*r): return false
+	return true
+
+# The highest of what is drawn at p of a place whose own ground is `field`, in its metres. Asked while that is made,
+# when ground_at() does not know of it yet, but for the terrace, whose ground is in pieces.
+func _soil(field: Field, frame: Transform3D, p: Vector2) -> float:
+	var home := frame*Vector3(p.x,0.,p.y)
+	if field in _round: return ground_at(home)
+	var q := Vector2(home.x,home.z)
+	return Roads.held().over(q,maxf(field.at(p)+frame.origin.y,Country.held().at(q)))-frame.origin.y
+
 # Woods on whatever is neither shore nor cliff, thick in some places and open in others, with bushes
 # along their edges. Within sight of her feet they are models, and pictures beyond.
-func _wood(rect: Rect2, grid: Vector2i, tall: PackedFloat32Array, into: Node3D, may: Callable, count: int, on: Precinct) -> void:
+func _wood(field: Field, into: Node3D, may: Callable, count: int, on: Precinct) -> void:
 	const CLOSE := 34.
+	var rect := field.rect
+	var grid := field.grid
+	var tall := field.tall
+	var frame := on.frame()
 	# A wood of one's own dice, since two places may be made at once.
 	var rng := self.rng if into==_here else RandomNumberGenerator.new()
 	if into!=_here: rng.seed = 5+hash(on.title)
 	var far := Garden.Thicket.new()
-	var trunks := PackedVector3Array()
+	var trunks: PackedVector3Array = into.get_meta("trunks",PackedVector3Array())
 	var step := rect.size/Vector2(grid.x-1,grid.y-1)
 	for i in count:
 		var p := rect.position+Vector2(rng.randf_range(.02,.98),rng.randf_range(.02,.98))*rect.size
@@ -1094,16 +1170,18 @@ func _wood(rect: Rect2, grid: Vector2i, tall: PackedFloat32Array, into: Node3D, 
 			if n.x<2 or n.y<2 or n.x>grid.x-3 or n.y>grid.y-3: continue
 			var at := n.y*grid.x+n.x
 			var slope := Vector2(tall[at+1]-tall[at-1],tall[at+grid.x]-tall[at-grid.x])/(2.*step)
-			var y := tall[at]+slope.dot((g-Vector2(n))*step)
-			if y<WATER+4.1 or slope.length()>.85 or not may.call(q): continue
+			if field.at(q)<WATER+4.1 or slope.length()>.85 or not may.call(q): continue
 			var die := rng.randf()
 			var id := "shrub_a" if thick<-.05 or die<.12 else ("spruce_a" if die<.55 else ("spruce_b" if die<.80 else ("tree_b" if die<.92 else "tree_c")))
+			var stem: float = Garden.KINDS[id].stem
+			if not _bare(on,q,2.6 if stem>0. else 1.2) or stem>0. and slope.length()>Garden.STEEP: continue
 			var big := rng.randf_range(.75,1.45)
-			var to := Transform3D(Basis(Vector3.UP,rng.randf()*TAU).scaled(Vector3(big,big*rng.randf_range(.9,1.25),big)),Vector3(q.x,y-.12,q.y))
+			var y := _soil(field,frame,q)
+			var to := Transform3D(Basis(Vector3.UP,rng.randf()*TAU).scaled(Vector3(big,big*rng.randf_range(.9,1.25),big)),Vector3(q.x,y-Garden.SUNK,q.y))
 			var close := on.floors.any(func(r: Rect2) -> bool: return q.distance_to(q.clamp(r.position,r.end))<CLOSE)
 			if close: Garden.stand(id+"_mid" if id.begins_with("tree") else id,to,into,0.,CLOSE)
 			far.add(id,to,CLOSE if close else 0.,rng)
-			if id!="shrub_a": trunks.append(Vector3(q.x,q.y,.20*big))
+			if stem>0.: trunks.append(Vector3(q.x,q.y,stem*big))
 	into.set_meta("trunks",trunks)
 	# Low scrub over the open country on the way to the pads, where nothing tall may stand.
 	if on is LaunchPark:
@@ -1112,9 +1190,9 @@ func _wood(rect: Rect2, grid: Vector2i, tall: PackedFloat32Array, into: Node3D, 
 			var q := rect.position+g*step
 			var thick := _noise.get_noise_2d(q.x*1.6+300.,q.y*1.6)
 			if thick<rng.randf_range(-.2,.25) or LaunchDress._track(q)<11. or absf(q.y-LaunchPark.VAN.z)<8.: continue
-			if on.floors.any(func(r: Rect2) -> bool: return q.distance_to(q.clamp(r.position,r.end))<16.): continue
+			if on.floors.any(func(r: Rect2) -> bool: return q.distance_to(q.clamp(r.position,r.end))<16.) or not _bare(on,q,1.2): continue
 			var big := rng.randf_range(.45,1.15)
-			far.add("shrub_a",Transform3D(Basis.from_scale(Vector3(big*1.3,big*.8,big*1.3)),Vector3(q.x,tall[roundi(g.y)*grid.x+roundi(g.x)]-.06,q.y)),0.,rng)
+			far.add("shrub_a",Transform3D(Basis.from_scale(Vector3(big*1.3,big*.8,big*1.3)),Vector3(q.x,_soil(field,frame,q)-.06,q.y)),0.,rng)
 	var node := far.node(_finish("green_far"))
 	node.name = "Woods"
 	into.add_child(node)

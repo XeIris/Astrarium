@@ -396,7 +396,7 @@ func _dish() -> void:
 	lamps.append({"at": p.at(0.,2.5,1.2), "reach": 4.5, "power": 1.2})
 
 func _cable() -> void:
-	pave(Rect2(-44.,200.,30.,25.),"pine_deck")
+	Gondola.deck(self,Rect2(-44.,198.,30.,27.),true,"pine_deck")
 	Gondola.station(self,true)
 	spots.append({"id": "cable", "at": Vector3(-15.,LEVEL,209.), "yaw": -PI*.5, "say": "Ride up to the observatory"})
 	# The house beside the platform: a window to ask at, the board over it, and seats before it.
@@ -424,6 +424,7 @@ func _cable() -> void:
 func _dress(campus: Campus, node: Node3D, out: RefCounted) -> void:
 	_garden(campus,node,out)
 	Gondola.hall(out,true)
+	campus.bullwheel(node,true)
 	for f: Shed.Frame in sheds:
 		var p := f.plot
 		Dress.plinth(out,p,f.half,f.deep,1.75,"pine_rubble")

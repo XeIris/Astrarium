@@ -35,6 +35,14 @@ func rough(_p: Vector3) -> bool:
 func sloped(_p: Vector3) -> bool:
 	return true
 
+## Which way she sets off who would go along `wish` from p, both a metre long, or ZERO where she would not try.
+func willing(_p: Vector3, wish: Vector3) -> Vector3:
+	return wish
+
+## How much the ground rises along `along` just ahead, as a share of the way.
+func grade(_p: Vector3, _along: Vector3) -> float:
+	return 0.
+
 ## Keep the body where it can stand. `from` is where it stood before.
 func limit(p: Vector3, _from: Vector3) -> Vector3:
 	return p

@@ -51,8 +51,10 @@ func _arrive() -> void:
 func _lay() -> void:
 	hard.append(TERRACE)
 	for r: Rect2 in STONE: pave(r,"pine_terrace")
-	pave(Rect2(-36.,202.,22.6,20.),"pine_deck")
+	Gondola.deck(self,Rect2(-36.,201.,22.6,21.),false,"pine_deck")
 	Gondola.station(self,false)
+	# What shows of the deck where the bay runs out through its edge.
+	for z: Vector2 in [Vector2(201.,pit.position.y),Vector2(pit.end.y,222.)]: block(Vector2(-13.62,-13.42),Vector2(LEVEL-1.9,LEVEL-.02),z,"pine_dry",false,false)
 	for r: Rect2 in DRY:
 		var x := Vector2(r.position.x,r.end.x)
 		var z := Vector2(r.position.y,r.end.y)
@@ -88,8 +90,14 @@ func over(p: Vector2) -> bool:
 	for r: Rect2 in DECKS: if r.has_point(p): return true
 	return false
 
-## The mountain comes up close to the stone. What is far under the walk stays there.
+## The mountain comes up close to the stone. What is far under the walk stays there. The cable car's bay runs on out of
+## the deck as a cutting, to where the hill has fallen away under the rope.
 func land(p: Vector2) -> float:
+	var y := _mountain(p)
+	if p.x<pit.end.x: return y
+	return minf(y,lerpf(LEVEL-Gondola.DEEP-.12,y,smoothstep(.4,6.5,maxf(pit.position.y-p.y,p.y-pit.end.y))))
+
+func _mountain(p: Vector2) -> float:
 	var out := out_of(p)
 	var y := lerpf(LEVEL-.016,relief(p),smoothstep(1.5,16.,out)) if out<16. else relief(p)
 	var rim := _rim(p)
@@ -233,6 +241,7 @@ func _weather() -> void:
 func _dress(campus: Campus, node: Node3D, out: RefCounted) -> void:
 	_ground(campus,node)
 	Gondola.hall(out,false)
+	campus.bullwheel(node,false)
 	_drum(out)
 	for u: float in [-1.93,-.97]:
 		var q := func(y: float, w: float) -> Vector3: return DOME+Vector3(u,y,w)

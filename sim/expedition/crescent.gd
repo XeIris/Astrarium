@@ -224,24 +224,43 @@ static func lift() -> Lift:
 	if _lift==null: _lift = Lift.new(frame("research"),frame("summit"))
 	return _lift
 
-# A cabin on its rope: as fast as today's large ones, and always level. The rope goes from tower to tower,
-# which stand where a string drawn tight over the mountain, CLEAR above it, would touch.
+# A cabin on its ropes: as fast as today's large ones, and always level. The ropes go from tower to tower, which stand
+# where a string drawn tight over the mountain, and clear of it, would touch. Through either station they run level.
 class Lift:
 	const TOP := 12.
 	const PULL := .4
+	## How far over the country the rope's cabin keeps, m: this much, and so much more for each metre from the nearer
+	## station, up to CLEAR. The rope then sags into some of that between towers.
+	const LOW := 3.
+	const MORE := .12
 	const CLEAR := 46.
-	const STEP := 50.
+	const STEP := 12.
 	## How far the rope hangs under the straight from tower to tower, of its length.
 	const SAG := .014
+	## No two towers are nearer to each other than this, nor the first to a station than that, m.
+	const APART := 170.
+	const FIRST := 42.
+	## Where the level through a station ends, from the docked cabin's middle, and how far to either side of there and of
+	## a tower the rope takes to bend.
+	const LEAD := 6.
+	const TURN := 5.
+	const SADDLE := 8.
+	## Half the carriage's wheels stand this far before its middle, and the pin the cabin hangs from is this far under the ropes.
+	const TRUCK := 1.62
+	const PIN := .55
+	## From one way's ropes to the other's, m, on the left of the way up.
+	const BESIDE := 6.2
 	var a := Vector3.ZERO
 	var b := Vector3.ZERO
 	var axes := Basis.IDENTITY
 	var length := 0.
 	var duration := 0.
-	## Where the rope is held, its ends first and last: how far along level ground, and how high.
+	## Where the rope is held: how far along level ground, and how high its cabin's floor is there. The two ends of either
+	## station's level come first and last.
 	var held := PackedVector2Array()
-	# The rope sampled along itself, and how far each sample is.
-	var _far := PackedFloat32Array()
+	var _way := Vector2.ZERO
+	# The rope sampled along itself, and how far each sample is. It begins and ends a little beyond the docked cabins.
+	var _far := PackedFloat64Array()
 	var _points := PackedVector3Array()
 
 	func _init(foot: Transform3D, top: Transform3D) -> void:
@@ -249,33 +268,78 @@ class Lift:
 		a = foot*Gondola.CAB
 		b = top*Gondola.CAB
 		var level := Vector2(b.x-a.x,b.z-a.z)
-		var n := ceili(level.length()/STEP)
-		var line := PackedVector2Array([Vector2(0.,a.y)])
-		for i in range(4,n-2):
-			var p := Vector2(a.x,a.z)+level*i/n
-			line.append(Vector2(level.length()*i/n,maxf(WATER,Country.held().at(p))+minf(CLEAR,14.+.12*level.length()*(n-i)/n)))
-		line.append(Vector2(level.length(),b.y))
-		# The upper hull, but for the points that hardly bend it.
-		for p in line:
-			while held.size()>1 and (held[-1]-held[-2]).cross(p-held[-2])>=0.: held.remove_at(held.size()-1)
-			held.append(p)
-		var kept := PackedVector2Array([held[0]])
-		for i in range(1,held.size()-1):
-			if held[i].x-kept[-1].x>300. and held[-1].x-held[i].x>100.: kept.append(held[i])
-		kept.append(held[-1])
-		held = kept
-		var way := level.normalized()
-		for i in held.size()-1:
-			var span := held[i+1]-held[i]
-			var m := ceili(span.x/20.)
-			for k in m+(1 if i==held.size()-2 else 0):
-				var u := float(k)/m
-				var x := held[i].x+span.x*u
-				_points.append(Vector3(a.x+way.x*x,held[i].y+span.y*u-SAG*4.*u*(1.-u)*span.x,a.z+way.y*x))
+		var whole := level.length()
+		_way = level/whole
+		var hull := PackedVector2Array([Vector2(LEAD,a.y)])
+		var x := FIRST
+		while x<whole-FIRST:
+			_wrap(hull,Vector2(x,_ground(x)+minf(CLEAR,LOW+MORE*minf(x,whole-x))))
+			x += STEP
+		_wrap(hull,Vector2(whole-LEAD,b.y))
+		# Two towers too close are one, higher, where the ropes beyond them would meet.
+		var i := 1
+		while i<hull.size()-2:
+			if hull[i+1].x-hull[i].x<APART:
+				var u := hull[i]-hull[i-1]
+				var v := hull[i+2]-hull[i+1]
+				hull[i] = hull[i-1]+u*((hull[i+1]-hull[i-1]).cross(v)/u.cross(v))
+				hull.remove_at(i+1)
+				i = maxi(1,i-1)
+			else: i += 1
+		held.append(Vector2(0.,a.y))
+		held.append_array(hull)
+		held.append(Vector2(whole,b.y))
+		x = -LEAD
+		while x<whole+LEAD:
+			_points.append(_at(x))
+			var step := 20.
+			for at in held: if absf(x-at.x)<SADDLE+20.: step = .5
+			# One sample falls just where the upper cabin stands.
+			x = whole if x<whole and x+step>whole else x+step
+		_points.append(_at(whole+LEAD))
 		_far.append(0.)
-		for i in range(1,_points.size()): _far.append(_far[-1]+_points[i].distance_to(_points[i-1]))
-		length = _far[-1]
+		for k in range(1,_points.size()): _far.append(_far[-1]+_points[k].distance_to(_points[k-1]))
+		var from := _nearest(a)
+		length = _nearest(b)-from
+		for k in _far.size(): _far[k] -= from
 		duration = length/TOP+TOP/PULL
+
+	static func _wrap(hull: PackedVector2Array, p: Vector2) -> void:
+		while hull.size()>1 and (hull[-1]-hull[-2]).cross(p-hull[-2])>=0.: hull.remove_at(hull.size()-1)
+		hull.append(p)
+
+	# The highest of the country under both ways, x m out.
+	func _ground(x: float) -> float:
+		var y := WATER
+		for off: float in [-2.,BESIDE*.5,BESIDE+2.]: y = maxf(y,Country.held().at(Vector2(a.x,a.z)+_way*x+Vector2(_way.y,-_way.x)*off))
+		return y
+
+	# How high the straight or the sagging rope between held[i] and the next is at x, and how steep.
+	func _span(i: int, x: float) -> Vector2:
+		var from := held[i]
+		var to := held[i+1]-from
+		var u := (x-from.x)/to.x
+		var sag := SAG*4. if i>0 and i<held.size()-2 else 0.
+		return Vector2(from.y+to.y*u-sag*u*(1.-u)*to.x,to.y/to.x-sag*(1.-2.*u))
+
+	func _at(x: float) -> Vector3:
+		var i := 0
+		while i<held.size()-2 and x>held[i+1].x: i += 1
+		var y := _span(i,x).x
+		for k: int in [i,i+1]:
+			if k==0 or k==held.size()-1: continue
+			var half := TURN if k==1 or k==held.size()-2 else SADDLE
+			var u := (x-held[k].x+half)/(2.*half)
+			if u<=0. or u>=1.: continue
+			var p := _span(k-1,held[k].x-half)
+			var q := _span(k,held[k].x+half)
+			y = (2.*u*u*u-3.*u*u+1.)*p.x+(u*u*u-2.*u*u+u)*2.*half*p.y+(3.*u*u-2.*u*u*u)*q.x+(u*u*u-u*u)*2.*half*q.y
+		return Vector3(a.x+_way.x*x,y,a.z+_way.y*x)
+
+	func _nearest(p: Vector3) -> float:
+		var best := 0
+		for k in _points.size(): if _points[k].distance_squared_to(p)<_points[best].distance_squared_to(p): best = k
+		return _far[best]
 
 	func reach(t: float) -> float:
 		if t<=0.: return 0.
@@ -288,23 +352,48 @@ class Lift:
 	func speed(s: float) -> float:
 		return minf(TOP,sqrt(2.*PULL*maxf(0.,minf(s,length-s))))
 
-	## The middle of its floor.
-	func place(s: float) -> Vector3:
+	func _on(s: float) -> Vector3:
 		var i := clampi(_far.bsearch(s),1,_far.size()-1)
 		return _points[i-1].lerp(_points[i],clampf((s-_far[i-1])/(_far[i]-_far[i-1]),0.,1.))
+
+	## How steeply the carriage climbs there, from its back wheels to its front ones, rad.
+	func pitch(s: float) -> float:
+		var way := _on(s+TRUCK)-_on(s-TRUCK)
+		return atan2(way.y,Vector2(way.x,way.z).length())
+
+	## The middle of the cabin's floor. It hangs from a pin square under the carriage, not under a point of the rope.
+	func place(s: float) -> Vector3:
+		var up := pitch(s)
+		return (_on(s-TRUCK)+_on(s+TRUCK))*.5+Vector3(_way.x*sin(up),1.-cos(up),_way.y*sin(up))*PIN
 
 	func frame(s: float) -> Transform3D:
 		return Transform3D(axes,place(s)-axes*Gondola.CAB)
 
-	## Every point of the rope, m under which hangs the cabin's floor.
-	func rope() -> PackedVector3Array:
-		return _points
+	## The other cabin, which comes down as this one goes up, on ropes of its own.
+	func other(s: float) -> Transform3D:
+		return frame(length-s).translated_local(Vector3(0.,0.,-BESIDE))
 
-	## The head of each tower.
-	func towers() -> PackedVector3Array:
+	## The rope between the stations' own rails, as high as the floor of a cabin on it, with a point wherever it bends.
+	func rope() -> PackedVector3Array:
 		var out := PackedVector3Array()
-		var way := Vector2(b.x-a.x,b.z-a.z).normalized()
-		for i in range(1,held.size()-1): out.append(Vector3(a.x+way.x*held[i].x,held[i].y,a.z+way.y*held[i].x))
+		for k in _points.size():
+			if _far[k]<LEAD+TURN or _far[k]>length-LEAD-TURN: continue
+			var way := _points[k]-(_points[k] if out.is_empty() else out[-1])
+			var ahead := _points[mini(k+1,_points.size()-1)]-_points[k]
+			if out.is_empty() or way.length()>36. or ahead.angle_to(way)>.008 or _far[k+1]>length-LEAD-TURN: out.append(_points[k])
+		return out
+
+	## How high the rope is over a docked cabin's at x m out from it, through the station at the foot or at the top.
+	func rise(x: float, foot: bool) -> float:
+		return _at(x).y-a.y if foot else _at(held[-1].x-x).y-b.y
+
+	## Where the ropes bend over each tower: points of the rope, the middle one at the tower.
+	func towers() -> Array[PackedVector3Array]:
+		var out: Array[PackedVector3Array] = []
+		for i in range(2,held.size()-2):
+			var bend := PackedVector3Array()
+			for k in 9: bend.append(_at(held[i].x+.65*(k-4)))
+			out.append(bend)
 		return out
 
 # Straights joined by arcs, sampled every few metres, on the terrace's x and z.

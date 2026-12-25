@@ -32,15 +32,19 @@ const PROPS: Array[String] = ["tree_a","tree_a_mid","tree_b","tree_b_mid","tree_
 	"lamp_post","boulder_a","boulder_b","boulder_c"]
 
 ## Plants: the side of the square each is painted in (FRAMES in scenery_props.py), its pictures on the
-## green_far tile, and the colour of its leaves there.
+## green_far tile, the colour of its leaves there, and how near its middle anyone gets, m: a trunk, or a spruce's skirts.
 const KINDS := {
-	"tree_a": {"frame": 7.1, "cells": [0,1,14], "tint": Color("475a35")},
-	"tree_b": {"frame": 6.8, "cells": [2,3,13], "tint": Color("445631")},
-	"tree_c": {"frame": 8.4, "cells": [4,5], "tint": Color("56673a")},
-	"spruce_a": {"frame": 6.8, "cells": [6,7,15], "tint": Color("354a32")},
-	"spruce_b": {"frame": 5.4, "cells": [8,9], "tint": Color("394d35")},
-	"shrub_a": {"frame": 2.6, "cells": [10,11,12], "tint": Color("53633a")},
+	"tree_a": {"frame": 7.1, "cells": [0,1,14], "tint": Color("475a35"), "stem": .20},
+	"tree_b": {"frame": 6.8, "cells": [2,3,13], "tint": Color("445631"), "stem": .20},
+	"tree_c": {"frame": 8.4, "cells": [4,5], "tint": Color("56673a"), "stem": .20},
+	"spruce_a": {"frame": 6.8, "cells": [6,7,15], "tint": Color("354a32"), "stem": .42},
+	"spruce_b": {"frame": 5.4, "cells": [8,9], "tint": Color("394d35"), "stem": .42},
+	"shrub_a": {"frame": 2.6, "cells": [10,11,12], "tint": Color("53633a"), "stem": 0.},
 }
+## The steepest a tree stands on, as a rise in a metre, and how far its foot is in the ground, m. On more, a spruce's
+## skirts would be buried on the uphill side.
+const STEEP := .55
+const SUNK := .10
 ## Metres from the eye at which a model gives way to its coarser self and that to its picture.
 const NEAR := 30.
 const FAR := 64.

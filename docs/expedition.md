@@ -461,11 +461,34 @@ She may leave the paving anywhere but at the summit, and an area altogether.
   area or of the terrace's shore, and the roads with their verges and banks. `Campus.ground_at` answers for the
   island's metres and `Precinct.land_at` for a place's; `campuscheck` with `part=ground` holds both to the triangles.
 - The road is laid clear of the facets (`Roads`), which stand up to 0.6 m over the smooth height they were made from.
-- `Precinct.roam` stops her at the water's edge, at slopes over 75%, at trunks and at the line's cutting, and slides her
-  along whichever it is. Her boots tilt to the slope up to 22°.
+- `Precinct.roam` stops her at the water's edge, at trunks and at the line's cutting, and slides her along whichever
+  it is. Her boots tilt to the slope up to 22°.
+- She climbs no more than 62%, 32°, judged over the next 0.4 m, and goes down 96%, 44°. Uphill her steps shorten from
+  20% on. Before what is too steep `Precinct.willing` turns her along it, or else she stands facing it: she never treads
+  on the spot, there or before a wall or a tree (`Precinct.room`).
+- Every tree is as solid as it looks, stands on the ground that is drawn, and keeps off the roads and the paving
+  (`Roads.clear`). None grows where the ground is steeper than 55%. Whatever plants trees gives their trunks to the
+  node's `trunks`, which stop her and the cars.
 - 66 m inside an area's edge she goes over to the open country, and 72 m inside it back. `Motion.recast` puts the
   whole stance into the other metres, so nothing of a stride is lost.
 - She runs at 5.6 m/s outdoors and 3.05 m/s in a building or a train.
+
+### The cable car
+
+It goes from Research to the observatory, 4.7 km and 1,755 m up, in seven minutes.
+[Crescent.Lift](../sim/expedition/crescent.gd) is the line: its ropes sag between three towers, bend smoothly over
+them, and run level through both stations.
+
+- There are two cabins on one haul rope, as on a real aerial tramway. One comes down as the other goes up, 6.2 m
+  beside it, and they pass halfway. `Campus.hoist` moves both.
+- A cabin hangs upright from a pin. The carriage over the pin turns to the rope's slope where it is
+  (`Lift.pitch`).
+- The haul rope goes round a wheel in each station, which turns as fast as the cabin travels. With no ride on it
+  creeps at 1.6 m/s, so that whoever waits sees it run.
+- In a station the cabins hang in a bay 1.5 m deep, with rails round it but for the way in, and a cabin's floor is
+  level with the boards. `Gondola.deck` leaves the bay out of the paving, and `District.pit` lowers the ground there.
+- `campuscheck` with `part=ride` takes a cabin's whole outline along both ways, over the ground and past the towers and
+  the stations.
 
 ### The map
 
@@ -492,6 +515,8 @@ changes the view, and T puts it back on the road.
   snow take grip away.
 - A key asks for no more lock than the tyres can use at that speed. The handbrake locks the rear
   wheels, which is how to slide it.
+- Her hands stay on the rim, with the wrist in line with the forearm: `Driver.SEATS` holds where each wheel stands,
+  which has to be where Blender builds it (`motor_props.py`) and within her reach.
 - It is stopped by what stops her (`Precinct.shove`), and by trunks, the line's piers, bridge
   parapets, other cars and the sea. Nothing may be driven onto the track.
 - Off the road it keeps going, with less grip and more drag. All four wheels drive, and both kinds pull away up the

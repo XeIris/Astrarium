@@ -198,6 +198,11 @@ func advance(dt: float, wish: Vector3, pace: float, low: bool, leap: bool, mount
 	if leap and jump<0. and crouch<.25 and not brace.active:
 		jump = 0.
 		leading = 0 if sin(PI*(phase+PREPARE/period))<0. else 1
+	if wish!=Vector3.ZERO and jump<0.:
+		var way := ground.willing(pos,wish.normalized())
+		# Before what is too steep she turns to face it, and stands.
+		if way==Vector3.ZERO: pace = 0.
+		else: wish = way
 	var airborne := jump>=PREPARE and jump<PREPARE+FLIGHT
 	var old_speed := speed
 	var old_yaw := yaw
@@ -234,6 +239,8 @@ func advance(dt: float, wish: Vector3, pace: float, low: bool, leap: bool, mount
 	# Otherwise the outside boot gets left behind the rotating hip.
 	if ground.rough(pos):
 		goal = minf(goal,lerpf(2.24,1.30,smoothstep(.08,.22,-pitch)))
+	# Uphill the steps shorten, down to a climber's.
+	goal = minf(goal,lerpf(most,1.05,smoothstep(.20,.62,ground.grade(pos,along))))
 	goal = minf(goal,lerpf(most,2.02,smoothstep(.27,.73,absf(turn))))
 	# Slow down for the edge of the deck, or the wall stops a sprint dead.
 	var room := ground.room(pos,along,1.7 if most<=SPRINT else 3.4)

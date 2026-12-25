@@ -750,6 +750,7 @@ static func bridge(campus: Campus, node: Node3D) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 83
 	var far := Garden.Thicket.new()
+	var trunks := PackedVector3Array()
 	for k in 120:
 		var q := Vector2(rng.randf_range(-24.,24.),rng.randf_range(-half-3.,half+3.))
 		if absf(q.x)<12. and absf(q.y)>half-5. or absf(q.x)<9.6 and absf(q.y)>half-2.: continue
@@ -758,7 +759,13 @@ static func bridge(campus: Campus, node: Node3D) -> void:
 		var die := rng.randf()
 		var id := "shrub_a" if die<.42 or absf(q.x)<4. and die<.7 else ("tree_b" if die<.62 else ("tree_c" if die<.74 else ("spruce_a" if die<.90 else "spruce_b")))
 		var big := rng.randf_range(.65,1.15)
-		far.add(id,Transform3D(Basis(Vector3.UP,rng.randf()*TAU).scaled(Vector3(big,big*rng.randf_range(.9,1.2),big)),Vector3(c.x+q.x,LEVEL+y-.15,c.y+q.y)),0.,rng)
+		var on := c+q
+		var stem: float = Garden.KINDS[id].stem
+		var lean := Vector2(hump.at(on+Vector2.RIGHT)-hump.at(on-Vector2.RIGHT),hump.at(on+Vector2.DOWN)-hump.at(on-Vector2.DOWN))*.5
+		if not lean.is_finite() or stem>0. and lean.length()>Garden.STEEP or Roads.held().road.near(on).get("off",INF)<Roads.VERGE+2.6: continue
+		far.add(id,Transform3D(Basis(Vector3.UP,rng.randf()*TAU).scaled(Vector3(big,big*rng.randf_range(.9,1.2),big)),Vector3(on.x,maxf(hump.at(on),Campus.academic(on))-Garden.SUNK,on.y)),0.,rng)
+		if stem>0.: trunks.append(Vector3(on.x,on.y,stem*big))
+	node.set_meta("trunks",trunks)
 	var wood := far.node(campus._finish("green_far"))
 	wood.name = "Wood"
 	node.add_child(wood)

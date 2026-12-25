@@ -7,6 +7,8 @@ extends "res://tools/expeditioncheck.gd"
 #   Godot --headless --path . res://tools/campuscheck.tscn -- settings=default title=0 part=ride
 
 const Shed := preload("res://sim/expedition/shed.gd")
+const Garden := preload("res://sim/expedition/garden.gd")
+const Masonry := preload("res://sim/expedition/masonry.gd")
 const DOCK := Crescent.DOCK
 var part := ""
 
@@ -28,6 +30,7 @@ func _ready() -> void:
 		mapped()
 		the_line()
 		same_car()
+		the_rope()
 		await begin()
 		await to_the_train()
 		await ride()
@@ -59,6 +62,8 @@ func _ready() -> void:
 		await begin()
 		underfoot()
 		await over_the_grass()
+		await uphill()
+		at_the_trees()
 		await runs()
 		await jumps()
 		off_the_road()
@@ -175,6 +180,85 @@ func the_line() -> void:
 		var pad: Dictionary = Crescent.PADS[id]
 		var q := Crescent.at(pad.at.x, pad.at.y)
 		check("the forecourt is clear of %s too" % pad.name, Vector2(q.x-there.x, q.z-there.z).length() > 1000.0*pad.clear+150.0)
+
+# The cable car from end to end: over the ground on both ways, clear of every tower and of both stations, with its
+# wheels on the ropes.
+func the_rope() -> void:
+	var line := Crescent.lift()
+	check("the cable's stations are where its rope ends", line.place(0.0).distance_to(line.a) < .02 and line.place(line.length).distance_to(line.b) < .02, "%s %s" % [line.place(0.0)-line.a, line.place(line.length)-line.b])
+	var skirt := -.32
+	var cabin := AABB(Vector3(-Gondola.LONG-.02, skirt, -Gondola.WIDE-.04), Vector3(2.0*Gondola.LONG+.04, Gondola.HIGH+.45-skirt, 2.0*Gondola.WIDE+.08))
+	var arm := AABB(Vector3(-1.5, Gondola.HIGH+.3, -.15), Vector3(3.0, Gondola.PIN-Gondola.HIGH-.3, .25))
+	# What is over the ropes, wheels and all, about the pin.
+	var over := AABB(Vector3(-2.15, Crescent.Lift.PIN+.09, -Gondola.APART-.09), Vector3(4.3, .32, 2.0*Gondola.APART+.18))
+	var low := INF
+	var where := 0.0
+	var top := Gondola.bay(false)
+	var tops: Precinct = Expedition._make("summit")
+	var s := 0.0
+	while s < line.length:
+		for other: bool in [false, true]:
+			var at := (line.other(line.length-s) if other else line.frame(s)).translated_local(Gondola.CAB)
+			for x: float in [-Gondola.LONG, 0.0, Gondola.LONG]:
+				for z: float in [-Gondola.WIDE, Gondola.WIDE]:
+					var p := at*Vector3(x, skirt, z)
+					var ground := Country.held().at(Vector2(p.x, p.z))
+					# The stations' own ground and floors lie over the country.
+					var q := Crescent.frame("summit").affine_inverse()*p
+					if s > line.length-150.0: ground = maxf(ground, Crescent.frame("summit").origin.y+(Crescent.LEVEL-Gondola.DEEP if tops.pit.has_point(Vector2(q.x, q.z)) else tops.height(q.x, q.z)))
+					elif s < 40.0:
+						q = Crescent.frame("research").affine_inverse()*p
+						ground = maxf(ground, Crescent.frame("research").origin.y+(Crescent.LEVEL-Gondola.DEEP if Gondola.bay(true).has_point(Vector2(q.x, q.z)) else Crescent.LEVEL))
+					if p.y-ground < low:
+						low = p.y-ground
+						where = s
+		s += .5 if s < 60.0 or s > line.length-200.0 else 5.0
+	check("a cabin meets the ground nowhere on either way", low > .35, "%.2f m at %.0f m of %.0f" % [low, where, line.length])
+	var on := 0.0
+	s = 0.0
+	while s < line.length:
+		var turn := Transform3D(Basis(Vector3.BACK, -line.pitch(s)), Vector3.UP*Gondola.PIN)
+		for x: float in [-Crescent.Lift.TRUCK, Crescent.Lift.TRUCK]:
+			var p: Vector3 = line.frame(s).translated_local(Gondola.CAB)*(turn*Vector3(x, Crescent.Lift.PIN, 0))-Vector3.UP*Gondola.OVER
+			on = maxf(on, p.distance_to(line._on(s+(-x if x < 0.0 else -x))))
+		s += 7.3
+	check("its carriage lies along the ropes", on < .03, "%.3f m" % on)
+	# Every corner of the towers and the halls, seen from a cabin as it goes by.
+	var hits := []
+	var bodies := []
+	for bend: PackedVector3Array in line.towers():
+		var out := Masonry.new()
+		var side := line.axes*Vector3.FORWARD
+		var foot := bend[4]+side*.5*Crescent.Lift.BESIDE
+		Gondola.tower(out, bend, side, Country.held().at(Vector2(foot.x, foot.z)))
+		bodies.append([out, Transform3D.IDENTITY, bend[4]])
+	for foot: bool in [true, false]:
+		var out := Masonry.new()
+		Gondola.hall(out, foot)
+		var on_: Precinct = District.new("research" if foot else "summit")
+		on_.blocks.clear()
+		Gondola.station(on_, foot)
+		for b in on_.blocks: if b.mat != "": out.box(b.box, b.mat, 0.0)
+		for prop: Dictionary in on_.props: for box: AABB in prop.solids: out.box(prop.at*box, "court_base", 0.0)
+		bodies.append([out, Crescent.frame("research" if foot else "summit"), line.a if foot else line.b])
+	for body: Array in bodies:
+		var points := PackedVector3Array()
+		var from := line._nearest(body[2])
+		var near := line.frame(from).translated_local(Gondola.CAB).affine_inverse()
+		for mat: String in body[0].batches:
+			for p: Vector3 in body[0].batches[mat].points:
+				var q: Vector3 = near*(body[1]*p)
+				if absf(q.y-3.0) < 12.0: points.append(body[1]*p)
+		s = maxf(from-16.0, 0.0)
+		while s <= minf(from+16.0, line.length):
+			for other: bool in [false, true]:
+				var at := (line.other(line.length-s) if other else line.frame(s)).translated_local(Gondola.CAB).affine_inverse()
+				var pin := Transform3D(Basis(Vector3.BACK, -line.pitch(s)), Vector3.UP*Gondola.PIN).affine_inverse()
+				for p in points:
+					var q := at*p
+					if absf(q.x) < 4.0 and (cabin.has_point(q) or arm.has_point(q) or over.has_point(pin*q)): hits.append("%s at %.1f m %s" % [q.snappedf(.01), s, "other" if other else ""])
+			s += 1.0
+	check("and it goes clear of every tower and through both stations", hits.is_empty(), "%d, %s" % [hits.size(), hits.slice(0, 4)])
 
 # Every station and the car under way must hold the same car, or changing places would leave her in a
 # wall; and both ends of the cable the same cabin.
@@ -467,18 +551,43 @@ func seat_taken() -> void:
 				check("and gets up clear of it", ex.at == Expedition.At.FOOT and on.standable(ex.motion.pos), str(ex.motion.pos))
 		if not sat: check("there is a %s she can reach" % kind, false)
 
+# Walked at from every side but through the cabin, the bay under it keeps her out.
+func kept_out() -> bool:
+	var r := Gondola.bay(true)
+	var out := true
+	for row: Array in [[Vector3(r.get_center().x, 0, r.position.y-1.5), Vector3(0, 0, 1)], [Vector3(r.get_center().x-3.0, 0, r.end.y+1.5), Vector3(0, 0, -1)], [Vector3(r.position.x-1.5, 0, r.get_center().y), Vector3(1, 0, 0)], [Vector3(r.end.x+1.5, 0, r.position.y+3.0), Vector3(-1, 0, 0)]]:
+		ex.motion.stand(row[0], 0.0)
+		for i in 90: ex.motion.advance(1.0/60.0, row[1], 1.0, false, false, false)
+		out = out and not r.grow(-.05).has_point(Vector2(ex.motion.pos.x, ex.motion.pos.z))
+	return out
+
 func up_the_mountain() -> void:
+	check("she can fall into the cable car's bay nowhere", await kept_out(), str(ex.motion.pos))
 	ex.motion.stand(spot("cable").at, 0.0)
 	await seconds(.5)
 	check("she walks into the cabin", await along([Gondola.CAB+Vector3(5.5, 0, 0), Gondola.CAB+Vector3(.5, 0, 0)]), str(ex.motion.pos))
 	await seconds(.4)
-	check("which offers the ride", ex.in_cab() and "observatory" in ex.offer().get("say", ""), str(ex.offer()))
+	var wheel: Node3D = ex.campus.areas.research.get_meta("wheel")
+	var turned := wheel.rotation.y
+	await seconds(1.0)
+	var idle := absf(angle_difference(turned, wheel.rotation.y))*Gondola.ROUND
+	check("the wheel turns while the cabin waits", idle > .8 and idle < 2.4, "%.2f m of rope in a second" % idle)
+	check("and stands on its floor", absf(ex.motion.pos.y-Gondola.CAB.y) < .02, "%.2f" % ex.motion.pos.y)
+	check("which offers the ride", ex.in_cab() and "observatory" in ex.offer().get("say", ""), "%s %s %s %s %s" % [ex.offer(), ex.in_cab(), ex.motion.pos, ex.errand, ex.place])
 	await seconds(1.0)
 	var stood := ex.motion.pos
 	tap("foot_use")
 	await seconds(12.0)
 	var view := main.pipe.model_cam.position as Vector3-Gondola.CAB
 	check("up it goes, with her in it", ex.place == "cable" and ex.trip != null and ex.trip.lifted() and ex.motion.pos.distance_to(stood) < .01 and ex.trip.speed() > 2.0, "%s %s" % [ex.motion.pos-stood, ex.trip.board()])
+	turned = wheel.rotation.y
+	var run := ex.trip.along()
+	await seconds(.5)
+	run = ex.trip.along()-run
+	check("the wheel goes round as fast as she goes up", absf(absf(angle_difference(turned, wheel.rotation.y))*Gondola.ROUND-run) < .35, "%.2f m and %.2f" % [absf(angle_difference(turned, wheel.rotation.y))*Gondola.ROUND, run])
+	check("over her the carriage lies along the rope", absf(ex.campus.cab.get_node("Carriage").rotation.z+Crescent.lift().pitch(ex.trip.along())) < .01 and ex.campus.cab.get_node("Carriage").rotation.z < -.2, "%.2f" % ex.campus.cab.get_node("Carriage").rotation.z)
+	var down: Vector3 = Crescent.lift().other(ex.trip.along())*Gondola.CAB
+	check("and the other cabin comes down as far", (ex.campus._frame*(ex.campus.mate.transform*Gondola.CAB)).distance_to(down) < .05 and absf(down.y+here().origin.y+Gondola.CAB.y-Crescent.lift().a.y-Crescent.lift().b.y) < 120.0, str(down))
 	check("and the cabin round her is drawn", ex.campus.cab != null and ex.campus.cab.is_visible_in_tree())
 	check("the view stays inside the cabin", absf(view.x) < Gondola.LONG and absf(view.z) < Gondola.WIDE, str(view))
 	await kept_and_loaded("in the cable car")
@@ -683,6 +792,7 @@ func drives() -> void:
 	check("and it stays where it is", car.velocity.length() < .05, "%.2f m/s" % car.velocity.length())
 	var hands := ex.seat.palm.map(func(p): return ex.seat.frame*p)
 	var hub: Vector3 = into*car.pose()*Motorpool.Driver.SEATS.motor.wheel
+	_holds()
 	check("her hands are on the wheel", hands.all(func(p): return p.distance_to(hub) > .10 and p.distance_to(hub) < .32), str(hands.map(func(p): return "%.2f" % p.distance_to(hub))))
 	tap("foot_view")
 	await frames(3)
@@ -717,6 +827,30 @@ func drives() -> void:
 		await frames(2)
 	await along_road(12.0, 1, 24.0)
 	check("and stays with the car", from_car() < .1 and ex.place == Expedition.ROAD, "%.2f m, %s" % [from_car(), ex.place])
+
+# She holds the rim of either wheel, however it is turned, with bent arms and straight wrists.
+func _holds() -> void:
+	var rig: Explorer.Rig = ex.she.rig
+	var off := 0.0
+	var bent := 0.0
+	var arms := Vector2(180, 0)
+	for of: String in Motorpool.Driver.SEATS:
+		var seat := Motorpool.Driver.new(of)
+		seat.grip = Vector2.ONE
+		for i in 9:
+			seat.ride(Transform3D.IDENTITY, lerpf(-1.5, 1.5, i/8.0), 0.0, .016)
+			ex.she.sit(seat)
+			for k in 2:
+				var s: String = rig.SUFFIX[k]
+				var at := [rig.pose["UpperArm"+s]*rig.pivot("UpperArm"+s), rig.pose["Forearm"+s]*rig.pivot("Forearm"+s), rig.pose["Hand"+s]*rig.pivot("Hand"+s)]
+				off = maxf(off, at[2].distance_to(rig.local*seat.palm[k]))
+				bent = maxf(bent, rad_to_deg((at[2]-at[1]).angle_to(rig.pose["Hand"+s].basis*Vector3.DOWN)))
+				var elbow := rad_to_deg((at[1]-at[0]).angle_to(at[2]-at[1]))
+				arms = Vector2(minf(arms.x, elbow), maxf(arms.y, elbow))
+	ex.she.sit(ex.seat)
+	check("both hands stay on the rim of either wheel", off < .004, "%.1f mm off" % (1000.0*off))
+	check("with straight wrists", bent < 34.0, "%.0f deg" % bent)
+	check("and arms neither locked nor folded", arms.x > 18.0 and arms.y < 100.0, "%.0f to %.0f deg" % [arms.x, arms.y])
 
 func at_car(car: Motorcar) -> Vector2:
 	var p: Vector3 = (Transform3D(Basis(Vector3.UP, car.yaw), car.at).affine_inverse()*ex.campus._frame)*ex.motion.pos
@@ -986,29 +1120,56 @@ func underfoot() -> void:
 				worst = "%.2f m at %s" % [gap, p]
 		# What is over: the lip of the cutting that the track runs in, where nobody walks.
 		check("%s: off the paths she stands on what is drawn" % id, n > 400 and off < n*.015, "%d of %d, %s" % [off, n, worst])
+	_rooted()
 	var roads := Roads.held()
 	var under := 0
 	var float_ := 0
 	var where := ""
-	var s := 100.0
+	var s := 0.0
 	while s < roads.way.length:
 		for side: float in [-5.0, -1.8, 1.8, 5.0]:
 			var p := roads.pose(s, side).origin
-			var land := Country.held().at(Vector2(p.x, p.z))
+			# Its two ends lie under the paving they run into.
+			if s < 60.0 and ex.campus.parks.launch.built(Vector2((Crescent.frame("launch").affine_inverse()*p).x, (Crescent.frame("launch").affine_inverse()*p).z)) or ex.campus.ground.built(Vector2(p.x, p.z)): continue
+			var land := maxf(Country.held().at(Vector2(p.x, p.z)), ex.campus._about(Vector2(p.x, p.z)))
 			for id: String in ex.campus.fields:
 				var field: Campus.Field = ex.campus.fields[id]
 				var q := Crescent.frame(id).affine_inverse()*p
 				if field.rect.has_point(Vector2(q.x, q.z)): land = maxf(land, Crescent.frame(id).origin.y+field.at(Vector2(q.x, q.z)))
-			if land > roads.near(Vector2(p.x, p.z)).y+.02:
+			if land > roads.near(Vector2(p.x, p.z)).y-(.02 if absf(side) > Roads.HALF else 0.0):
 				under += 1
 				where = "%d m along" % s
 		var wheel := roads.pose(s, 1.8).origin
 		# A station's crossing is paving, not road.
 		if ex.campus._yonder.any(func(row): return row[2].built(Vector2((row[0]*wheel).x, (row[0]*wheel).z))): pass
 		elif absf(ex.campus.ground_at(wheel)-drawn(Vector2(wheel.x, wheel.z))) > .05: float_ += 1
-		s += 40.0
+		s += 4.0 if minf(s, roads.way.length-s) < 300.0 else 40.0
 	check("the land is nowhere over the road", under == 0, "%d places, %s" % [under, where])
 	check("a wheel stands on the road that is drawn", float_ < 4, "%d places" % float_)
+
+# Every tree of every wood: on bare ground, with its foot in it and no deeper, and in the way of her and of a car.
+func _rooted() -> void:
+	var campus := ex.campus
+	var sort := campus._finish("green_far")
+	var tally := {"trees": 0, "laid on": [], "off the ground": [], "walked through": []}
+	for node: MultiMeshInstance3D in campus.find_children("*", "MultiMeshInstance3D", true, false):
+		if node.material_override != sort: continue
+		# Those set out by hand stand in paving and beds, and have blocks of their own.
+		var by_hand: bool = node.get_parent().name.begins_with("Trees")
+		var b := node.multimesh.buffer
+		for o in range(0, b.size(), 20):
+			var at: Vector3 = campus._frame*campus.global_transform.affine_inverse()*node.global_transform*Vector3(b[o+3], b[o+7], b[o+11])
+			var shrub: bool = int(b[o+16]) in Garden.KINDS.shrub_a.cells
+			tally.trees += 1
+			var road := Roads.held().near(Vector2(at.x, at.z))
+			if campus.hard_at(at) and not by_hand or not road.is_empty() and absf(road.off) < Roads.VERGE: tally["laid on"].append(at)
+			var foot: float = at.y-campus.ground_at(at)
+			if not by_hand and (foot > .13 or foot < (-.7 if shrub else -.4)): tally["off the ground"].append([at, foot])
+			# In a raised bed the whole bed stops them.
+			if not shrub and campus.cars.walls(at+Vector3(.1, 0, 0), .3, at.y-(.4 if by_hand else 0.0), 1.5) == Vector2.ZERO: tally["walked through"].append(at)
+	check("woods grow all over the island", tally.trees > 15000, str(tally.trees))
+	for what: String in ["laid on", "off the ground", "walked through"]:
+		check("no tree is %s" % what, tally[what].is_empty(), "%d, %s" % [tally[what].size(), tally[what].slice(0, 3)])
 
 # Down the bank west of the terrace, and out of an area into the country and back, all on foot.
 func over_the_grass() -> void:
@@ -1047,6 +1208,87 @@ func over_the_grass() -> void:
 	press("foot_run", false)
 	check("she runs out of Launch into the country and back", been.has(Expedition.ROAD) and ex.place == "launch", "%s, %s" % [been.keys(), ex.place])
 	check("without a jump or a pause where one becomes the other", jump < .13 and slowest > 5.0, "%.2f m, %.1f m/s" % [jump, slowest])
+
+# Straight at slopes of every steepness: she climbs what she can and stands before the rest, with her legs still.
+func uphill() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5
+	var up := 0
+	var stood := 0
+	var marching := []
+	var steepest := 0.0
+	var steepest_at := ""
+	for id: String in ["terrace", "research", "trade"]:
+		ex._go_to(id)
+		ex.motion.move_to(ex.ground)
+		var own: Rect2 = (Crescent.STOPS[id].own as Rect2).grow(-75.0)
+		var tried := 0
+		for i in 6000:
+			var p := Vector2(rng.randf_range(own.position.x, own.end.x), rng.randf_range(own.position.y, own.end.y))
+			if ex.ground.built(p): continue
+			var h := func(q: Vector2) -> float: return ex.ground.height(q.x, q.y)
+			var slope := Vector2(h.call(p+Vector2(.5, 0))-h.call(p-Vector2(.5, 0)), h.call(p+Vector2(0, .5))-h.call(p-Vector2(0, .5)))
+			# A few that she can walk up, and as many as there are that she cannot.
+			if slope.length() < (.45 if tried < 12 else .7) or slope.length() > 1.6: continue
+			var way := slope.normalized()
+			var from := p-way*5.0
+			if ex.ground.built(from) or not ex.ground.standable(Vector3(from.x, 0, from.y)): continue
+			tried += 1
+			ex.motion.stand(Vector3(from.x, 0, from.y), atan2(way.x, way.y))
+			var wish := Vector3(way.x, 0, way.y)
+			var feet := []
+			var last := Vector3.ZERO
+			for k in 420:
+				var was := ex.motion.pos
+				ex.motion.advance(1.0/60.0, wish, Explorer.Motion.DASH, false, false, false)
+				var on := Vector2(ex.motion.pos.x-was.x, ex.motion.pos.z-was.z)
+				if on.length() > .004 and not ex.ground.built(Vector2(was.x, was.z)):
+					var ahead := on.normalized()*.4
+					var rise: float = (h.call(Vector2(was.x, was.z)+ahead)-h.call(Vector2(was.x, was.z)))/.4
+					if rise > steepest:
+						steepest = rise
+						steepest_at = "%s %s to %s" % [id, was, ahead]
+				if k == 372:
+					last = ex.motion.pos
+					feet = ex.motion.feet.map(func(f): return f.sole.origin)
+			if ex.motion.pos.distance_to(last) > .05: up += 1
+			else:
+				stood += 1
+				var moved: float = maxf(feet[0].distance_to(ex.motion.feet[0].sole.origin), feet[1].distance_to(ex.motion.feet[1].sole.origin))
+				if moved > .02 or not ex.motion.settled: marching.append("%s %s %.2f" % [id, p.snappedf(.1), moved])
+			if tried > 40: break
+	check("she goes up what is not too steep and stands before what is", up > 15 and stood > 8, "%d up, %d stood" % [up, stood])
+	check("never up more than 32 degrees or so", steepest < .72, "%.0f deg, %s" % [rad_to_deg(atan(steepest)), steepest_at])
+	check("and her legs are still where she cannot go on", marching.is_empty(), "%d, %s" % [marching.size(), marching.slice(0, 5)])
+
+# Straight at a tree, she stands before it and does not tread on the spot.
+func at_the_trees() -> void:
+	ex._go_to("terrace")
+	ex.motion.move_to(ex.ground)
+	var tried := 0
+	var stood := 0
+	var wrong := []
+	for key: Vector2i in ex.campus.cars._trunks:
+		for t: Vector3 in ex.campus.cars._trunks[key]:
+			var way := Vector2.from_angle(tried*1.7)
+			var from := Vector2(t.x, t.y)-way*3.0
+			if not Crescent.STOPS.terrace.own.grow(-20.0).has_point(from) or ex.ground.built(from) or not ex.ground.standable(Vector3(from.x, 0, from.y)): continue
+			# On ground level enough that the tree is all there is to stop her.
+			if absf(ex.ground.height(from.x, from.y)-ex.ground.height(t.x, t.y)) > .6: continue
+			ex.motion.stand(Vector3(from.x, 0, from.y), atan2(way.x, way.y))
+			var least := INF
+			for k in 260:
+				ex.motion.advance(1.0/60.0, Vector3(way.x, 0, way.y), Explorer.Motion.DASH, false, false, false)
+				least = minf(least, Vector2(ex.motion.pos.x-t.x, ex.motion.pos.z-t.y).length()-t.z)
+			var gone := (Vector2(ex.motion.pos.x, ex.motion.pos.z)-from).dot(way)
+			tried += 1
+			stood += int(ex.motion.settled)
+			# Where the ground or another tree turns her aside she goes round it.
+			var round_it := gone > 3.0 and ex.motion.speed > 1.0
+			if least < Precinct.BODY-.03 or not round_it and (ex.motion.speed > .02 or not ex.motion.settled): wrong.append("%s went %.1f at %.2f, %.2f off" % [Vector2(t.x, t.y).snappedf(.1), gone, ex.motion.speed, least])
+			break
+		if tried >= 40: break
+	check("she stands before a tree she walks at", stood >= 30 and wrong.is_empty(), "%d wrong, %d of %d stood, %s" % [wrong.size(), stood, tried, wrong.slice(0, 5)])
 
 func runs() -> void:
 	ex._go_to("launch")

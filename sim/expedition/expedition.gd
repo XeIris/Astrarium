@@ -25,6 +25,8 @@ const PLACE := "terrace"
 const LAUNCH := "launch"
 const TRAIN := "train"
 const CABLE := "cable"
+## How far past its end a saved ride may be, s: a line surveyed again since may take less time than it did.
+const LATE := 60.
 const SUMMIT := "summit"
 const WINDOW := "train:window"
 ## The open country, between the places.
@@ -605,7 +607,7 @@ static func error(s: Dictionary, bodies := []) -> String:
 static func _rides(ride: Dictionary, lifted: bool) -> bool:
 	if ride.size()!=4 or not ride.get("from") is String or not ride.get("to") is String or not Trip.joined(ride.from,ride.to): return false
 	if (ride.from==SUMMIT or ride.to==SUMMIT)!=lifted or not (ride.get("bound")==ride.to if lifted else Crescent.STOPS.has(ride.get("bound",""))): return false
-	return _number(ride.get("clock")) and ride.clock>=0. and ride.clock<=Trip.new(ride.from,ride.to).total()
+	return _number(ride.get("clock")) and ride.clock>=0. and ride.clock<=Trip.new(ride.from,ride.to).total()+LATE
 
 static func _make(id: String) -> Precinct:
 	match id:
@@ -1417,6 +1419,7 @@ func advance(dt: float) -> void:
 	campus.skies.advance(dt,main.pipe.model_cam.position if outside and at!=At.DRIVE else motion.pos+Vector3.UP*.9,main.pipe.model_cam.position)
 	she.wind = campus.skies.wind*.5
 	_ride(dt)
+	campus.hoist(trip,dt)
 	if at==At.DRIVE: _pedals()
 	campus.attend()
 	_tell_screens(dt)

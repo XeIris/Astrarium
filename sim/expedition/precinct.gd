@@ -8,10 +8,13 @@ const BODY := .26
 const BOOT := .10
 ## Side of a cell of the map from floor to blocks, m.
 const CELL := 8.
-## Over how long a step on open ground its slope is judged, the steepest it may be, and how far down she steps, m.
+## Over how long a step on open ground its slope is judged, m, and the most it may rise and fall in a metre for her to
+## try it: 32 and 44 degrees. CURB is a kerb, and DROP how far down she steps off a floor, m.
 const AHEAD := .4
-const STEEP := .75
-const DROP := .9
+const CLIMB := .62
+const DESCEND := .96
+const CURB := .12
+const DROP := .55
 
 ## Two leaves that slide apart: `at` the middle of the sill, `turned` when they run along z.
 class Gate:
@@ -124,23 +127,61 @@ func roam(out: Vector3, from: Vector3) -> Vector3:
 	var far := way.length()
 	if far<1e-6: return out
 	way /= far
-	var y := height(from.x,from.z)
-	if _goes(from+way*maxf(far,AHEAD),y,maxf(far,AHEAD)): return out
+	if _goes(from,way,maxf(far,AHEAD)): return out
 	# Along the slope or the water's edge instead.
-	const D := .3
-	var up := Vector2(height(from.x+D,from.z)-height(from.x-D,from.z),height(from.x,from.z+D)-height(from.x,from.z-D))
-	if up.length()>1e-4:
-		up = up.normalized()
-		var along := Vector3(-up.y,0.,up.x)*(-up.y*way.x+up.x*way.z)
-		if along.length()>.08 and _goes(from+along.normalized()*AHEAD,y,AHEAD): return Vector3(from.x+along.x*far,out.y,from.z+along.z*far)
-	return Vector3(from.x,out.y,from.z)
+	var along := _beside(from,way)
+	return Vector3(from.x+along.x*far,out.y,from.z+along.z*far)
 
-# Whether ground at height `y` may be left for p, `far` away.
-func _goes(p: Vector3, y: float, far: float) -> bool:
-	var to := height(p.x,p.z)
+## She does not set off up what is too steep, or into the sea, but along it if that is more or less her way.
+func willing(p: Vector3, wish: Vector3) -> Vector3:
+	if not open or _goes(p,wish,AHEAD): return wish
+	return _beside(p,wish).normalized()
+
+func grade(p: Vector3, along: Vector3) -> float:
+	if not open or built(Vector2(p.x,p.z)): return 0.
+	return (height(p.x+along.x*AHEAD,p.z+along.z*AHEAD)-height(p.x,p.z))/AHEAD
+
+## Ground she would not try is as good as a wall, and she slows down for it as for one. What is thin, as a trunk or a
+## post, has clear ground beyond it: she stands before it too unless she would slide round.
+func room(p: Vector3, along: Vector3, far := 1.7) -> float:
+	if super(p,along,.3)<.04: return 0.
+	var clear := super(p,along,far)
+	if not open: return clear
+	var at := p
+	var s := 0.
+	var y := height(p.x,p.z)
+	while s<clear:
+		var q := at+along*AHEAD
+		var to := height(q.x,q.z)
+		if not _takes(at,q,y,to,AHEAD): return s
+		at = q
+		y = to
+		s += AHEAD
+	return clear
+
+# The part of `way` that runs level round the slope at p, or nothing where that is little of it or no better.
+func _beside(p: Vector3, way: Vector3) -> Vector3:
+	const D := .3
+	var up := Vector2(height(p.x+D,p.z)-height(p.x-D,p.z),height(p.x,p.z+D)-height(p.x,p.z-D))
+	if up.length()<1e-4: return Vector3.ZERO
+	up = up.normalized()
+	var along := Vector3(-up.y,0.,up.x)*(-up.y*way.x+up.x*way.z)
+	return along if along.length()>.34 and _goes(p,along.normalized(),AHEAD) else Vector3.ZERO
+
+# Whether she goes `far` along `way` from p.
+func _goes(p: Vector3, way: Vector3, far: float) -> bool:
+	var q := p+way*far
+	return _takes(p,q,height(p.x,p.z),height(q.x,q.z),far)
+
+# Whether she goes from p, where the ground is at `y`, to q `far` away, where it is at `to`.
+func _takes(p: Vector3, q: Vector3, y: float, to: float, far: float) -> bool:
+	if absf(to-y)<.03 and to>Crescent.WATER+2.: return true
+	var from := built(Vector2(p.x,p.z))
+	var floor_ := built(Vector2(q.x,q.z))
+	if from and floor_: return true
 	var tide := Crescent.WATER-frame().origin.y+_wade
 	if to<tide and to<=y: return false
-	return to-y<STEEP*far+.12 and y-to<DROP+STEEP*(far-AHEAD)
+	return to-y<CLIMB*far+(CURB if from or floor_ else .03) and y-to<DESCEND*far+(DROP if from else CURB)
 
 static func _flat3(p: Vector2) -> Vector3:
 	return Vector3(p.x,0.,p.y)

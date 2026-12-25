@@ -76,6 +76,13 @@ static func _face(f: Frame, along: Vector2, thin: Vector2, end: bool, holes_: Ar
 	for hole: Array in holes:
 		wall.call(Vector2(from,hole[0]-hole[1]))
 		put.call(Vector2(hole[0]-hole[1],hole[0]+hole[1]),Vector2(hole[2],f.high),thin,f.skin)
+		if hole[3]=="open":
+			# A post at either side, from the floor to a head between them.
+			var proud := Vector2(thin.x-.02,thin.y+.02)
+			for side: float in [-1.,1.]:
+				var at: float = hole[0]+side*hole[1]
+				put.call(Vector2(minf(at,at-side*.085),maxf(at,at-side*.085)),Vector2(0.,hole[2]),proud,"court_frame",true,false)
+			put.call(Vector2(hole[0]-hole[1]+.085,hole[0]+hole[1]-.085),Vector2(hole[2]-.10,hole[2]),proud,"court_frame",false,false)
 		if hole[3]=="gate": p.gate(mid if end else hole[0],hole[0] if end else mid,hole[1],hole[2],end)
 		from = hole[0]+hole[1]
 	wall.call(Vector2(from,along.y))
@@ -94,13 +101,17 @@ static func dress(f: Frame, out: Masonry) -> void:
 			var a := lerpf(-f.half+.7,f.half-.7,float(k)/n)
 			var b := lerpf(-f.half+.7,f.half-.7,float(k+1)/n)
 			out.rod(p.at(a,y if k%2 else y-deep,w),p.at(b,y-deep if k%2 else y,w),.07,f.frame,-1.,6)
-	for w: float in [THICK*.5,f.deep-THICK*.5]:
-		for i in roundi(f.half*2./2.4)+1:
-			var u := -f.half+2.4*i
-			out.box(p.aabb(Vector2(u-.04,u+.04),f.band,Vector2(w-.09,w+.09)),"court_frame",0.)
-	for side: float in [-1.,1.]:
-		for i in roundi(f.deep/2.4)+1:
-			var u := side*(f.half-THICK*.5)
-			out.box(p.aabb(Vector2(u-.09,u+.09),f.band,Vector2(2.4*i-.04,2.4*i+.04)),"court_frame",0.)
+	for row: Array in [[f.doors,THICK*.5,false],[f.rear,f.deep-THICK*.5,false],[f.left,-f.half+THICK*.5,true],[f.right,f.half-THICK*.5,true]]:
+		var end: bool = row[2]
+		var bar := func(along: Vector2, y: Vector2, half: float) -> void:
+			var thin := Vector2(row[1]-half,row[1]+half)
+			out.box(p.aabb(thin if end else along,y,along if end else thin),"court_frame",0.)
+		var from := 0. if end else -f.half
+		for i in roundi((f.deep if end else 2.*f.half)/2.4)+1:
+			var u := from+2.4*i
+			# Over an opening there is only the glass above it to hold.
+			var low := f.band.x
+			for hole: Array in row[0]: if absf(u-hole[0])<hole[1]+.04: low = maxf(low,hole[2])
+			if low<f.band.y-.05: bar.call(Vector2(u-.04,u+.04),Vector2(low,f.band.y),.09)
 	for hole: Array in f.doors:
 		if hole[3]=="gate": out.box(p.aabb(Vector2(hole[0]-hole[1]-.8,hole[0]+hole[1]+.8),Vector2(hole[2]+.25,hole[2]+.40),Vector2(-1.6,0.)),"court_flash",.01)

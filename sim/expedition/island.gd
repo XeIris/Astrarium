@@ -155,41 +155,23 @@ func _rank(into: Node3D, id: String, at: Array[Transform3D], name_: String, seen
 		node.visibility_range_end = seen.y
 		into.add_child(node)
 
-## The cable to the summit: its towers and ropes, and the feet they stand on.
+## The cable to the summit: its towers, and the ropes from one station's rails to the other's.
 func lift() -> Node3D:
 	var node := Node3D.new()
 	node.name = "Lift"
 	var out := Masonry.new()
 	var line := Crescent.lift()
-	var side := Vector3(line.b.x-line.a.x,0.,line.b.z-line.a.z).normalized().cross(Vector3.UP)
-	var over := Vector3.UP*(Gondola.HIGH+4.)
-	var ahead := Vector3.UP.cross(side).normalized()
-	for head in line.towers():
-		var foot := Vector3(head.x,Country.held().at(Vector2(head.x,head.z))-3.,head.z)
-		var top := head+over
-		var leg := func(s: float, t: float) -> Vector3: return (foot+side*s*4.6).lerp(top+side*s*2.,t)
-		for s: float in [-1.,1.]:
-			out.rod(leg.call(s,0.),leg.call(s,(3.8)/(top.y-foot.y)),1.3,"court_base",1.2,14)
-			out.rod(leg.call(s,0.),leg.call(s,1.),.62,"shed_steel",.42,14)
-			out.rod(leg.call(s,.9),top+side*s*6.6,.2,"shed_steel",.2,8)
-			# A walk along the arm for whoever greases the wheels, and the rail of it.
-			ResearchDress.plank(out,top+side*s*.1+ahead*.7+Vector3.UP*.35,top+side*s*7.2+ahead*.7+Vector3.UP*.35,1.,.06,"works_dark")
-			for k in 4: out.rod(top+side*s*2.3*k+ahead*1.15+Vector3.UP*.34,top+side*s*2.3*k+ahead*1.15+Vector3.UP*1.44,.025,"works_yellow",.025,5)
-			out.rod(top+ahead*1.15+Vector3.UP*1.44,top+side*s*6.9+ahead*1.15+Vector3.UP*1.44,.025,"works_yellow",.025,5)
-		for k in 4:
-			var t := .16+.21*k
-			out.rod(leg.call(-1.,t),leg.call(1.,t),.17,"shed_steel",.17,8)
-			out.rod(leg.call(-1. if k%2==0 else 1.,t),leg.call(1. if k%2==0 else -1.,t+.21),.11,"shed_steel",.11,8)
-		out.rod(top-side*7.,top+side*7.,.34,"shed_steel",.34,12)
-		# The ladder, and the wheels the ropes run over.
-		for off: float in [-.2,.2]: out.rod(leg.call(1.,.08)+side*.62+ahead*off,leg.call(1.,.98)+side*.62+ahead*off,.03,"works_yellow",.03,5)
-		for off: float in [-.45,.45,6.2]:
-			out.rod(top+side*off-ahead*1.7+Vector3.UP*-.24,top+side*off+ahead*1.7+Vector3.UP*-.24,.12,"works_dark",.12,6)
-			for k in 5: out.rod(top+side*(off-.09)+ahead*(-1.5+.75*k)-Vector3.UP*.24,top+side*(off+.09)+ahead*(-1.5+.75*k)-Vector3.UP*.24,.24,"court_steel",.24,12)
+	var side := line.axes*Vector3.FORWARD
+	for bend in line.towers():
+		var foot := bend[bend.size()/2]+side*.5*Crescent.Lift.BESIDE
+		Gondola.tower(out,bend,side,Country.held().at(Vector2(foot.x,foot.z)))
 	var rope := line.rope()
-	for i in rope.size()-1:
-		# The second pair of ropes is the way down.
-		for off: float in [-.45,.45,6.2]: out.rod(rope[i]+over+side*off,rope[i+1]+over+side*off,.05,"works_dark",.05,4)
+	for way: float in [0.,Crescent.Lift.BESIDE]:
+		# Two that each cabin rides on, and between them the one that runs.
+		for row: Vector3 in [Vector3(-Gondola.APART,0.,.05),Vector3(Gondola.APART,0.,.05),Vector3(-Gondola.HAUL.x,Gondola.HAUL.y,.035)]:
+			var at := PackedVector3Array()
+			for q in rope: at.append(q+Vector3.UP*(Gondola.OVER-row.y)+side*(way+row.x))
+			out.tube(at,row.z,"works_dark",5)
 	out.build(node,finish)
 	return node
 
@@ -208,6 +190,7 @@ func belt(id: String) -> Node3D:
 	rng.seed = 31+hash(id)
 	var owns := []
 	for stop: String in Crescent.STOPS: owns.append([Crescent.frame(stop).affine_inverse(),(Crescent.STOPS[stop].own as Rect2).grow(-20.)])
+	var home: Rect2 = Crescent.STOPS.terrace.own
 	var trunks := PackedVector3Array()
 	for part in ceili(line.length/PIECE):
 		var far := Garden.Thicket.new()
@@ -230,17 +213,23 @@ func belt(id: String) -> Node3D:
 			if in_place: continue
 			var road := roads.near(q)
 			var beside: float = absf(road.off) if not road.is_empty() else INF
-			if beside<Roads.VERGE+2.5: continue
+			if roads.clear(q)<2.6: continue
 			var wooded := country.woods(q)
 			var kind := "shrub_a"
+			# The hills round the terrace run out over the country's edge.
+			if home.has_point(q): y = maxf(y,Campus.academic(q))
+			y = roads.over(q,y)
+			const D := 3.
+			var slope := Vector2(country.at(q+Vector2(D,0.))-country.at(q-Vector2(D,0.)),country.at(q+Vector2(0.,D))-country.at(q-Vector2(0.,D))).length()/(2.*D)
+			if slope>Garden.STEEP: wooded = 0.
 			if rng.randf()<wooded*1.1:
 				var die := rng.randf()
 				kind = "spruce_a" if die<.42 else ("spruce_b" if die<.62 else ("tree_b" if die<.84 else "tree_c"))
 				if beside<Roads.BANK or off<11.: continue
 			elif rng.randf()<.45: continue
 			var big := rng.randf_range(.8,1.5) if kind!="shrub_a" else rng.randf_range(.6,1.5)*(1.+.0012*off)
-			var to := Transform3D(Basis(Vector3.UP,rng.randf()*TAU).scaled(Vector3(big,big*rng.randf_range(.85,1.2),big)),Vector3(p.x,roads.over(q,y)-.12,p.z))
-			if kind!="shrub_a": trunks.append(Vector3(p.x,p.z,.20*big))
+			var to := Transform3D(Basis(Vector3.UP,rng.randf()*TAU).scaled(Vector3(big,big*rng.randf_range(.85,1.2),big)),Vector3(p.x,y-Garden.SUNK,p.z))
+			if kind!="shrub_a": trunks.append(Vector3(p.x,p.z,Garden.KINDS[kind].stem*big))
 			if beside<44. and kind!="shrub_a":
 				var model := kind+"_mid" if kind.begins_with("tree") else kind
 				close.get_or_add(model,[] as Array[Transform3D]).append(to)

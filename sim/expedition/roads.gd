@@ -103,8 +103,8 @@ func _init() -> void:
 	for k in 3: raw = Crescent.Way._smooth(raw,28)
 	raw = _over(way.points,raw,VERGE,.16)
 	var stands: Array[Vector3] = []
-	# At Launch it runs into the pads' road and the car park, level with both.
-	for id: String in Crescent.STOPS: stands.append(Crescent.stand(id).origin-Vector3.UP*(.01 if id=="launch" else KERB))
+	# At either end it runs into a car park, and at Launch the pads' road too, level with them.
+	for id: String in Crescent.STOPS: stands.append(Crescent.stand(id).origin-Vector3.UP*(.01 if id in ["launch","terrace"] else KERB))
 	for i in n:
 		var y := raw[i]
 		for at: Vector3 in stands:
@@ -167,6 +167,16 @@ func nearest(p: Vector2) -> float:
 	for i in range(maxi(best-COARSE,0),mini(best+COARSE,way.points.size())):
 		if way.points[i].distance_squared_to(p)<way.points[best].distance_squared_to(p): best = i
 	return way.length*best/(way.points.size()-1)
+
+## How far p is from the nearest edge of a road's verge, a rocket road, the runway or the line's beam, m, for who
+## would plant or build there. Under 0 on one of them.
+func clear(p: Vector2) -> float:
+	var q := _off_runway*Vector3(p.x,0.,p.y)
+	var room := maxf(absf(q.x)-.5*Crescent.RUNWAY.wide,absf(q.z)-.5*Crescent.RUNWAY.long)
+	for row: Array in [[road,VERGE],[beds,BED],[line,BEAM]]:
+		var here: Dictionary = row[0].near(p)
+		if not here.is_empty(): room = minf(room,absf(here.off)-row[1])
+	return room
 
 ## What is underfoot at p when the ground there is at `y`: the road, its verge or its bank, the rocket road, the runway,
 ## or that ground.

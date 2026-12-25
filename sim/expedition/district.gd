@@ -42,6 +42,8 @@ var hard: Array[Rect2] = []
 ## Halls and sheds, for what dresses them.
 var halls: Array = []
 var sheds: Array = []
+## Where the floor is left out for a bay under it (Gondola.deck), which the land is left out of too.
+var pit := Rect2()
 ## The heights its ground is drawn with, once it is.
 var field: Campus.Field = null
 static var noise := _slow()
@@ -95,6 +97,7 @@ func frame() -> Transform3D:
 ## Level where it is paved, and the ground as it is drawn everywhere else.
 func height(x: float, z: float) -> float:
 	var p := Vector2(x,z)
+	if pit.has_point(p): return LEVEL if Gondola.AFLOAT.has_point(p) else LEVEL-Gondola.DEEP
 	return LEVEL if paved(p) else ground(p)
 
 ## The ground as it is drawn, with the road over it.
@@ -214,7 +217,13 @@ func wooded(p: Vector2) -> bool:
 var pines := 700
 
 func dress(campus: Campus, node: Node3D) -> void:
-	field = campus.turf(own,Vector2i(161,161),land,node,wooded,pines,Rect2i(),self)
+	const GRID := 160
+	var step := own.size/GRID
+	var hole := Rect2i()
+	if pit.has_area():
+		hole.position = Vector2i(((pit.position-own.position)/step).floor())
+		hole.end = Vector2i(((pit.end-own.position)/step).ceil())
+	field = campus.turf(own,Vector2i(GRID+1,GRID+1),land,node,wooded,pines,hole,self)
 	var out := campus.masonry()
 	for s: Hall.Shell in halls:
 		Hall.dress(s,out)
