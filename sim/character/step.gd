@@ -40,9 +40,10 @@ var lift := 0.
 var approach := 0.
 
 # How far ahead of the hips a foot lands. A walker reaches out to the heel. A
-# runner lands nearly under the hips, or each step brakes, and pushes behind.
+# runner lands nearly under the hips, or each step brakes, and pushes behind,
+# but has to reach further once the steps are longer than a sprint's.
 static func reach(step: float, drive: float) -> float:
-	return lerpf(minf(.32,.47*step),.195,drive)
+	return lerpf(minf(.32,.47*step),.195+.085*smoothstep(1.27,1.62,step),drive)
 
 func _init(sign_x: float, on: Footing) -> void:
 	side = sign_x

@@ -40,7 +40,7 @@ var sun_way := SUN.normalized()
 ## Which place that is.
 var place := "terrace"
 var screens: Screens
-var _noise := FastNoiseLite.new()
+var _noise := District.noise
 var _here: Node3D
 ## What is drawn of the ground round the terrace.
 const HILLS := Rect2(-420.,-78.,940.,622.)
@@ -48,11 +48,9 @@ var _frame := Transform3D.IDENTITY
 
 func _init(on: Terrace) -> void:
 	ground = on
+	ground.campus = self
 	name = "Campus"
 	rng.seed = 5
-	_noise.seed = 11
-	_noise.frequency = .013
-	_noise.fractal_octaves = 5
 	screens = Screens.new(self)
 	add_child(screens)
 	_stock()
@@ -76,6 +74,7 @@ func _init(on: Terrace) -> void:
 	_planters()
 	_part()
 	_coast()
+	ground.laid = true
 	_outlines()
 	berth.name = "Shuttle"
 	_here.add_child(berth)
@@ -167,10 +166,14 @@ class Field:
 	var rect := Rect2()
 	var grid := Vector2i.ZERO
 	var tall := PackedFloat32Array()
-	func _init(rect_: Rect2, grid_: Vector2i, tall_: PackedFloat32Array) -> void:
+	## The part of it that is not drawn, where a finer one lies.
+	var gap := Rect2()
+	func _init(rect_: Rect2, grid_: Vector2i, tall_: PackedFloat32Array, gap_ := Rect2i()) -> void:
 		rect = rect_
 		grid = grid_
 		tall = tall_
+		var step := rect.size/Vector2(grid-Vector2i.ONE)
+		gap = Rect2(rect.position+Vector2(gap_.position)*step,Vector2(gap_.size)*step)
 	func at(p: Vector2) -> float:
 		var g := ((p-rect.position)/rect.size*Vector2(grid-Vector2i.ONE)).clamp(Vector2.ZERO,Vector2(grid)-Vector2(1.001,1.001))
 		var i := Vector2i(g)
@@ -192,6 +195,11 @@ var _due: Array[String] = []
 var parks := {}
 ## The ground each place draws, by its id.
 var fields := {}
+# The same, as ground_at() asks it: [its frame undone, its rectangle, the place, its height, its middle on the map, its reach squared].
+var _yonder: Array[Array] = []
+# What is drawn round the terrace: its hills, the finer shore, the headland and the islet, then the land laid over the line.
+var _round: Array[Field] = []
+var _hump: Academy.Dress.Hump = null
 # Legs of the line and roads that are there, which belong to the island.
 var _laid := {}
 # Files that wait to be used, null while they load, and what of an area is still to be made of them.
@@ -201,7 +209,11 @@ var _stocked := {}
 
 ## Start making a place, if it is not there yet: `on` its precinct. A leg of the line, the roads and a pad have none.
 func raise(id: String, on: Precinct = null) -> void:
-	if on!=null: parks[id] = on
+	if on!=null:
+		parks[id] = on
+		on.campus = self
+		# On a worker thread two might each begin to make it.
+		Roads.held()
 	if areas.has(id) or _laid.has(id) or _due.has(id) or _raising!=null and _raising.id==id: return
 	_due.append(id)
 	for vehicle in _vehicles(id): CraftAssets.preload_craft(vehicle)
@@ -285,7 +297,13 @@ func _settle_in(id: String, node: Node3D) -> void:
 	if node.has_meta("trunks"): cars.root(node.get_meta("trunks"),Crescent.frame(id))
 	if id not in [ROADS,LIFT,CARS] and not id.begins_with(LEGS):
 		_join(id,node)
-		if node.has_meta("field"): fields[id] = node.get_meta("field")
+		if node.has_meta("hump"): _hump = node.get_meta("hump")
+		if node.has_meta("field"):
+			fields[id] = node.get_meta("field")
+			var rect: Rect2 = fields[id].rect
+			var mid: Vector3 = Crescent.frame(id)*Vector3(rect.get_center().x,0.,rect.get_center().y)
+			_yonder.append([Crescent.frame(id).affine_inverse(),rect.grow(-1.),parks[id],mid.y,Vector2(mid.x,mid.z),rect.size.length_squared()*.25])
+			parks[id].laid = true
 		if parks.has(id): cars.stock("terrace" if id==ACADEMY else id,parks[id])
 		return
 	_laid[id] = true
@@ -393,31 +411,37 @@ var skies: Skies
 var _covers := {}
 const COVER := 512.
 
+## What stands over each point of a place, the lowest first: its roofs, its rooms and its station.
+func roofs(on: Precinct) -> Array[AABB]:
+	var out: Array[AABB] = []
+	for part: Precinct in [on,on.annex]:
+		if part==null: continue
+		for b in part.blocks:
+			var box: AABB = b.box
+			if box.size.x>1.6 and box.size.z>1.6 and box.position.y>Crescent.LEVEL+1.9 and box.size.x*box.size.z>5.: out.append(box)
+		for room in part.rooms: out.append(room.grow(.25))
+		out.append_array(part.shelters)
+	if on.station!=null: out.append(on.station.aabb(Vector2(-Station.HALF,Station.HALF),Vector2(0.,Station.TALL+3.2),Vector2(-3.4,Station.FRONT+.4)))
+	out.sort_custom(func(a: AABB, b: AABB) -> bool: return a.end.y<b.end.y)
+	return out
+
 # Tell the rain what stands over each point of the place she is in, half a metre at a time.
 func _cover(id: String) -> void:
 	var on: Precinct = ground if id=="terrace" else parks.get(id)
 	if id=="way": on = null
 	elif on==null: return
 	if not _covers.has(id):
-		var roofs: Array[AABB] = []
+		var over: Array[AABB] = []
 		var mid := Vector2(Crescent.DOCK.x,Crescent.DOCK.z)
-		if on==null: roofs.append(AABB(Crescent.DOCK+Vector3(-1.7,0.,-40.),Vector3(3.4,2.6,80.)))
+		if on==null: over.append(AABB(Crescent.DOCK+Vector3(-1.7,0.,-40.),Vector3(3.4,2.6,80.)))
 		else:
+			over = roofs(on)
 			mid = Vector2(10.,150.) if id=="terrace" else (Crescent.about(id).get("core",Rect2(-120.,130.,240.,160.)) as Rect2).get_center() if not Crescent.PADS.has(id) else Vector2.ZERO
-			for part: Precinct in [on,on.annex]:
-				if part==null: continue
-				for b in part.blocks:
-					var box: AABB = b.box
-					if box.size.x>1.6 and box.size.z>1.6 and box.position.y>Crescent.LEVEL+1.9 and box.size.x*box.size.z>5.: roofs.append(box)
-				for room in part.rooms: roofs.append(room.grow(.25))
-				roofs.append_array(part.shelters)
-			if on.station!=null: roofs.append(on.station.aabb(Vector2(-Station.HALF,Station.HALF),Vector2(0.,Station.TALL+3.2),Vector2(-3.4,Station.FRONT+.4)))
-		roofs.sort_custom(func(a: AABB, b: AABB) -> bool: return a.end.y<b.end.y)
 		var n := int(COVER*2.)
 		var image := Image.create(n,n,false,Image.FORMAT_RF)
 		image.fill(Color(-1e4,0.,0.))
 		var corner := mid-Vector2.ONE*COVER*.5
-		for box in roofs:
+		for box in over:
 			var a := Vector2i(((Vector2(box.position.x,box.position.z)-corner)*2.).round())
 			var b := Vector2i(((Vector2(box.end.x,box.end.z)-corner)*2.).round())
 			image.fill_rect(Rect2i(a,b-a).intersection(Rect2i(0,0,n,n)),Color(box.end.y,0.,0.))
@@ -478,20 +502,32 @@ func land_under(p: Vector3) -> float:
 func ground_at(home: Vector3) -> float:
 	var q := Vector2(home.x,home.z)
 	var y := maxf(WATER,Country.held().at(q))
-	if HILLS.has_point(q): y = maxf(WATER,academic(q))
-	for id: String in fields:
-		var frame := Crescent.frame(id)
-		var there := frame.affine_inverse()*home
-		var field: Field = fields[id]
-		var on: Precinct = parks.get(id)
-		# The pads' road goes on past the ground that is laid for her.
-		if on is LaunchPark and LaunchYard.HARD.any(func(r: Rect2): return r.has_point(Vector2(there.x,there.z))): return frame.origin.y+LaunchYard.LEVEL
-		if not field.rect.grow(-14.).has_point(Vector2(there.x,there.z)): continue
-		if on is District:
-			y = frame.origin.y+on.height(there.x,there.z)
-			if on.paved(Vector2(there.x,there.z)): return y
-		else: y = frame.origin.y+field.at(Vector2(there.x,there.z))
+	if HILLS.has_point(q): y = maxf(y,_about(q))
+	for row in _yonder:
+		if q.distance_squared_to(row[4])>row[5]: continue
+		var there: Vector3 = row[0]*home
+		var p := Vector2(there.x,there.z)
+		if not (row[1] as Rect2).has_point(p): continue
+		var on: Precinct = row[2]
+		if on.built(p): return row[3]+on.height(p.x,p.y)
+		y = maxf(y,row[3]+(on.height(p.x,p.y) if on is District else (fields.launch as Field).at(p)))
 	return Roads.held().over(q,y)
+
+## All the ground that is drawn round the terrace, as coarse as a map needs.
+func around() -> Field:
+	const EVERY := 5.
+	var grid := Vector2i((HILLS.size/EVERY).ceil())+Vector2i.ONE
+	var tall := PackedFloat32Array()
+	tall.resize(grid.x*grid.y)
+	for n in tall.size(): tall[n] = maxf(-40.,_about(HILLS.position+HILLS.size*Vector2(n%grid.x,n/grid.x)/Vector2(grid-Vector2i.ONE)))
+	return Field.new(HILLS,grid,tall)
+
+# The highest of what is drawn round the terrace.
+func _about(q: Vector2) -> float:
+	var y := -INF
+	for field in _round:
+		if field.rect.has_point(q) and not field.gap.has_point(q): y = maxf(y,field.at(q))
+	return y if _hump==null else maxf(y,_hump.at(q))
 
 ## The place whose own ground a point is on, "" in the open country or where none is there yet. In the terrace's metres.
 func area_at(home: Vector3) -> String:
@@ -510,15 +546,17 @@ static func _yards() -> Dictionary:
 
 ## Whether what is underfoot there is made ground.
 func hard_at(home: Vector3) -> bool:
-	var road := Roads.held().near(Vector2(home.x,home.z))
+	var q := Vector2(home.x,home.z)
+	var road := Roads.held().road.near(q)
 	if not road.is_empty() and absf(road.off)<Roads.HALF+.3: return true
+	var bed := Roads.held().beds.near(q)
+	if not bed.is_empty() and absf(bed.off)<Roads.BED or Roads.held().runway(q)>=Roads.held().strip_top(): return true
 	var id := area_at(home)
 	if id=="": return false
 	var there: Vector3 = _yards()[id][0]*home
 	var on: Precinct = ground if id=="terrace" else parks[id]
 	var p := Vector2(there.x,there.z)
-	if on is District: return on.paved(p)
-	return on.floors.any(func(r: Rect2) -> bool: return r.has_point(p))
+	return on.built(p)
 
 ## Where she is looking from, when that is not where she is.
 var eye := Vector3.ZERO:
@@ -887,7 +925,7 @@ func _lawn(rect: Rect2, into: Node3D) -> void:
 	Garden.blades(rect,Rect2(Terrace.SPHERE.x-2.2,Terrace.SPHERE.z-2.2,4.4,4.4),Crescent.LEVEL-.012,into)
 
 # How far a point is outside the green and the station, m.
-func _apart(p: Vector2) -> float:
+static func _apart(p: Vector2) -> float:
 	var g := Rect2(Terrace.GREEN.position.x,17.,Terrace.GREEN.size.x+17.,Terrace.GREEN.size.y)
 	var best := p.distance_to(p.clamp(g.position,g.end))
 	for r: Rect2 in Academy.PADS: best = minf(best,p.distance_to(p.clamp(r.position,r.end)))
@@ -909,7 +947,8 @@ func _strand(p: Vector2, over: Rect2) -> float:
 	return y+(1.1*_noise.get_noise_2d(p.x*13.,p.y*13.)+.5*_noise.get_noise_2d(p.x*31.,p.y*31.))*smoothstep(0.,9.,in_)*(1.-smoothstep(-1.4,-.7,y))
 
 ## Height of the ground round the terrace.
-func academic(p: Vector2) -> float:
+static func academic(p: Vector2) -> float:
+	var _noise := District.noise
 	var inland := p.y-Crescent.shore(p.x)+11.*_noise.get_noise_2d(p.x*1.7+90.,p.y*1.7)
 	var y := lerpf(WATER-3.,Crescent.COUNTRY-.1,smoothstep(-8.,27.,inland))
 	var out := _apart(p)
@@ -969,16 +1008,17 @@ func turf(rect: Rect2, grid: Vector2i, height: Callable, into: Node3D, wooded: C
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,data)
 	var node := MeshInstance3D.new()
-	node.name = "Turf"
+	node.name = "Turf" if not into.has_node("Turf") else "TurfShore"
 	node.mesh = mesh
 	node.material_override = _finish("land")
 	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	into.add_child(node)
 	if pines>0: _wood(rect,grid,tall,into,wooded,pines,ground if on==null else on)
-	var out := Field.new(rect,grid,tall)
+	var out := Field.new(rect,grid,tall,gap)
 	if into!=_here:
 		into.set_meta("field",out)
 		return out
+	_round.append(out)
 	_shoal("bed" if pines>0 else "strand",rect,grid,tall)
 	Garden.boulders(rect,grid,tall,WATER,320 if pines>0 else 170,rng,into)
 	return out
@@ -1021,6 +1061,7 @@ func _land(noise: FastNoiseLite, at: Vector2, size: Vector2, high: float, flat: 
 	node.material_override = _finish("land")
 	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_here.add_child(node)
+	_round.append(Field.new(Rect2(at-size,size*2.),Vector2i(W,W),tall))
 	Garden.boulders(Rect2(at-size,size*2.),Vector2i(W,W),tall,WATER,170,rng,_here)
 	if wooded: _shoal("head",Rect2(at-size,size*2.),Vector2i(W,W),tall)
 	if wooded: _wood(Rect2(at-size,size*2.),Vector2i(W,W),tall,_here,func(p: Vector2) -> bool: return Vector2(p.x+98.,p.y+40.).length()>17.,900,ground)

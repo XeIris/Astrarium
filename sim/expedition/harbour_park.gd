@@ -889,12 +889,15 @@ func _slope(p: Vector2) -> Slope:
 	for s in slopes: if s.on.has_point(p): return s
 	return null
 
+func built(p: Vector2) -> bool:
+	return super(p) and not STEPS.has_point(p) and _slope(p)==null
+
 func height(x: float, z: float) -> float:
 	var p := Vector2(x,z)
 	var s := _slope(p)
 	if s!=null: return s.at(p)
 	if paved(p) and not STEPS.has_point(p): return LEVEL
-	var y := land(p) if field==null else field.at(p)
+	var y := ground(p)
 	if not SAND.has_point(p): return y
 	return maxf(y,strand(p) if sand==null else sand.at(p))
 

@@ -274,7 +274,7 @@ func _pad(id: String) -> void:
 	var pad: Dictionary = Crescent.PADS[id]
 	var at := Crescent.at(pad.at.x,pad.at.y,Crescent.COUNTRY)
 	var out := Masonry.new()
-	out.box(AABB(at+Vector3(-140.,-1.,-140.),Vector3(280.,13.5,280.)),"stone",10.)
+	out.box(AABB(at+Vector3(-Roads.PAD,-1.,-Roads.PAD),Vector3(2.*Roads.PAD,13.5,2.*Roads.PAD)),"stone",10.)
 	var foot := at+Vector3.UP*12.
 	var tower := {"pad-a": 132., "pad-b": 84., "pad-c": 146.}
 	var stack := {"pad-a": [5.05,33.,3.3,111.], "pad-b": [1.85,68.,2.6,73.], "pad-c": [4.5,112.,4.5,121.]}

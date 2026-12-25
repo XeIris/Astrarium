@@ -303,7 +303,7 @@ func refused() -> void:
 	check("a good state passes", Expedition.error(good) == "", Expedition.error(good))
 	var bad := {
 		"a later version": ["version", Expedition.VERSION+1], "another planet": ["body", "Mars"], "an unknown place": ["place", "crater"],
-		"a place inside a planter": ["at", [4.0, 6.2]], "a place in the sea": ["at", [0.0, -30.0]], "no position": ["at", "here"],
+		"a place inside a planter": ["at", [4.0, 6.2]], "a place in the sea": ["at", [0.0, -60.0]], "no position": ["at", "here"],
 		"a heading that is no number": ["yaw", NAN], "an unknown seat": ["seat", "shuttle-9:port"], "a negative clock": ["clock", -4.0],
 		"no craft": ["craft", []], "a view that is not a switch": ["ownEyes", 1]}
 	for what in bad:

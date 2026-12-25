@@ -109,6 +109,8 @@ var door: float:
 
 func _init(shuttle: Dictionary = {}) -> void:
 	title = "Academic"
+	open = true
+	tracked = true
 	first = FIRST
 	for i in STEPS: risers.append(Vector2(FIRST+i*DEPTH,RISE))
 	_terrace()
@@ -345,11 +347,13 @@ func adjoin(other: Precinct) -> void:
 	shelters.append_array(other.shelters)
 
 func limit(p: Vector3, from: Vector3) -> Vector3:
-	var out := super(p,from)
-	out.z = minf(out.z,Academy.END)
-	return out
+	return roam(super(p,from),from)
+
+func lie(p: Vector2) -> float:
+	return Campus.academic(p)
 
 func height(x: float, z: float) -> float:
+	if not built(Vector2(x,z)): return land_at(Vector2(x,z))
 	if z>=BACK: return FLOOR if annex==null else annex.height(x,z)
 	if z<FIRST or absf(x)>PORCH: return 0.
 	if z>=LIP: return FLOOR
@@ -363,6 +367,7 @@ func steep(p: Vector3) -> bool:
 	return absf(p.x)<STAIR+.2 and p.z>FIRST-1.1 and p.z<LIP+1.
 
 func plant(at: Vector3, yaw: float) -> Transform3D:
+	if not built(Vector2(at.x,at.z)): return lay(at,yaw)
 	if absf(at.x)<STAIR+.2: return super(at,yaw)
 	at.y = height(at.x,at.z)
 	return Transform3D(Basis(Vector3.UP,yaw),at)

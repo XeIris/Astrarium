@@ -11,6 +11,8 @@ const WALK := 1.15
 const BRISK := 1.70
 const RUN := 3.05
 const SPRINT := 4.15
+## Flat out with room to run, which only a place without walls has.
+const DASH := 5.6
 # Seconds per step at a walk. Two steps are one cycle of the studio clip.
 const WALK_PERIOD := .5
 const PREPARE := .19
@@ -99,6 +101,18 @@ func move_to(on: Footing) -> void:
 	brace.ground = on
 	for foot in feet: foot.ground = on
 
+## Go on as she was in another place's metres, which `by` turns these into.
+func recast(by: Transform3D, on: Footing) -> void:
+	var turned := by.basis.get_euler().y
+	pos = by*pos
+	yaw = wrapf(yaw+turned,-PI,PI)
+	for foot in feet:
+		foot.sole = by*foot.sole
+		foot.anchor = by*foot.anchor
+		foot.target = by*foot.target
+	brace.recast(by)
+	move_to(on)
+
 # Slide the whole stance along the deck without a step.
 func shift(by: Vector3) -> void:
 	pos += by
@@ -183,7 +197,10 @@ func advance(dt: float, wish: Vector3, pace: float, low: bool, leap: bool, mount
 	stopping = wish.length_squared()<.01
 	var steer := 0. if stopping else angle_difference(yaw,atan2(wish.x,wish.z))
 	if face_rail: steer = angle_difference(yaw,0.)
-	if not brace.active and not approach and jump<0. and speed>2.65 and (stopping or absf(steer)>2.68):
+	# Two steps cannot stop a dash: it slows to a sprint first, still going straight on.
+	var over := speed>SPRINT+.05 and (stopping or absf(steer)>2.4)
+	if over: steer = 0.
+	if not brace.active and not approach and jump<0. and speed>2.65 and not over and (stopping or absf(steer)>2.68):
 		brace.begin(pos,yaw,speed,phase,period,not stopping)
 	if brace.active and not brace.reversing and not stopping and brace.time<brace.contact-.14:
 		if absf(steer)>2.68: brace.reverse()
@@ -198,21 +215,23 @@ func advance(dt: float, wish: Vector3, pace: float, low: bool, leap: bool, mount
 	if airborne: rate = 1.2
 	if burden!=null: rate = minf(rate,Burden.STEER)
 	yaw = wrapf(yaw+clampf(steer,-rate*dt,rate*dt),-PI,PI)
-	var goal := 0. if stopping else pace*clampf(1.-absf(steer)*.58,0.,1.)
+	var most := maxf(pace,SPRINT)
+	var goal := 0. if stopping or over else pace*clampf(1.-absf(steer)*.58,0.,1.)
 	crouch = lerpf(crouch,float(low and jump<0.),1.-exp(-10.*dt))
-	goal = minf(goal,lerpf(SPRINT,.86,crouch))
+	goal = minf(goal,lerpf(most,.86,crouch))
 	var along := Basis(UP,yaw).z
-	var stairs := ground.steep(pos) or ground.steep(pos+along*speed*.235)
+	# From as far off as it takes to slow down for them.
+	var stairs := ground.steep(pos) or ground.steep(pos+along*maxf(speed*.235,(speed*speed-1.4)/16.))
 	if stairs: goal = minf(goal,1.19)
 	# Shorten the approach on a cross-slope or a sustained tight turn.
 	# Otherwise the outside boot gets left behind the rotating hip.
 	if ground.rough(pos):
 		goal = minf(goal,lerpf(2.24,1.30,smoothstep(.08,.22,-pitch)))
-	goal = minf(goal,lerpf(SPRINT,2.02,smoothstep(.27,.73,absf(turn))))
+	goal = minf(goal,lerpf(most,2.02,smoothstep(.27,.73,absf(turn))))
 	# Slow down for the edge of the deck, or the wall stops a sprint dead.
-	var room := ground.room(pos,along)
+	var room := ground.room(pos,along,1.7 if most<=SPRINT else 3.4)
 	goal = minf(goal,sqrt(11.*maxf(0.,room)))
-	var force := 8. if goal<speed else 5.4+5.6*push_off
+	var force := (13. if over else 8.) if goal<speed else 5.4+5.6*push_off
 	speed = move_toward(speed,goal,dt*(1.2 if airborne else force))
 	var previous := pos
 	pos = ground.limit(pos+along*(.5*(speed+old_speed)*dt),pos)
@@ -226,7 +245,7 @@ func advance(dt: float, wish: Vector3, pace: float, low: bool, leap: bool, mount
 	sprint = lerpf(sprint,smoothstep(RUN,SPRINT,speed),smooth)
 	stride = lerpf(stride,smoothstep(.0,.94,speed),smooth)
 	var next := lerpf(WALK_PERIOD,.42,smoothstep(WALK,BRISK,speed))
-	next = lerpf(next,.335,drive)-.032*smoothstep(RUN,SPRINT,speed)
+	next = lerpf(next,.335,drive)-.032*smoothstep(RUN,SPRINT,speed)-.018*smoothstep(SPRINT,DASH,speed)
 	if stairs and speed>.95 and speed<1.4: next = Footing.DEPTH/speed
 	period = lerpf(period,next,smooth)
 	var front := pos+along*.35

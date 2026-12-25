@@ -150,7 +150,8 @@ behind it and nothing of it exists until the title or the mode asks. Each place 
 (`Terrace`, `LaunchPark`, `PadDeck`, a `District` for each other area, the train's car, `Wayside` for open country): one list of blocks that both `Campus` draws and `Footing`
 collides with, so never add a wall to one alone. `Crescent` is the island's map, and a place's metres go on it by
 `Crescent.frame`; the docked car has the same metres (`DOCK`) in every place that holds it, so a ride moves the island
-and never her. A model goes down only through `put()`, with the boxes that stop her. Materials are rows in `Finishes`, tiles and models come
+and never her. A model goes down only through `put()`, with the boxes that stop her. Off the paths she stands on what is
+drawn (`Precinct.land_at`, `Campus.ground_at`, `Roads.over`): change drawn ground and these together. Materials are rows in `Finishes`, tiles and models come
 from `model_sources/campus/` (its [AGENTS.md](model_sources/campus/AGENTS.md)), and `Finishes.files()` must reach every file,
 since a worker thread may load none. What `Campus` makes on a worker thread shares its materials with the flights' craft: `finish()` comes
 before anything else builds one. See [the campus](docs/expedition.md#what-is-built).
@@ -318,7 +319,7 @@ frozen numeric reference must be explained, never hidden by wider tolerances.
 - saved games, their slots, the save card, the title menus or Planetary exploration's
   world map: `tools/gamesavecheck.tscn` (`-- settings=default`)
 - the Expedition, its place, locker, seat or save: `tools/expeditioncheck.tscn` (`-- settings=default title=0`);
-  the campus beyond the terrace, its map, train, Launch area and pads: `tools/campuscheck.tscn` (the same, with `part=ride`, `round`, `places`, `sky` or `drive`); how the car and the minibus drive: `tools/motorcheck.gd`; how it looks and what a frame of it costs: `tools/campusshots.tscn` (`shots=/abs/dir perf=1`, in a window);
+  the campus beyond the terrace, its map, train, Launch area and pads: `tools/campuscheck.tscn` (the same, with `part=ride`, `round`, `places`, `sky`, `drive` or `ground`); how the car and the minibus drive: `tools/motorcheck.gd`; how it looks and what a frame of it costs: `tools/campusshots.tscn` (`shots=/abs/dir perf=1`, in a window);
   its lander on the Moon, her walk, what she sets down, and what survives a look elsewhere: `tools/mooncheck.tscn` (the same);
   the explorer's mesh, outfits, motion or head: `tools/portraitcheck.gd`, `tools/wardrobecheck.gd` and
   `tools/fieldcheck.gd`; her fit in the shuttle's seat: `tools/seatcheck.gd`, with and without `assets=0`

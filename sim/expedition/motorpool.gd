@@ -84,16 +84,16 @@ func walls(p: Vector3, r: float, foot: float, high: float) -> Vector2:
 		var push := on.shove(q,r,high)
 		# Nothing is driven onto the track.
 		var off := q.x+push.x-Crescent.DOCK.x
-		if id!="summit" and absf(off)<4.4+r: push.x += (4.4+r)*signf(off)-off
+		if id!="summit" and absf(off)<4.4+r and foot<frame.origin.y+Crescent.LEVEL+3.: push.x += (4.4+r)*signf(off)-off
 		var home := frame.basis*Vector3(push.x,0.,push.y)
 		out += Vector2(home.x,home.z)
 	else:
-		var road := Roads.held().near(Vector2(p.x,p.z))
+		out += Roads.held().beam(Vector2(p.x,p.z),r,foot+high)+Roads.pad(Vector2(p.x,p.z),r)
+		var road := Roads.held().road.near(Vector2(p.x,p.z))
 		if not road.is_empty() and Roads.held().bridge(road.s) and absf(road.off)<Roads.VERGE+1.5 and absf(foot-road.y)<1.5:
 			var over: float = absf(road.off)+r-Roads.VERGE
 			if over>0.:
-				var right := Roads.held().pose(road.s).basis.x
-				out -= Vector2(right.x,right.z)*over*signf(road.off)
+				out -= road.right*over*signf(road.off)
 	for other: Motorcar in cars.values():
 		if other==driven or other.at.distance_squared_to(p)>90. or absf(other.at.y-foot)>2.5: continue
 		out += _apart(other,p,r)
@@ -121,7 +121,7 @@ func soil(p: Vector3) -> Dictionary:
 	var grip := 1. if hard else .62
 	grip *= lerpf(1.,.70 if hard else .80,sky.wet)
 	grip = lerpf(grip,.34,sky.lying)
-	return {"grip": grip, "drag": (.012 if hard else .075)+.03*sky.lying+.01*sky.puddles}
+	return {"grip": grip, "drag": (.012 if hard else .05)+.03*sky.lying+.01*sky.puddles}
 
 func tick(dt: float) -> void:
 	if driven!=null: driven.step(dt,campus.ground_at,soil,walls)

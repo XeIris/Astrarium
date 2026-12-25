@@ -8,6 +8,10 @@ const BODY := .26
 const BOOT := .10
 ## Side of a cell of the map from floor to blocks, m.
 const CELL := 8.
+## Over how long a step on open ground its slope is judged, the steepest it may be, and how far down she steps, m.
+const AHEAD := .4
+const STEEP := .75
+const DROP := .9
 
 ## Two leaves that slide apart: `at` the middle of the sill, `turned` when they run along z.
 class Gate:
@@ -70,6 +74,88 @@ var bays: Array[Dictionary] = []
 ## the place's, on the level, and the ground it covers in its own].
 var movers: Array[Array] = []
 var _cells := {}
+## The island round it, once there is one, and whether its own ground is there, to be asked what lies beyond its floors.
+var campus: Campus = null
+var laid := false
+## Whether she may leave what is laid here for the open ground, whether the line runs through it, and how far over
+## the water her feet stay, m.
+var open := false
+var tracked := false
+var _wade := .25
+
+# THE OPEN GROUND
+
+## Its metres in the terrace's.
+func frame() -> Transform3D:
+	return Transform3D.IDENTITY
+
+## Whether p is on a floor that was laid here, and not on the land.
+func built(p: Vector2) -> bool:
+	for r in floors: if r.has_point(p): return true
+	return false
+
+## The land at p by the rule it is made with, for who asks before it is there.
+func lie(_p: Vector2) -> float:
+	return 0.
+
+## The land at p, with the roads over it.
+func land_at(p: Vector2) -> float:
+	var at := frame()
+	var home := at*Vector3(p.x,0.,p.y)
+	if laid: return campus.ground_at(home)-at.origin.y
+	var q := Vector2(home.x,home.z)
+	return Roads.held().over(q,maxf(Country.held().at(q),lie(p)+at.origin.y))-at.origin.y
+
+func rough(p: Vector3) -> bool:
+	if not open or built(Vector2(p.x,p.z)): return false
+	const D := .4
+	return Vector2(height(p.x+D,p.z)-height(p.x-D,p.z),height(p.x,p.z+D)-height(p.x,p.z-D)).length()/(2.*D)>.28
+
+## Out there she keeps to dry land that is not too steep, and off the track. `out` is where she would go from `from`.
+func roam(out: Vector3, from: Vector3) -> Vector3:
+	if built(Vector2(out.x,out.z)) and built(Vector2(from.x,from.z)): return out
+	if campus!=null:
+		var at := frame()
+		var push := at.basis.inverse()*_flat3(campus.cars.trunk(at*out,BODY))
+		out += push
+	var off := out.x-Crescent.DOCK.x
+	if tracked and absf(off)<4.4 and height(out.x,out.z)<Crescent.LEVEL+3.: out.x += 4.4*(signf(from.x-Crescent.DOCK.x) if absf(from.x-Crescent.DOCK.x)>.01 else -1.)-off
+	var way := Vector3(out.x-from.x,0.,out.z-from.z)
+	var far := way.length()
+	if far<1e-6: return out
+	way /= far
+	var y := height(from.x,from.z)
+	if _goes(from+way*maxf(far,AHEAD),y,maxf(far,AHEAD)): return out
+	# Along the slope or the water's edge instead.
+	const D := .3
+	var up := Vector2(height(from.x+D,from.z)-height(from.x-D,from.z),height(from.x,from.z+D)-height(from.x,from.z-D))
+	if up.length()>1e-4:
+		up = up.normalized()
+		var along := Vector3(-up.y,0.,up.x)*(-up.y*way.x+up.x*way.z)
+		if along.length()>.08 and _goes(from+along.normalized()*AHEAD,y,AHEAD): return Vector3(from.x+along.x*far,out.y,from.z+along.z*far)
+	return Vector3(from.x,out.y,from.z)
+
+# Whether ground at height `y` may be left for p, `far` away.
+func _goes(p: Vector3, y: float, far: float) -> bool:
+	var to := height(p.x,p.z)
+	var tide := Crescent.WATER-frame().origin.y+_wade
+	if to<tide and to<=y: return false
+	return to-y<STEEP*far+.12 and y-to<DROP+STEEP*(far-AHEAD)
+
+static func _flat3(p: Vector2) -> Vector3:
+	return Vector3(p.x,0.,p.y)
+
+## A boot set down out there lies on the slope as far as an ankle lets it.
+func lay(at: Vector3, yaw: float) -> Transform3D:
+	const D := .11
+	at.y = height(at.x,at.z)
+	var up := Vector3(height(at.x-D,at.z)-height(at.x+D,at.z),2.*D,height(at.x,at.z-D)-height(at.x,at.z+D)).normalized()
+	var off := up.angle_to(Vector3.UP)
+	var axes := Basis(Vector3.UP,yaw)
+	if off>.01: axes = Basis(Vector3.UP.cross(up).normalized(),minf(off,.38))*axes
+	return Transform3D(axes,at)
+
+# WHAT STANDS HERE
 
 ## What it draws besides its blocks and props, into `node`. On a worker thread for all but the terrace.
 func dress(_campus: Campus, _node: Node3D) -> void:
@@ -175,7 +261,8 @@ func landing(p: Vector3, from: Vector3) -> Vector3:
 
 ## Whether she could stand at p: on a floor and clear of everything.
 func standable(p: Vector3) -> bool:
-	return floors.any(func(r: Rect2): return r.has_point(Vector2(p.x,p.z))) and limit(p,p).distance_to(p)<.005 and roomy(p)
+	if not built(Vector2(p.x,p.z)) and not (open and height(p.x,p.z)>=Crescent.WATER-frame().origin.y+_wade): return false
+	return limit(p,p).distance_to(p)<.005 and roomy(p)
 
 ## Whether nothing overlaps her at p. In a gap narrower than she is its two sides push her to and fro, and where the
 ## last of them leaves her limit() finds nothing to move.

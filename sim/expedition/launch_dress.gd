@@ -20,7 +20,11 @@ static func height(p: Vector2, noise: FastNoiseLite) -> float:
 	var gap := _track(p)
 	if gap<8.: y = minf(y,lerpf(-1.35,y,smoothstep(3.6,8.,gap)))
 	# Just under the island road and its verges.
-	if p.y<LaunchPark.VAN.z-3.4: y = minf(y,lerpf(LEVEL-.075,y,smoothstep(4.5,6.5,absf(p.x-Crescent.ROAD_FROM.x))))
+	var aside := absf(p.x-Crescent.ROAD_FROM.x)
+	if aside<12. and p.y<LaunchPark.VAN.z-3.4:
+		var home := Crescent.frame("launch")*Vector3(p.x,0.,p.y)
+		var road := Roads.held().near(Vector2(home.x,home.z))
+		y = minf(y,lerpf((LEVEL if road.is_empty() else minf(LEVEL,road.y))-.075,y,smoothstep(4.5,6.5,aside)))
 	var rim := minf(minf(p.x-ROUND.position.x,ROUND.end.x-p.x),minf(p.y-ROUND.position.y,ROUND.end.y-p.y))
 	return y-.7*(1.-smoothstep(0.,60.,rim))
 

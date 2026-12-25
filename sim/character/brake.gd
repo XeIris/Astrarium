@@ -41,6 +41,12 @@ func begin(pos: Vector3, yaw: float, speed: float, cycle: float, cadence: float,
 	contact = (2.-fposmod(phase,1.))*period
 	_plan()
 
+func recast(by: Transform3D) -> void:
+	entry = by*entry
+	finish = by*finish
+	heading = wrapf(heading+by.basis.get_euler().y,-PI,PI)
+	for i in plants.size(): plants[i] = by*plants[i]
+
 func reverse() -> void:
 	request = time
 	reversing = true

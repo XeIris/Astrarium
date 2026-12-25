@@ -723,6 +723,9 @@ func input(e: InputEvent) -> bool:
 		if controls.matches("foot_sky",key):
 			if place!=MOON: panel.show_sky(not panel.sky_open())
 			return true
+		if controls.matches("foot_map",key):
+			if place!=MOON: panel.map.open(not panel.map.wide)
+			return true
 		if controls.matches("foot_atlas",key):
 			if at in [At.FOOT,At.TABLE,At.OUT,At.ABOARD,At.WINDOW,At.DRIVE] and why_not()=="": main.set_app_mode("explore")
 			return true
@@ -1245,27 +1248,44 @@ func _stand_in(home: Vector3) -> void:
 	if id=="" or id!=PLACE and not (campus._yards()[id][1] as Rect2).grow(-70.).has_point(_flat(campus._yards()[id][0]*home)): id = ROAD
 	if id==place and (id!=ROAD or (ground as Wayside).middle.distance_to(home*Vector3(1.,0.,1.))<600.): return
 	if id!=ROAD: _go_to(id)
-	else:
-		place = ROAD
-		grounds[ROAD] = Wayside.new(campus,home)
-		ground = grounds[ROAD]
-		campus.lay((ground as Wayside).frame(),ROAD)
+	else: _lay_road(home)
 
-# On foot from the open country into a place.
-func _walk_in() -> void:
-	if place!=ROAD or at!=At.FOOT: return
-	var home := campus._frame*motion.pos
-	_round_about(home)
-	var id := campus.area_at(home)
-	if id=="": return
-	var there: Vector3 = campus._yards()[id][0]*home
-	if not (campus._yards()[id][1] as Rect2).grow(-72.).has_point(_flat(there)) or not grounds[id].standable(there): return
-	var turn := -Crescent.frame(id).basis.get_euler().y
-	_go_to(id)
-	motion.move_to(ground)
-	motion.stand(there,motion.yaw+turn)
-	yaw = wrapf(yaw+turn,-PI,PI)
-	frame_y = motion.pos.y
+# Counts frames between looks at what is near.
+var _walked := 0
+# On foot from the open country into a place, or out of one. The ground is the same on both sides.
+func _walk_on() -> void:
+	if at!=At.FOOT or place!=ROAD and not Crescent.STOPS.has(place): return
+	if place!=ROAD:
+		if (Crescent.STOPS[place].own as Rect2).grow(-66.).has_point(_flat(motion.pos)): return
+		return _cross(ROAD)
+	_walked = (_walked+1)%8
+	if _walked==0:
+		var home := campus._frame*motion.pos
+		_round_about(home)
+		var id := campus.area_at(home)
+		if id=="":
+			# Never far from the middle of what she walks in, where a float is fine enough for a boot.
+			if motion.pos.length()>600.: _cross(ROAD)
+			return
+		var there: Vector3 = campus._yards()[id][0]*home
+		if not (campus._yards()[id][1] as Rect2).grow(-72.).has_point(_flat(there)) or not grounds[id].standable(there): return
+		_cross(id)
+
+func _cross(id: String) -> void:
+	var was := campus._frame
+	if id==ROAD: _lay_road(was*motion.pos)
+	else: _go_to(id)
+	var by := campus._frame.affine_inverse()*was
+	motion.recast(by,ground)
+	yaw = wrapf(yaw+by.basis.get_euler().y,-PI,PI)
+	frame_y += by.origin.y
+	_mixed = []
+
+func _lay_road(home: Vector3) -> void:
+	place = ROAD
+	grounds[ROAD] = Wayside.new(campus,home)
+	ground = grounds[ROAD]
+	campus.lay((ground as Wayside).frame(),ROAD)
 
 # From behind the car, swinging after it, or through her own eyes.
 func _road_camera(cam: Camera3D, dt: float) -> void:
@@ -1288,8 +1308,13 @@ func _road_camera(cam: Camera3D, dt: float) -> void:
 	var way := Basis(Vector3.UP,_trail+aim.x+into.basis.get_euler().y)*Basis(Vector3.RIGHT,.17+aim.y)
 	var c := into*car.at+Vector3.UP*(1.25*lerpf(1.,large,.75))
 	var eye := c-way.z*(5.4*lerpf(1.,large,.8)*dist/WALK.dist+.028*absf(v))
-	eye = c.lerp(eye,maxf(ground.sight(c,eye),.12))
-	eye.y = maxf(eye.y,campus.ground_at(campus._frame*eye)-campus._frame.origin.y+.45)
+	var up := campus._frame.origin.y
+	var floor_ := campus.ground_at(campus._frame*eye)-up+.45
+	var under := Roads.held().headroom(campus._frame*eye)-up
+	# Where the beam lies too low to look from under it, the view is cut short instead.
+	if under>floor_+.5: eye.y = minf(eye.y,under)
+	eye = c.lerp(eye,maxf(minf(ground.sight(c,eye),Roads.held().sight(campus._frame*c,campus._frame*eye)),.12))
+	eye.y = maxf(eye.y,campus.ground_at(campus._frame*eye)-up+.45)
 	cam.position = eye
 	cam.look_at(c)
 	cam.fov = 50.+minf(absf(v),34.)*.42
@@ -1385,7 +1410,7 @@ func advance(dt: float) -> void:
 	if at==At.DRIVE: _follow_car(dt)
 	else:
 		campus.skies.hood_size = Vector3.ZERO
-		_walk_in()
+		_walk_on()
 		ground.movers = campus.cars.round_her(campus._frame*motion.pos,campus._frame)
 	campus.cars.attend(dt,campus._frame*main.pipe.model_cam.position)
 	if ground.attend(motion.pos if at!=At.SEAT else Vector3.INF,dt):
@@ -1417,7 +1442,7 @@ func _tick() -> void:
 			return
 	elif at in [At.FOOT,At.SWING] and at_will() and not outside:
 		wish = steer(main,yaw)
-		pace = Explorer.Motion.RUN if main.controls.held("foot_run",main.keys) else Explorer.Motion.BRISK
+		pace = Explorer.Motion.BRISK if not main.controls.held("foot_run",main.keys) else Explorer.Motion.RUN if in_car() or ground.indoors(motion.pos)>.5 else Explorer.Motion.DASH
 	motion.advance(TICK,wish,pace,low,false,false)
 	frame_y = lerpf(frame_y,motion.pos.y,1.-exp(-TICK*9.))
 

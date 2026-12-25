@@ -158,6 +158,8 @@ var shells: Array = []
 
 func _init() -> void:
 	title = "Launch"
+	open = true
+	tracked = true
 	bounce = 1.6
 	station = Plot.new(self,Crescent.DOCK,1)
 	Station.lay(station)
@@ -185,27 +187,28 @@ func paint(show: String, sheet: Sheet, told: Variant) -> void:
 func watched(p: Vector3) -> bool:
 	return control.aabb(Vector2(-15.,15.),Vector2(-1.,3.),Vector2(-1.,19.)).has_point(p)
 
-## The car park has no wall round it, only roads and rough grass, where she does not go.
 func limit(p: Vector3, from: Vector3) -> Vector3:
-	var out := super(p,from)
-	if _paved(out) or not _paved(from): return out
-	for q: Vector3 in [Vector3(out.x,out.y,from.z),Vector3(from.x,out.y,out.z)]:
-		if _paved(q): return super(q,from)
-	return Vector3(from.x,p.y,from.z)
+	return roam(super(p,from),from)
 
-func _paved(p: Vector3) -> bool:
-	for r in floors: if r.has_point(Vector2(p.x,p.z)): return true
-	return false
+func frame() -> Transform3D:
+	return Crescent.frame("launch")
 
-func height(_x: float, _z: float) -> float:
-	return LEVEL
+func lie(p: Vector2) -> float:
+	return LaunchDress.height(p,District.noise)
+
+func built(p: Vector2) -> bool:
+	for r in LaunchYard.HARD: if r.has_point(p): return true
+	return super(p)
+
+func height(x: float, z: float) -> float:
+	return LEVEL if built(Vector2(x,z)) else land_at(Vector2(x,z))
 
 func dress(campus: Campus, node: Node3D) -> void:
 	LaunchDress.ground(campus,node)
 	LaunchDress.dress(campus,self,node)
 
 func plant(at: Vector3, yaw: float) -> Transform3D:
-	return Transform3D(Basis(Vector3.UP,yaw),Vector3(at.x,LEVEL,at.z))
+	return Transform3D(Basis(Vector3.UP,yaw),Vector3(at.x,LEVEL,at.z)) if built(Vector2(at.x,at.z)) else lay(at,yaw)
 
 func _court() -> void:
 	var c := COURT

@@ -342,6 +342,7 @@ the other four.
 | Research: the cable car | E, V, T | Up to the observatory or down, as in the train |
 | A bench, a chair, a picnic table | E | Sit down, and get up |
 | A car or a minibus | E | [Get in and drive](#cars) |
+| Anywhere on the island | M | Open or shut [the map](#the-map) |
 | Anywhere outside | N | Choose [the hour and the weather](#the-hour-and-the-weather) |
 | Launch: suit-up | E | Pressure suit and helmet on, or off |
 | Launch: control | E, then V | The camera at each pad in turn |
@@ -360,6 +361,7 @@ the other four.
 | The train's car, the cable car, and one ride in either | [carriage.gd](../sim/expedition/carriage.gd), [gondola.gd](../sim/expedition/gondola.gd), [trip.gd](../sim/expedition/trip.gd) |
 | Every clock, board and display | [screens.gd](../sim/expedition/screens.gd), [sheet.gd](../sim/expedition/sheet.gd) |
 | Sea, coast, summit and guideway, seen from everywhere | [island.gd](../sim/expedition/island.gd) |
+| The map in the corner, and of the whole island | [island_map.gd](../ui/island_map.gd), [its ground](../shaders/ui/island_map.gdshader) |
 
 - Each place has its own metres, and `Crescent.frame` puts them on the map. Both
   stations put the docked car at the same metres, and so does the car under way.
@@ -451,6 +453,27 @@ decides (`Skies.due`). Fair weather comes first.
 - The sun is not an ephemeris. It turns about the pole of the island's latitude, from where it stood
   when the terrace was painted.
 
+### Off the paths
+
+She may leave the paving anywhere but at the summit, and an area altogether.
+
+- What she stands on there is the highest of what is drawn: the country's 64 m facets, the finer ground of an
+  area or of the terrace's shore, and the roads with their verges and banks. `Campus.ground_at` answers for the
+  island's metres and `Precinct.land_at` for a place's; `campuscheck` with `part=ground` holds both to the triangles.
+- The road is laid clear of the facets (`Roads`), which stand up to 0.6 m over the smooth height they were made from.
+- `Precinct.roam` stops her at the water's edge, at slopes over 75%, at trunks and at the line's cutting, and slides her
+  along whichever it is. Her boots tilt to the slope up to 22°.
+- 66 m inside an area's edge she goes over to the open country, and 72 m inside it back. `Motion.recast` puts the
+  whole stance into the other metres, so nothing of a stride is lost.
+- She runs at 5.6 m/s outdoors and 3.05 m/s in a building or a train.
+
+### The map
+
+A map 160 m across stays in the corner while she is about, turned the way the view looks. It widens with a car's
+speed and on the train. **M** opens the whole island, north up: drag to move it, scroll to zoom, **M** or Esc to shut it.
+It shows and does not move her. Its ground is shaded from the heights she walks on, and its buildings are the
+roofs that keep the rain off, so neither is drawn a second time by hand. Only the names (`IslandMap.NAMES`) are.
+
 ### Cars
 
 The car parks have a small electric car in most bays, and a minibus waits at each stop. **E** at the
@@ -471,6 +494,9 @@ changes the view, and T puts it back on the road.
   wheels, which is how to slide it.
 - It is stopped by what stops her (`Precinct.shove`), and by trunks, the line's piers, bridge
   parapets, other cars and the sea. Nothing may be driven onto the track.
+- Off the road it keeps going, with less grip and more drag. All four wheels drive, and both kinds pull away up the
+  road's own 36% bank on dry grass, so what has rolled off can come back. The guideway is a wall where it runs low,
+  and so is the stone foot of a launch pad, where a rocket road ends.
 - She is in an area while the car is on that area's ground, and in open country between them, whose
   metres are begun again every 600 m. The next area is made when the car is nearer to it than to the last.
 - A save holds only the cars that have been moved.
@@ -485,7 +511,7 @@ behind her and hands over. **Resume** opens the latest save.
 
 | Default key | Effect |
 | --- | --- |
-| W A S D, Shift, C | Walk, run, crouch. Drag to look round, scroll to come closer |
+| W A S D, Shift, C | Walk, run (faster outdoors), crouch. Drag to look round, scroll to come closer |
 | E | Use what the prompt names: the locker, the planning table, the shuttle |
 | V | In the seat, look through her eyes or see the cabin |
 
@@ -531,7 +557,7 @@ on the Aristarchus plateau, late in the lunar afternoon. Flying there is stage 3
 | E, aboard | Step out at the foot of the ladder, in the pressure suit |
 | E, outside | Take a light sensor from the pallet, set it down, or climb back in |
 | T, aboard | Let time pass, an hour each second. Again to stop |
-| M | Look at another world on the map. **Back to the expedition** returns |
+| O | Look at another world on the map. **Back to the expedition** returns |
 
 Walk 6 m or more from the lander to set a sensor down. It writes down the
 sunlight on a level plate every half hour, and stops reading when a ridge or the

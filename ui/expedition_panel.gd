@@ -15,7 +15,11 @@ const HINT := {"fs": 10.0, "c": HudTheme.TEXT, "ls": .6}
 const WIDE := 300.0
 const HOLD := 9.0
 
-var expedition: Expedition
+var expedition: Expedition:
+	set(v):
+		expedition = v
+		map.expedition = v
+var map := IslandMap.new()
 var prompt: PanelContainer
 var prompt_key: Label
 var prompt_say: Label
@@ -39,6 +43,8 @@ var _shown := ""
 func _init() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	visible = false
+	# Under the curtain, so that it goes dark with the rest.
+	add_child(map)
 	curtain = ColorRect.new()
 	curtain.color = Color(0.0, 0.0, 0.0, 0.0)
 	curtain.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -156,6 +162,7 @@ func open() -> void:
 
 func close() -> void:
 	visible = false
+	map.open(false)
 	set_veil(0.0)
 
 func set_veil(a: float) -> void:
@@ -165,8 +172,8 @@ func set_veil(a: float) -> void:
 func hint(lead := "") -> void:
 	var c: ControlBindings = expedition.main.controls
 	var name_of := func(action: String) -> String: return Hud.binding_label(c.bindings[action])
-	var keys := "%s %s %s %s walk    %s run    %s crouch    %s weather and hour    drag to look round" % [name_of.call("foot_forward"), name_of.call("foot_left"),
-		name_of.call("foot_back"), name_of.call("foot_right"), name_of.call("foot_run"), name_of.call("foot_crouch"), name_of.call("foot_sky")]
+	var keys := "%s %s %s %s walk    %s run    %s crouch    %s map    %s weather and hour    drag to look round" % [name_of.call("foot_forward"), name_of.call("foot_left"),
+		name_of.call("foot_back"), name_of.call("foot_right"), name_of.call("foot_run"), name_of.call("foot_crouch"), name_of.call("foot_map"), name_of.call("foot_sky")]
 	hint_l.text = (lead+"    " if lead != "" else "")+keys
 	hint_box.visible = true
 	hint_box.modulate.a = 1.0
@@ -225,7 +232,9 @@ func _read() -> void:
 	card_plot.show_log(s.log)
 
 func _process(dt: float) -> void:
-	if not visible or _hint_left <= 0.0: return
+	if not visible: return
+	map.follow(dt)
+	if _hint_left <= 0.0: return
 	_hint_left -= dt
 	hint_box.modulate.a = clampf(_hint_left, 0.0, 1.0)
 	if _hint_left <= 0.0: hint_box.visible = false

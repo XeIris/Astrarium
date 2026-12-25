@@ -1315,6 +1315,10 @@ func _input(e: InputEvent) -> void:
 		else: quit_to_start()
 		get_viewport().set_input_as_handled()
 		return
+	if key.pressed and not key.echo and key.keycode == KEY_ESCAPE and not hud.settings_open and expedition != null and expedition.active and expedition.panel.map.wide:
+		expedition.panel.map.open(false)
+		get_viewport().set_input_as_handled()
+		return
 	if key.pressed and not key.echo and (key.keycode == KEY_ESCAPE or controls.matches("settings", key)):
 		# The title opens Settings from its menu; Esc only closes it there, or goes back a menu.
 		if at_start and not hud.settings_open and key.keycode == KEY_ESCAPE and hud.title_back():

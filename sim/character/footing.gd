@@ -39,9 +39,9 @@ func sloped(_p: Vector3) -> bool:
 func limit(p: Vector3, _from: Vector3) -> Vector3:
 	return p
 
-## Clear metres ahead along `along`, as far as a sprint looks.
-func room(p: Vector3, along: Vector3) -> float:
-	return (limit(p+along*1.7,p)-p).dot(along)
+## Clear metres ahead along `along`, up to `far`, which is as far as a sprint looks.
+func room(p: Vector3, along: Vector3, far := 1.7) -> float:
+	return (limit(p+along*far,p)-p).dot(along)
 
 ## Keep a footfall on the same floor as the body at `from`.
 func landing(p: Vector3, _from: Vector3) -> Vector3:

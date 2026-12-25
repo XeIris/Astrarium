@@ -4,16 +4,13 @@ extends Precinct
 # Open country: wherever on the island she leaves a car that is none of the places. Its metres are the terrace's
 # axes about a point near her, and its ground is the island's own, so that there is nothing here to build.
 
-## A slope she can still climb.
-const STEEP := .75
-
-var campus: Campus
 var middle := Vector3.ZERO
 
 func _init(for_: Campus, about: Vector3) -> void:
 	campus = for_
 	middle = Vector3(roundf(about.x),0.,roundf(about.z))
 	title = "Open country"
+	open = true
 	settle()
 
 func frame() -> Transform3D:
@@ -22,18 +19,29 @@ func frame() -> Transform3D:
 func height(x: float, z: float) -> float:
 	return campus.ground_at(middle+Vector3(x,0.,z))
 
+func plant(at: Vector3, yaw: float) -> Transform3D:
+	return lay(at,yaw)
+
 func limit(p: Vector3, from: Vector3) -> Vector3:
 	var out := super(p,from)
-	var push := campus.cars.trunk(middle+out,BODY)
-	out += Vector3(push.x,0.,push.y)
-	var y := height(out.x,out.z)
-	if y<Crescent.WATER+.25 or y-from.y>STEEP*Vector2(out.x-from.x,out.z-from.z).length()+.35: return from
-	return out
+	# Under the maglev where it is high enough for her.
+	var push := Roads.held().beam(Vector2(middle.x+out.x,middle.z+out.z),BODY,height(out.x,out.z)+1.75)+Roads.pad(Vector2(middle.x+out.x,middle.z+out.z),BODY)
+	return roam(out+Vector3(push.x,0.,push.y),from)
 
-func standable(p: Vector3) -> bool:
-	return dry(middle+p) and limit(p,p).distance_to(p)<.005
+func sight(a: Vector3, b: Vector3) -> float:
+	return minf(super(a,b),Roads.held().sight(middle+a,middle+b))
 
 ## Whether a point of the island is out of the water, by what is there before anything is built.
 static func dry(home: Vector3) -> bool:
 	var q := Vector2(home.x,home.z)
-	return Roads.held().over(q,Country.held().at(q))>Crescent.WATER+.25
+	var y := Country.held().at(q)
+	for id: String in Crescent.STOPS:
+		var there := Crescent.frame(id).affine_inverse()*home
+		var p := Vector2(there.x,there.z)
+		if not (Crescent.STOPS[id].own as Rect2).has_point(p): continue
+		match id:
+			"terrace": y = maxf(y,Campus.academic(p))
+			"launch": y = maxf(y,LaunchDress.height(p,District.noise))
+			# The country is baked to lie about so far under what the others draw.
+			_: y += 3.
+	return Roads.held().over(q,y)>Crescent.WATER+.25

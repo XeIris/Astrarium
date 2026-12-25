@@ -47,7 +47,6 @@ var field: Campus.Field = null
 static var noise := _slow()
 ## The ground it draws, and whether the line and the road run through it.
 var own := Rect2()
-var tracked := true
 var _back := Transform3D.IDENTITY
 var _up := 0.
 
@@ -64,6 +63,8 @@ func _init(which: String) -> void:
 	title = about.name
 	own = about.own
 	bounce = 1.4
+	open = true
+	tracked = true
 	_back = Crescent.frame(id)
 	_up = about.up
 	_arrive()
@@ -88,38 +89,39 @@ const DOCK_HIGH := 258.
 func _lay() -> void:
 	pass
 
+func frame() -> Transform3D:
+	return _back
+
 ## Level where it is paved, and the ground as it is drawn everywhere else.
 func height(x: float, z: float) -> float:
 	var p := Vector2(x,z)
-	if paved(p): return LEVEL
-	return land(p) if field==null else field.at(p)
+	return LEVEL if paved(p) else ground(p)
+
+## The ground as it is drawn, with the road over it.
+func ground(p: Vector2) -> float:
+	var y := land(p) if field==null else field.at(p)
+	if not tracked: return y
+	var home := _back*Vector3(p.x,0.,p.y)
+	return Roads.held().over(Vector2(home.x,home.z),y+_up)-_up
+
+func built(p: Vector2) -> bool:
+	return paved(p)
 
 func paved(p: Vector2) -> bool:
 	for r in hard: if r.has_point(p): return true
 	return false
 
 func plant(at: Vector3, yaw: float) -> Transform3D:
-	return Transform3D(Basis(Vector3.UP,yaw),Vector3(at.x,height(at.x,at.z),at.z))
+	return Transform3D(Basis(Vector3.UP,yaw),Vector3(at.x,height(at.x,at.z),at.z)) if built(Vector2(at.x,at.z)) else lay(at,yaw)
 
-func rough(p: Vector3) -> bool:
-	const D := .4
-	return Vector2(height(p.x+D,p.z)-height(p.x-D,p.z),height(p.x,p.z+D)-height(p.x,p.z-D)).length()/(2.*D)>.16
-
-## She may walk on the grass too, but neither on the track, nor into the sea, nor off its own ground.
 func limit(p: Vector3, from: Vector3) -> Vector3:
 	var out := super(p,from)
-	if tracked and absf(out.x-Crescent.DOCK.x)<4.4 and (out.z<DOCK_LOW-1. or out.z>DOCK_HIGH+1.): out.x = Crescent.DOCK.x-4.4
-	var free := own.grow(-70.)
-	out.x = clampf(out.x,free.position.x,free.end.x)
-	out.z = clampf(out.z,free.position.y,free.end.y)
-	if height(out.x,out.z)<Crescent.WATER+_wade: return from if height(from.x,from.z)>=Crescent.WATER+_wade else p
-	return out
-
-# How far over the water her feet stay, m.
-var _wade := .25
-
-func standable(p: Vector3) -> bool:
-	return height(p.x,p.z)>=Crescent.WATER+_wade and limit(p,p).distance_to(p)<.005 and roomy(p)
+	# Where there is no road off its own ground, she stays on it.
+	if not tracked:
+		var free := own.grow(-70.)
+		out.x = clampf(out.x,free.position.x,free.end.x)
+		out.z = clampf(out.z,free.position.y,free.end.y)
+	return roam(out,from)
 
 ## Paving from corner to corner that she can walk on.
 func pave(r: Rect2, mat := "court_pave", walk := true) -> void:

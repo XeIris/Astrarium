@@ -3,7 +3,7 @@ extends "res://tools/expeditioncheck.gd"
 # The campus beyond the terrace: the map and its line, the walk to the station, a whole
 # ride, one skipped, one saved half way, and the Launch area with its pads. State and
 # distances, so headless; `shots=/abs/dir` in a window writes a frame of each stop.
-# `part=ride`, `part=round`, `part=places` and `part=sky` need nothing of each other.
+# `part=ride`, `round`, `places`, `sky`, `drive` and `ground` need nothing of each other.
 #   Godot --headless --path . res://tools/campuscheck.tscn -- settings=default title=0 part=ride
 
 const Shed := preload("res://sim/expedition/shed.gd")
@@ -55,6 +55,15 @@ func _ready() -> void:
 		await drives()
 		await gets_out()
 		await buses()
+	if part in ["", "ground"]:
+		await begin()
+		underfoot()
+		await over_the_grass()
+		await runs()
+		off_the_road()
+		await under_the_line()
+		at_the_pads()
+		await the_map()
 	check("her boots stayed on the floor", worst_boot < .012, "%.1f mm off at %s" % [1000.0*worst_boot, worst_boot_at])
 	check("her body stayed out of the walls", worst_wall < .004, "%.1f mm in at %s" % [1000.0*worst_wall, worst_wall_at])
 	check("every door was open when she went through it", narrowest > .7, "%.2f open" % narrowest)
@@ -82,6 +91,13 @@ func fade() -> void:
 	for i in 200:
 		await frames(1)
 		if ex.fading == 0.0 and not ex.after_fade.is_valid(): return
+
+# Until she has got to what she was sent to, and it has begun.
+func done() -> void:
+	for i in 200:
+		await seconds(.05)
+		if ex.errand.is_empty(): break
+	await fade()
 
 func spot(id: String) -> Dictionary:
 	for s: Dictionary in ex.ground.spots: if s.id == id: return s
@@ -521,8 +537,7 @@ func pads() -> void:
 		var id: String = Crescent.PADS.keys()[ex.sighted]
 		check("naming %s" % Crescent.PADS[id].name, Crescent.PADS[id].name in ex.offer().say)
 		tap("foot_use")
-		await seconds(3.0)
-		await fade()
+		await done()
 		check("it takes her there", ex.place == id and ex.ground.standable(ex.motion.pos) and apart(here(), Crescent.frame(id)) < 1e-2, ex.place)
 		var node: Node3D = ex.campus.areas[id]
 		check("where the real complex stands", node.visible and node.transform == Transform3D.IDENTITY and not ex.campus.island.far_pads[id].visible and _tall(node) > 60.0, "%.0f m" % _tall(node))
@@ -533,8 +548,7 @@ func pads() -> void:
 		check("she walks about there", await along([Vector3(8, 0, -58), Vector3(-18, 0, -80)]) and await go(spot("back").at), str(ex.motion.pos))
 		await seconds(.6)
 		tap("foot_use")
-		await seconds(3.0)
-		await fade()
+		await done()
 		check("and the van brings her back", ex.place == "launch" and ex.near().get("id") == "van", "%s %s" % [ex.place, ex.motion.pos])
 		ex.sighted = i
 		tap("foot_view")
@@ -917,6 +931,269 @@ func made_of() -> void:
 	check("every block of every place has a finish", strange.is_empty(), str(strange))
 	check("what is drawn of %d models stops her" % count, bare.is_empty() and count > 10, str(bare))
 	check("and nothing unseen does", ghost.is_empty(), str(ghost))
+
+# Every surface that is drawn as ground: [its metres from the terrace's, its triangles, its bounds, and back].
+var _nets: Array = []
+
+func drawn(q: Vector2) -> float:
+	var best := Country.held().at(q)
+	for net: Array in _nets:
+		# From close above, and again a hand's breadth away: a ray from afar slips between two triangles.
+		for off: float in [0.0, .013]:
+			var a: Vector3 = net[0]*Vector3(q.x+off, best+30.0, q.y+off)
+			if not Rect2(net[2].position.x, net[2].position.z, net[2].size.x, net[2].size.z).has_point(Vector2(a.x, a.z)): continue
+			var hit: Dictionary = net[1].intersect_ray(a, (net[0].basis*Vector3.DOWN).normalized())
+			if hit.is_empty(): continue
+			best = maxf(best, (net[3]*(hit.position as Vector3)).y)
+			break
+	return best
+
+# Nothing holds her or a car up, or lets them in, but what is drawn: the triangles themselves say where that is.
+func underfoot() -> void:
+	for id in ["launch", "make", "trade", "research"]: ex._build_around(id)
+	while not ex.campus._due.is_empty() or ex.campus._raising != null: ex.campus.attend(true)
+	ex.campus.lay(Transform3D.IDENTITY, "terrace")
+	for node: MeshInstance3D in ex.campus.find_children("*", "MeshInstance3D", true, false):
+		var land := node.name.begins_with("Turf") or node.name.begins_with("Sand") or node.name in ["Bridge", "Headland", "Islet"]
+		var up := node.get_parent()
+		while up != null and up.name != "Roads": up = up.get_parent()
+		var mat: Material = node.material_override if node.material_override != null else node.get_active_material(0)
+		if not land and (up == null or mat == null or mat.resource_name not in ["road", "road_verge", "land", "road_deck", "road_stone", "road_runway"]): continue
+		_nets.append([node.global_transform.affine_inverse(), node.mesh.generate_triangle_mesh(), node.mesh.get_aabb(), node.global_transform])
+	check("ground is drawn", _nets.size() > 20, str(_nets.size()))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 3
+	for id: String in ["terrace", "launch", "make", "trade", "research"]:
+		ex._go_to(id)
+		var own: Rect2 = Crescent.STOPS[id].own
+		var to := Crescent.frame(id)
+		var n := 0
+		var off := 0
+		var worst := ""
+		for i in 1500:
+			var p := Vector2(rng.randf_range(own.position.x+2.0, own.end.x-2.0), rng.randf_range(own.position.y+2.0, own.end.y-2.0))
+			var home := to*Vector3(p.x, 0.0, p.y)
+			if ex.ground.built(p): continue
+			# Within 66 m of an area's edge she is already in the open country, and stands on its ground.
+			var inside := own.grow(-66.0).has_point(p)
+			var y := drawn(Vector2(home.x, home.z))
+			if y < Crescent.WATER+.2: continue
+			n += 1
+			var gap: float = (ex.ground.height(p.x, p.y)+to.origin.y if inside else ex.campus.ground_at(home))-y
+			if absf(gap) > .05:
+				off += 1
+				worst = "%.2f m at %s" % [gap, p]
+		# What is over: the lip of the cutting that the track runs in, where nobody walks.
+		check("%s: off the paths she stands on what is drawn" % id, n > 400 and off < n*.015, "%d of %d, %s" % [off, n, worst])
+	var roads := Roads.held()
+	var under := 0
+	var float_ := 0
+	var where := ""
+	var s := 100.0
+	while s < roads.way.length:
+		for side: float in [-5.0, -1.8, 1.8, 5.0]:
+			var p := roads.pose(s, side).origin
+			var land := Country.held().at(Vector2(p.x, p.z))
+			for id: String in ex.campus.fields:
+				var field: Campus.Field = ex.campus.fields[id]
+				var q := Crescent.frame(id).affine_inverse()*p
+				if field.rect.has_point(Vector2(q.x, q.z)): land = maxf(land, Crescent.frame(id).origin.y+field.at(Vector2(q.x, q.z)))
+			if land > roads.near(Vector2(p.x, p.z)).y+.02:
+				under += 1
+				where = "%d m along" % s
+		var wheel := roads.pose(s, 1.8).origin
+		# A station's crossing is paving, not road.
+		if ex.campus._yonder.any(func(row): return row[2].built(Vector2((row[0]*wheel).x, (row[0]*wheel).z))): pass
+		elif absf(ex.campus.ground_at(wheel)-drawn(Vector2(wheel.x, wheel.z))) > .05: float_ += 1
+		s += 40.0
+	check("the land is nowhere over the road", under == 0, "%d places, %s" % [under, where])
+	check("a wheel stands on the road that is drawn", float_ < 4, "%d places" % float_)
+
+# Down the bank west of the terrace, and out of an area into the country and back, all on foot.
+func over_the_grass() -> void:
+	ex._go_to("terrace")
+	ex.motion.move_to(ex.ground)
+	ex.motion.stand(Vector3(-24, 0, 6), -PI*.5)
+	await frames(20)
+	check("she walks out on to the shore bank", await go(Vector3(-46, 0, 2)), str(ex.motion.pos))
+	var feet := ex.motion.feet.map(func(f): return absf(f.anchor.origin.y-drawn(Vector2(f.anchor.origin.x, f.anchor.origin.z))))
+	check("with her boots on it", feet.max() < .04 and ex.motion.pos.y < -.3, "%s, %.2f m" % [feet, ex.motion.pos.y])
+	var data := ex.capture()
+	check("a save of her there is sound", Expedition.error(data) == "", Expedition.error(data))
+	ex._go_to("launch")
+	ex.motion.move_to(ex.ground)
+	var own: Rect2 = Crescent.STOPS.launch.own
+	ex.motion.stand(Vector3(own.position.x+80.0, 0, 60), -PI*.5)
+	await frames(20)
+	var last := here()*ex.motion.pos
+	var jump := 0.0
+	var slowest := INF
+	var been := {}
+	for way: float in [-1.0, 1.0]:
+		press("foot_forward", true)
+		press("foot_run", true)
+		for i in 60*(14 if way < 0.0 else 26):
+			ex.yaw = atan2(way*(here().affine_inverse().basis*Crescent.frame("launch").basis.x).x, way*(here().affine_inverse().basis*Crescent.frame("launch").basis.x).z)
+			ex._idle = 0.0
+			await frames(1)
+			var now := here()*ex.motion.pos
+			jump = maxf(jump, last.distance_to(now))
+			last = now
+			if i > 200: slowest = minf(slowest, ex.motion.speed)
+			been[ex.place] = true
+			if way > 0.0 and ex.place == "launch" and i > 300: break
+	press("foot_forward", false)
+	press("foot_run", false)
+	check("she runs out of Launch into the country and back", been.has(Expedition.ROAD) and ex.place == "launch", "%s, %s" % [been.keys(), ex.place])
+	check("without a jump or a pause where one becomes the other", jump < .13 and slowest > 5.0, "%.2f m, %.1f m/s" % [jump, slowest])
+
+func runs() -> void:
+	ex._go_to("launch")
+	ex.motion.move_to(ex.ground)
+	ex.motion.stand(Vector3(-40, 0, 60), 0.0)
+	press("foot_forward", true)
+	press("foot_run", true)
+	ex.yaw = 0.0
+	await seconds(3.0)
+	var fast := ex.motion.speed
+	press("foot_forward", false)
+	press("foot_run", false)
+	var from := ex.motion.pos
+	await seconds(2.0)
+	check("she runs as one does with room to", fast > 5.4 and fast < 5.8, "%.2f m/s" % fast)
+	check("and stops within a few steps", ex.motion.speed < .05 and ex.motion.pos.distance_to(from) < 5.0, "%.2f m/s, %.1f m" % [ex.motion.speed, ex.motion.pos.distance_to(from)])
+
+# A car that leaves the road goes on over the grass, and gets back up on to the road from a standstill.
+func off_the_road() -> void:
+	var cars := ex.campus.cars
+	var roads := Roads.held()
+	for kind: String in ["motor", "coach"]:
+		var went := 0
+		var back := 0
+		var tried := 0
+		var bad := ""
+		for k in 60:
+			if tried == 8: break
+			var s := 1300.0+700.0*k
+			var side := -1.0 if k%2 else 1.0
+			var over := roads.pose(s, side*24.0).origin
+			if roads.bridge(s) or ex.campus.area_at(over) != "" or ex.campus.ground_at(over) < Crescent.WATER+.8 or cars.walls(over, 6.0, ex.campus.ground_at(over), 2.0) != Vector2.ZERO: continue
+			tried += 1
+			var pose := roads.pose(s, side*1.8)
+			var car := Motorcar.new("x:0", kind, pose.origin, pose.basis.get_euler().y-side*PI*.45)
+			car.settle(ex.campus.ground_at)
+			car.hand = false
+			car.ahead = 1.0
+			for i in 4*120: car.step(1.0/120.0, ex.campus.ground_at, cars.soil, func(_a, _b, _c, _d): return Vector2.ZERO)
+			var far: float = absf(roads.near(Vector2(car.at.x, car.at.z)).get("off", 99.0))
+			if far > 9.0 and car.velocity.length() > 3.0: went += 1
+			car = Motorcar.new("x:0", kind, over, pose.basis.get_euler().y+side*PI*.5)
+			car.settle(ex.campus.ground_at)
+			car.hand = false
+			car.ahead = 1.0
+			for i in 12*120:
+				car.step(1.0/120.0, ex.campus.ground_at, cars.soil, cars.walls)
+				if absf(roads.near(Vector2(car.at.x, car.at.z)).get("off", 99.0)) < 3.0:
+					back += 1
+					break
+				if i == 12*120-1: bad += " %d" % s
+		var name_: String = {"motor": "the runabout", "coach": "the minibus"}[kind]
+		check("%s goes on off the road" % name_, tried == 8 and went == 8, "%d of %d" % [went, tried])
+		check("%s gets back on to it" % name_, back == 8, "%d of %d, not at%s" % [back, tried, bad])
+
+# Beneath the guideway where it stands high enough, with the view from behind kept out of it.
+func under_the_line() -> void:
+	var roads := Roads.held()
+	var line := roads.line
+	var tried := 0
+	var inside := 0
+	var leap := 0.0
+	var over := 0
+	for i in range(0, line.points.size(), 13):
+		if tried == 5: break
+		var a := line.points[i]
+		var beam := line.near(a)
+		var foot := Vector3(a.x, 0.0, a.y)
+		var land := ex.campus.ground_at(foot)
+		var right := Vector3(beam.right.x, 0.0, beam.right.y)
+		if beam.y-land < 2.2 or beam.y-land > 4.2 or land < Crescent.WATER+1.0 or ex.campus.area_at(foot) != "": continue
+		if range(-3, 4).any(func(k: int) -> bool: return ex.campus.cars.walls(foot+right*7.0*k, 1.6, land, 1.5) != Vector2.ZERO): continue
+		tried += 1
+		ex._take_wheel("make:1")
+		var car := ex.campus.cars.driven
+		car.at = foot-right*20.0
+		car.yaw = atan2(-right.x, -right.z)
+		car.settle(ex.campus.ground_at)
+		car.velocity = right*9.0
+		ex._trail = car.yaw+PI
+		ex._follow_car(0.0)
+		ex._face_road(true)
+		var last := Vector3.INF
+		for k in 60*5:
+			await frames(1)
+			var eye: Vector3 = here()*main.pipe.model_cam.position
+			var at := line.near(Vector2(eye.x, eye.z))
+			if not at.is_empty() and absf(at.off) < Roads.BEAM and eye.y > at.y and eye.y < at.y+Roads.DEEP: inside += 1
+			var off := eye-car.at
+			if last != Vector3.INF: leap = maxf(leap, off.distance_to(last))
+			last = off
+		if (car.at-foot).dot(right) > 8.0: over += 1
+		ex.campus.cars.leave()
+		ex.she.show_head(true)
+		ex.at = Expedition.At.FOOT
+	check("a car goes through under the line", tried == 5 and over == 5, "%d of %d" % [over, tried])
+	check("the view from behind it stays out of the beam", inside == 0, "%d frames" % inside)
+	check("and does not leap as it passes under", leap < .35, "%.2f m in a frame" % leap)
+
+# The rocket road ends at the stone foot of each pad.
+func at_the_pads() -> void:
+	var cars := ex.campus.cars
+	var met := 0
+	var into := 0
+	for id: String in Crescent.PADS:
+		var middle := Crescent.at(Crescent.PADS[id].at.x, Crescent.PADS[id].at.y)
+		var best := []
+		for row: Array in Roads.held().rockets:
+			var end: Vector2 = row[0].points[-1]
+			if best.is_empty() or end.distance_to(Vector2(middle.x, middle.z)) < best[0]: best = [end.distance_to(Vector2(middle.x, middle.z)), row[0]]
+		var way: Crescent.Way = best[1]
+		var a := way.place(way.length-260.0)
+		var b := way.place(way.length-250.0)
+		var car := Motorcar.new("x:0", "motor", Vector3(a.x, 0.0, a.z), atan2(a.x-b.x, a.z-b.z))
+		car.settle(ex.campus.ground_at)
+		car.hand = false
+		car.ahead = 1.0
+		var least := INF
+		for i in 30*120:
+			car.step(1.0/120.0, ex.campus.ground_at, cars.soil, cars.walls)
+			least = minf(least, maxf(absf(car.at.x-middle.x), absf(car.at.z-middle.z)))
+		if least < Roads.PAD+4.0: met += 1
+		if least < Roads.PAD: into += 1
+	check("a pad's foot stops a car", met == 3 and into == 0, "%d met it, %d inside" % [met, into])
+
+func the_map() -> void:
+	var map: IslandMap = ex.panel.map
+	map.follow(0.0)
+	check("a map of what is round her is in the corner", map.visible and not map.wide and map.size.x < 240.0)
+	var home := here()*ex.motion.pos
+	check("she is in the middle of it", (map._world.transform*Vector2(home.x, home.z)).distance_to(Vector2(IslandMap.SMALL*.5, IslandMap.SMALL*.58)) < .5)
+	tap("foot_map")
+	map.follow(0.0)
+	check("M opens the whole island", map.wide and Rect2(Vector2.ZERO, map.size).encloses(Rect2(map._world.transform*Vector2(home.x, home.z), Vector2.ZERO)))
+	for id: String in Crescent.STOPS:
+		var at := map._world.transform*Vector2(Crescent.stand(id).origin.x, Crescent.stand(id).origin.z)
+		check("with %s on it" % Crescent.STOPS[id].name, Rect2(Vector2.ZERO, map.size).has_point(at), str(at))
+	var north := map._world.transform.basis_xform(Vector2(Crescent.bearing(0.0).x, Crescent.bearing(0.0).z)).normalized()
+	check("north up", north.distance_to(Vector2.UP) < 1e-3, str(north))
+	var under := Vector2(300, 200)
+	var was := map._world.transform.affine_inverse()*under
+	map.zoom(.5, under)
+	map.follow(0.0)
+	check("it zooms on what is pointed at", (map._world.transform*was).distance_to(under) < .5, str(map._world.transform*was))
+	tap("foot_map")
+	check("and M shuts it", not map.wide)
+	for id: String in IslandMap.NAMES: for row: Array in IslandMap.NAMES[id]:
+		check("%s names what is on its ground" % id, (Crescent.SIGHTS.summit.own if id == "summit" else Crescent.STOPS[id].own as Rect2).has_point(Vector2(row[1], row[2])), str(row))
 
 func nothing_left() -> void:
 	main.quit_to_start()

@@ -5,13 +5,17 @@ extends RefCounted
 # much grip. In SI and in the terrace's metres; the nose is -z, its left -x, and `at` the ground under its middle.
 # It knows nothing of what is drawn: the ground, the walls and the weather come in with each step.
 #
+# A motor on each axle: with one alone, neither gets back up the road's own bank from the grass. Their full pull is for
+# hills, so on the level a key asks for no more than `brisk`.
+#
 # mass kg; half and axle where its wheels stand out from the middle, m; high its centre of mass; spin the radii of
-# gyration for pitch, roll and yaw, m; pull the motor's force at rest, N, and power its limit, W; top m/s; lock rad;
-# brake and grip in g; sway its springs' frequency, Hz; box its half width, half length and height, m.
+# gyration for pitch, roll and yaw, m; pull the motors' force at rest, N, brisk what they give of it on the level, m/s2,
+# and power their limit, W; top m/s; lock rad; brake and grip in g;
+# sway its springs' frequency, Hz; box its half width, half length and height, m.
 const KINDS := {
-	"motor": {"name": "runabout", "mass": 1180., "half": .73, "axle": 1.24, "high": .50, "spin": Vector3(1.12,.52,1.22), "pull": 4600., "power": 68000., "top": 33.,
+	"motor": {"name": "runabout", "mass": 1180., "half": .73, "axle": 1.24, "high": .50, "spin": Vector3(1.12,.52,1.22), "pull": 6600., "brisk": 3.9, "power": 68000., "top": 33.,
 		"lock": .61, "brake": 1., "grip": 1.02, "sway": 1.55, "damp": .42, "box": Vector3(.85,1.86,1.60), "radius": .31, "drag": .40, "ratio": 13.},
-	"coach": {"name": "minibus", "mass": 6400., "half": .92, "axle": 2.05, "high": .92, "spin": Vector3(2.15,.86,2.30), "pull": 13500., "power": 125000., "top": 24.,
+	"coach": {"name": "minibus", "mass": 6400., "half": .92, "axle": 2.05, "high": .92, "spin": Vector3(2.15,.86,2.30), "pull": 29000., "brisk": 2.1, "power": 125000., "top": 24.,
 		"lock": .75, "brake": .78, "grip": .84, "sway": 1.35, "damp": .50, "box": Vector3(1.08,3.65,2.86), "radius": .38, "drag": 1.9, "ratio": 17.},
 }
 const WEIGHT := Rocketry.G0
@@ -128,7 +132,8 @@ func step(dt: float, ground: Callable, hold: Callable, walls: Callable) -> void:
 	# What the motor gives, what the brakes take, and what the road and the air do.
 	var pull := 0.
 	if press>0.:
-		pull = minf(spec.pull,spec.power/maxf(absf(v),1.))*press
+		var weight: float = m*WEIGHT*(maxf(0.,fall.x*(-1. if reversing else 1.))+soil.drag)
+		pull = minf(minf(spec.pull,m*spec.brisk+weight),spec.power/maxf(absf(v),1.))*press
 		var most: float = spec.top if not reversing else 5.5
 		pull *= smoothstep(most,most*.94,absf(v))*(-.55 if reversing else 1.)
 	var slow: float = brake*spec.brake*m*WEIGHT
@@ -152,7 +157,7 @@ func step(dt: float, ground: Callable, hold: Callable, walls: Callable) -> void:
 		var along := here.dot(way)
 		var over := here.dot(across)
 		var most := stick*load[i]
-		var x := pull*.5 if i>=2 else 0.
+		var x := pull*(.21 if i<2 else .29)
 		x -= signf(along)*minf(slow*load[i]/total,absf(along)*m*.25/dt)
 		var z := -most*sin(1.35*atan(9.*atan2(over,maxf(absf(along),1.6))))
 		if hand and i>=2:

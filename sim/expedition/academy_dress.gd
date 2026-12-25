@@ -662,6 +662,31 @@ static func _portal(campus: Campus, node: Node3D, out: Masonry) -> void:
 ## Where the line goes in and comes out again, along z.
 const PORTAL := Vector2(309.,361.)
 
+# The land over the line as it is drawn: rows of points along z, closer where the mouths are, with the first and the last
+# row on its south and its north edge.
+class Hump:
+	var middle := Vector2.ZERO
+	## Where each column is, across the line, and how far out from the middle its ends are.
+	var xs := PackedFloat32Array()
+	var ends := PackedFloat32Array()
+	var rows := 0
+	var points := PackedVector3Array()
+
+	## Its height at p, or -INF off it.
+	func at(p: Vector2) -> float:
+		var x := p.x-middle.x
+		if absf(x)>=xs[-1]: return -INF
+		var i := clampi(xs.bsearch(x)-1,0,xs.size()-2)
+		var u := clampf((x-xs[i])/(xs[i+1]-xs[i]),0.,1.)
+		var z := p.y-middle.y
+		if absf(z)>=lerpf(ends[i],ends[i+1],u): return -INF
+		return lerpf(_down(i,z),_down(i+1,z),u)
+
+	func _down(i: int, z: float) -> float:
+		var j := (1.-signf(z)*pow(minf(absf(z)/ends[i],1.),1./.72))*.5*(rows-1)
+		var k := clampi(floori(j),0,rows-2)
+		return lerpf(points[k*xs.size()+i].y,points[(k+1)*xs.size()+i].y,j-k)
+
 static func bridge(campus: Campus, node: Node3D) -> void:
 	var c: Vector2 = Vector2(Crescent.DOCK.x,.5*(PORTAL.x+PORTAL.y))
 	var half := .5*(PORTAL.y-PORTAL.x)
@@ -673,6 +698,9 @@ static func bridge(campus: Campus, node: Node3D) -> void:
 	var index := PackedInt32Array()
 	var noise := campus._noise
 	var wide := xs.size()*2-1
+	var hump := Hump.new()
+	hump.middle = c
+	hump.rows = ROWS*2+1
 	for j in ROWS*2+1:
 		var t := 1.-float(j)/ROWS
 		for i in wide:
@@ -680,12 +708,17 @@ static func bridge(campus: Campus, node: Node3D) -> void:
 			# Behind the face over the opening, and beside it out along the wing.
 			var out_ := half-.4 if absf(x)<6.2 else half+minf((absf(x)-6.2)/.445,7.6)
 			if absf(x)>9.6: out_ = half+7.6
+			if j==0:
+				hump.xs.append(x)
+				hump.ends.append(out_)
 			var z := out_*signf(t)*pow(absf(t),.72)
 			var p := c+Vector2(x,z)
 			var y := _rise(absf(x),absf(z),half-1.)
 			var loose := smoothstep(6.5,13.,absf(x))
 			y += loose*(.9*noise.get_noise_2d(p.x*5.,p.y*5.)+.3*noise.get_noise_2d(p.x*17.,p.y*17.))
 			points.append(Vector3(p.x,LEVEL+maxf(y,-2.4),p.y))
+	hump.points = points
+	node.set_meta("hump",hump)
 	for j in ROWS*2+1:
 		for i in wide:
 			var k := j*wide+i

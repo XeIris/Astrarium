@@ -1,9 +1,9 @@
 class_name Roads
 extends RefCounted
 
-# The island road from Launch round to Academic, and the rocket road to the pads: how high each
-# runs, how to find it from any point, and what it is drawn as. In the terrace's metres. The way
-# is the map's (Crescent.road); the height follows the country under it, eased.
+# The island road from Launch round to Academic, the rocket road to the pads and the runway: how high
+# each runs, how to find it from any point, and what it is drawn as. In the terrace's metres. The way
+# is the map's (Crescent.road); the height follows the country under it, eased, and stays over it.
 
 const Masonry := preload("res://sim/expedition/masonry.gd")
 const Garden := preload("res://sim/expedition/garden.gd")
@@ -17,13 +17,72 @@ const DECK := 5.6
 const DROP := 3.4
 ## How far under a station's floor the road passes it.
 const KERB := .12
-const CELL := 120.
+## The rocket road's two beds, their bank and its fall, and what the runway stands up on.
+const BED := 20.
+const BED_BANK := 12.
+const BED_FALL := 4.5
+const STRIP_UP := 1.2
+const STRIP_BANK := 16.
+## The maglev's beam: half its width, and how far under a train's floor it reaches.
+const BEAM := 1.45
+const DEEP := 1.95
+## Half as wide as the foot of a launch pad.
+const PAD := 140.
 
 static var _held: Roads = null
 
 var way: Crescent.Way
 var tall := PackedFloat32Array()
-var _cells := {}
+var road: Course
+## The ways to the pads, and each one's heights.
+var rockets: Array = []
+var beds := Course.new()
+## The underside of the maglev's beam.
+var line := Course.new()
+# The runway's middle, with -z along it.
+var _runway := Transform3D.IDENTITY
+var _off_runway := Transform3D.IDENTITY
+
+# Ways with a height at each of their points, and which of them are near any place.
+class Course:
+	const CELL := 40.
+	var points := PackedVector2Array()
+	var tall := PackedFloat32Array()
+	var length := 0.
+	var _cells := {}
+
+	## One more way, from end to end.
+	func add(points_: PackedVector2Array, tall_: PackedFloat32Array, long: float) -> void:
+		var first := points.size()
+		points.append_array(points_)
+		tall.append_array(tall_)
+		length += long
+		for i in range(first,points.size()-1):
+			var key := Vector2i((points[i]/CELL).floor())
+			if not _cells.has(key): _cells[key] = PackedInt32Array()
+			_cells[key].append(i)
+
+	## The nearest of it to p: {off (m from its middle, + to the right of the way it runs), s, y, right}, or {} if
+	## that is more than `reach` cells away.
+	func near(p: Vector2, reach := 1) -> Dictionary:
+		var best := INF
+		var at := -1
+		var on := 0.
+		var key := Vector2i((p/CELL).floor())
+		for x in range(key.x-reach,key.x+reach+1):
+			for z in range(key.y-reach,key.y+reach+1):
+				for i: int in _cells.get(Vector2i(x,z),PackedInt32Array()):
+					var a := points[i]
+					var along := points[i+1]-a
+					var t := clampf((p-a).dot(along)/along.length_squared(),0.,1.)
+					var d := p.distance_squared_to(a+along*t)
+					if d>=best: continue
+					best = d
+					at = i
+					on = t
+		if at<0: return {}
+		var ahead := (points[at+1]-points[at]).normalized()
+		return {"off": sqrt(best)*(1. if ahead.cross(p-points[at])>=0. else -1.), "s": length*(at+on)/(points.size()-1), "y": lerpf(tall[at],tall[at+1],on), "right": Vector2(-ahead.y,ahead.x)}
 
 static func held() -> Roads:
 	if _held==null: _held = Roads.new()
@@ -42,6 +101,7 @@ func _init() -> void:
 		raw.append(maxf(y+.5,Crescent.WATER+DECK) if y<Crescent.WATER+1.4 else y+.5)
 	# A bridge's climb begins well before its water, and no hump is shorter than a lorry minds.
 	for k in 3: raw = Crescent.Way._smooth(raw,28)
+	raw = _over(way.points,raw,VERGE,.16)
 	var stands: Array[Vector3] = []
 	# At Launch it runs into the pads' road and the car park, level with both.
 	for id: String in Crescent.STOPS: stands.append(Crescent.stand(id).origin-Vector3.UP*(.01 if id=="launch" else KERB))
@@ -51,47 +111,119 @@ func _init() -> void:
 			var off := Vector2(at.x,at.z).distance_to(way.points[i])
 			if off<700.: y = lerpf(at.y,y,smoothstep(330.,700.,off))
 		tall.append(y)
-	for i in n-1:
-		var key := Vector2i((way.points[i]/CELL).floor())
-		if not _cells.has(key): _cells[key] = PackedInt32Array()
-		_cells[key].append(i)
+	road = Course.new()
+	road.add(way.points,tall,way.length)
+	for w: Crescent.Way in Crescent.rockets():
+		var low := PackedFloat64Array()
+		for p in w.points: low.append(maxf(country.at(p),Crescent.WATER+2.6)+.55)
+		low = _over(w.points,Crescent.Way._smooth(low,6),BED,.2)
+		var up := PackedFloat32Array(Array(low))
+		rockets.append([w,up])
+		beds.add(w.points,up,w.length)
+	for row: Array in Crescent.legs():
+		var leg: Crescent.Line = row[1]
+		var under := PackedFloat32Array()
+		for i in leg.points.size(): under.append(leg.height(leg.length*i/(leg.points.size()-1))-DEEP)
+		line.add(leg.points,under,leg.length)
+	var mid := Crescent.at(Crescent.RUNWAY.at.x,Crescent.RUNWAY.at.y)
+	mid.y = country.at(_flat(mid))+STRIP_UP
+	_runway = Transform3D(Basis.looking_at(Crescent.bearing(Crescent.RUNWAY.heads)),mid)
+	_off_runway = _runway.affine_inverse()
 
-## The nearest of the road to p: {off (m from its middle, + to the right of the way it runs), s, y}, or {} if
-## it is more than a cell away.
+# Heights along a way, lifted wherever the country beside its middle comes to within `spare` of them. That is drawn in
+# flat pieces 64 m across, whose creases an eased height knows nothing of.
+static func _over(points: PackedVector2Array, from: PackedFloat64Array, half: float, spare: float) -> PackedFloat64Array:
+	const REACH := 12
+	var country := Country.held()
+	var n := points.size()
+	var want := PackedFloat64Array()
+	for i in n:
+		var side := (points[mini(i+1,n-1)]-points[maxi(i-1,0)]).normalized().orthogonal()*half
+		var top := -INF
+		for k in 5: top = maxf(top,country.at(points[i]+side*(k*.5-1.)))
+		want.append(maxf(0.,top+spare-from[i]))
+	var most := PackedFloat64Array()
+	for i in n:
+		var here := 0.
+		for k in range(maxi(i-REACH,0),mini(i+REACH,n-1)+1): here = maxf(here,want[k])
+		most.append(here)
+	# Eased over no more than it was spread, it is nowhere less than what is wanted.
+	most = Crescent.Way._smooth(Crescent.Way._smooth(most,REACH/2),REACH/2)
+	for i in n: most[i] += from[i]
+	return most
+
+## The nearest of the road to p (Course.near), or {} if it is more than some 120 m away.
 func near(p: Vector2) -> Dictionary:
-	var best := INF
-	var out := {}
-	var key := Vector2i((p/CELL).floor())
-	for x in range(key.x-1,key.x+2):
-		for z in range(key.y-1,key.y+2):
-			for i: int in _cells.get(Vector2i(x,z),PackedInt32Array()):
-				var a := way.points[i]
-				var b := way.points[i+1]
-				var t := clampf((p-a).dot(b-a)/(b-a).length_squared(),0.,1.)
-				var d := p.distance_squared_to(a.lerp(b,t))
-				if d>=best: continue
-				best = d
-				out = {"off": sqrt(d)*signf((b-a).cross(p-a)), "s": way.length*(i+t)/(way.points.size()-1), "y": lerpf(tall[i],tall[i+1],t)}
-	return out
+	return road.near(p,3)
 
 ## How far along the road its nearest point to p is, however far that is.
 func nearest(p: Vector2) -> float:
 	var here := near(p)
 	if not here.is_empty(): return here.s
+	const COARSE := 16
 	var best := 0
-	for i in way.points.size():
+	for i in range(0,way.points.size(),COARSE):
+		if way.points[i].distance_squared_to(p)<way.points[best].distance_squared_to(p): best = i
+	for i in range(maxi(best-COARSE,0),mini(best+COARSE,way.points.size())):
 		if way.points[i].distance_squared_to(p)<way.points[best].distance_squared_to(p): best = i
 	return way.length*best/(way.points.size()-1)
 
-## What is underfoot at p when the ground beside the road is at `y`: the road, its verge or its bank.
+## What is underfoot at p when the ground there is at `y`: the road, its verge or its bank, the rocket road, the runway,
+## or that ground.
 func over(p: Vector2, y: float) -> float:
-	var here := near(p)
-	if here.is_empty(): return y
-	var off := absf(here.off)
-	if off<=HALF: return here.y
-	if off<=VERGE: return here.y-.05
-	if off<BANK: return maxf(y,here.y-.05-FALL*(off-VERGE)/(BANK-VERGE))
-	return y
+	var here := road.near(p)
+	if not here.is_empty():
+		var off := absf(here.off)
+		if off<=HALF: return here.y
+		if off<=VERGE: return here.y-.05
+		# A bridge has none.
+		if off<BANK and not bridge(here.s): y = maxf(y,here.y-.05-FALL*(off-VERGE)/(BANK-VERGE))
+	var bed := beds.near(p)
+	if not bed.is_empty():
+		var off := absf(bed.off)-BED
+		if off<BED_BANK: y = maxf(y,bed.y-BED_FALL*maxf(off,0.)/BED_BANK)
+	return maxf(y,runway(p))
+
+## Height of the runway or its bank at p, or -INF.
+func runway(p: Vector2) -> float:
+	var q := _off_runway*Vector3(p.x,0.,p.y)
+	var off := maxf(absf(q.x)-.5*Crescent.RUNWAY.wide,absf(q.z)-.5*Crescent.RUNWAY.long)
+	if off>=STRIP_BANK: return -INF
+	return _runway.origin.y-(STRIP_UP+.5)*maxf(off,0.)/STRIP_BANK
+
+func strip_top() -> float:
+	return _runway.origin.y
+
+## The way out from under the maglev's beam for something as wide as `r` at p whose top is at height `top`, m.
+func beam(p: Vector2, r: float, top: float) -> Vector2:
+	var here := line.near(p)
+	if here.is_empty() or here.y>top: return Vector2.ZERO
+	var deep: float = BEAM+r-absf(here.off)
+	return here.right*signf(here.off)*deep if deep>0. else Vector2.ZERO
+
+## The way out of the stone foot of a launch pad for something `r` across at p, which is where a rocket road ends.
+static func pad(p: Vector2, r: float) -> Vector2:
+	for row: Dictionary in Crescent.PADS.values():
+		var at := Crescent.at(row.at.x,row.at.y)
+		var foot := Rect2(at.x-PAD,at.z-PAD,2.*PAD,2.*PAD)
+		if foot.grow(r).has_point(p): return Precinct._push(p,foot,r)-p
+	return Vector2.ZERO
+
+## How far from `a` toward `b` a view gets before the maglev's beam, 0 to 1. In the terrace's metres.
+func sight(a: Vector3, b: Vector3) -> float:
+	if line.near(Vector2(a.x,a.z)).is_empty() and line.near(Vector2(b.x,b.z)).is_empty(): return 1.
+	const TRIES := 24
+	for i in range(1,TRIES+1):
+		var p := a.lerp(b,float(i)/TRIES)
+		var here := line.near(Vector2(p.x,p.z))
+		if not here.is_empty() and absf(here.off)<BEAM+.25 and p.y>here.y-.2 and p.y<here.y+DEEP+.5: return float(i-1)/TRIES
+	return 1.
+
+## The highest a camera over p may be without going into the beam from below: it dips as it passes under.
+func headroom(p: Vector3) -> float:
+	var here := line.near(Vector2(p.x,p.z))
+	if here.is_empty() or p.y>here.y+DEEP+.5: return INF
+	return here.y-.4+1.1*maxf(0.,absf(here.off)-BEAM-.4)
 
 ## Whether the road is on a bridge there, between parapets.
 func bridge(s: float) -> bool:
@@ -123,11 +255,11 @@ func draw(campus: Campus) -> Node3D:
 		_piece(out,from,mini(from+PIECE,n-1))
 		_place(node,out,campus,"Road",5000.)
 	_furnish(campus,node)
-	for w: Crescent.Way in Crescent.rockets():
-		var m := w.points.size()
+	for row: Array in rockets:
+		var m: int = row[0].points.size()
 		for from in range(0,m-1,PIECE):
 			var out := Masonry.new()
-			_crawl(out,w,from,mini(from+PIECE,m-1))
+			_crawl(out,row[0],row[1],from,mini(from+PIECE,m-1))
 			_place(node,out,campus,"Crawlerway",9000.)
 	_strip(campus,node)
 	return node
@@ -222,21 +354,20 @@ func _furnish(campus: Campus, node: Node3D) -> void:
 static func _flat(p: Vector3) -> Vector2:
 	return Vector2(p.x,p.z)
 
-# The rocket road: two broad beds of river stone with grass between, on the country as it lies.
-func _crawl(out: Masonry, w: Crescent.Way, from: int, to: int) -> void:
-	var country := Country.held()
+# The rocket road: two broad beds of river stone with grass between.
+func _crawl(out: Masonry, w: Crescent.Way, up: PackedFloat32Array, from: int, to: int) -> void:
 	var edge := func(i: int, off: float) -> Vector3:
 		var a := w.points[maxi(i-1,0)]
 		var b := w.points[mini(i+1,w.points.size()-1)]
 		var p: Vector2 = w.points[i]+(b-a).normalized().orthogonal()*-off
-		return Vector3(p.x,maxf(country.at(w.points[i]),Crescent.WATER+2.6)+.55,p.y)
-	for i in range(from,to,4):
-		var k := mini(i+4,to)
+		return Vector3(p.x,up[i],p.y)
+	for i in range(from,to,2):
+		var k := mini(i+2,to)
 		for x: Vector2 in [Vector2(-20.,-7.),Vector2(7.,20.)]:
 			out.batch("road_stone").quad(edge.call(i,x.x),edge.call(i,x.y),edge.call(k,x.y),edge.call(k,x.x),Vector3.UP)
 		out.batch("land").quad(edge.call(i,-7.),edge.call(i,7.),edge.call(k,7.),edge.call(k,-7.),Vector3.UP)
 		for side: float in [-1.,1.]:
-			var foot := func(j: int) -> Vector3: return edge.call(j,side*32.)-Vector3.UP*4.5
+			var foot := func(j: int) -> Vector3: return edge.call(j,side*(BED+BED_BANK))-Vector3.UP*BED_FALL
 			var p := [edge.call(i,side*20.),foot.call(i),foot.call(k),edge.call(k,side*20.)]
 			var n: Vector3 = (p[2]-p[0]).cross(p[1]-p[0]).normalized()
 			out.batch("land").quad(p[0],p[1],p[2],p[3],n if n.y>0. else -n)
@@ -247,13 +378,23 @@ func _strip(campus: Campus, node: Node3D) -> void:
 	var mid := Crescent.at(Crescent.RUNWAY.at.x,Crescent.RUNWAY.at.y)
 	var ahead := Crescent.bearing(Crescent.RUNWAY.heads)
 	var side := ahead.cross(Vector3.UP)
-	var y := Country.held().at(_flat(mid))
+	var y := _runway.origin.y-STRIP_UP
 	var half: float = .5*Crescent.RUNWAY.long
 	var wide: float = .5*Crescent.RUNWAY.wide
 	var lay := func(a: float, b: float, u: float, v: float, up: float, mat: String) -> void:
 		var c := Vector3(mid.x,y+up,mid.z)
 		out.batch(mat).quad(c+ahead*a+side*u,c+ahead*a+side*v,c+ahead*b+side*v,c+ahead*b+side*u,Vector3.UP)
 	for i in 16: lay.call(-half+i*half/8.,-half+(i+1)*half/8.,-wide,wide,1.2,"road_runway")
+	var bank := func(a: Vector2, b: Vector2) -> void:
+		# From a to b along its edge, and down to the grass.
+		var top := func(p: Vector2, out_: float) -> Vector3:
+			var q := p+Vector2(signf(p.x),signf(p.y))*out_
+			return _runway*Vector3(q.x,-(STRIP_UP+.5)*out_/STRIP_BANK,q.y)
+		var n: Vector3 = (top.call(b,STRIP_BANK)-top.call(a,0.)).cross(top.call(a,STRIP_BANK)-top.call(a,0.)).normalized()
+		out.batch("land").quad(top.call(a,0.),top.call(a,STRIP_BANK),top.call(b,STRIP_BANK),top.call(b,0.),n if n.y>0. else -n)
+	for i in 16:
+		for side_: float in [-1.,1.]: bank.call(Vector2(side_*wide,-half+i*half/8.),Vector2(side_*wide,-half+(i+1)*half/8.))
+	for end: float in [-1.,1.]: bank.call(Vector2(-wide,end*half),Vector2(wide,end*half))
 	for i in 52: lay.call(-half+60.+i*60.,-half+90.+i*60.,-.45,.45,1.24,"court_line")
 	for end: float in [-1.,1.]:
 		for k in 8: lay.call(end*(half-12.),end*(half-42.),-wide+3.+k*5.4,-wide+5.+k*5.4,1.24,"court_line")
