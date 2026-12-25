@@ -921,8 +921,8 @@ def dash():
     for k in range(5): out.append(placed(brick((.030, .018, .008), (0, 0, .002), TRIM, .003), (-.076+.038*k, .775, -.5452), (0, -.05, 1)))
     out.append(placed(Part(_poly([(0, .0052, .0065), (-.0052, -.0038, .0065), (.0052, -.0038, .0065)]), "motor_red", X), (0, .775, -.5452), (0, -.05, 1)))
     # The column, its stalks: signals and lamps on the left, the drive's selector on the right.
-    hub = Vector((-.37, .90, -.30)); n = tilted(24); up = Vector((0, n.z, -n.y)); box_ = lambda d, w, h, dy=0.: [hub-n*d+X*x+up*(y+dy) for x, y in rounded(w, h, min(w, h)*.32, 3)]
-    out.append(loft([box_(.046, .074, .066), box_(.056, .092, .078), box_(.150, .100, .088, -.004), box_(.285, .112, .096, -.008)], SOFT, smooth=60.))
+    hub = Vector((-.37, .947, -.195)); n = tilted(24); up = Vector((0, n.z, -n.y)); box_ = lambda d, w, h, dy=0.: [hub-n*d+X*x+up*(y+dy) for x, y in rounded(w, h, min(w, h)*.32, 3)]
+    out.append(loft([box_(.046, .074, .066), box_(.056, .092, .078), box_(.150, .100, .088, -.004), box_(.400, .118, .100, -.010)], SOFT, smooth=60.))
     for s, long, d in ((-1, .135, .085), (1, .125, .085)):
         a = hub-n*d+X*s*.044; z = a+X*s*long+up*.022+n*.012; way = (z-a).normalized(); out += [sweep([a, a.lerp(z, .55), z], [(.0055*math.cos(q), .0070*math.sin(q)) for q in np.linspace(0, TAU, 9)[:-1]], TRIM, scale=lambda t: 1.-.25*t), sweep([z-way*.004, z+way*.004, z+way*.030, z+way*.034], [(.0070*math.cos(q), .0095*math.sin(q)) for q in np.linspace(0, TAU, 11)[:-1]], TRIM, scale=lambda t: (.55, 1., 1., .6)[round(t*3)]), ring_mark(z+way*.017+n*.0072, n, .0035)]
     # Pedals: rubber on steel, hung from under the dash, and a rest for the other foot.
@@ -1255,7 +1255,7 @@ def coach_wheel(): return wheel(.38, .225, .235, Curve((0, .020), (.06, .022), (
 LOW_FLOOR, HIGH_FLOOR, RISE, CAB = .360, .560, 1.500, .520      # The floor, the back's, where it steps up, the driver's.
 CEILING = 2.410
 FLOOR, MOQUETTE = "motor_floor", "motor_moquette"
-BUS_HUB = Vector((-.58, 1.24, -2.86))
+BUS_HUB = Vector((-.58, 1.280, -2.803))
 # The live sheets hang 1 mm before these: middle, the way they face, width and height.
 BUS_DIALS = (Vector((-.58, 1.305, -3.045)), tilted(20), .30, .11)
 WHERE_TO = (Vector((0, 2.370, -3.120)), Vector((0, 0, -1)), 1.30, .22)
@@ -1389,7 +1389,7 @@ def cab():
     out += [sweep([(x, 1.2235, -3.122) for x in xs], hexed(.0018, 4), PIPE)]+screen(*BUS_DIALS)+[brick((.10, .09, .05), (-.58, 1.235, -3.075), TRIM, .008)]
     for x, m in ((-.90, TRIM), (-.862, TRIM), (-.824, TRIM), (-.350, TRIM), (-.312, "motor_red"), (-.274, TRIM)): out.append(placed(brick((.028, .040, .010), (0, 0, .003), m, .004), (x, 1.150, -3.0775), (0, .10, 1)))
     # The column and its stalks, the pedals.
-    hub, n = BUS_HUB, tilted(35); up = Vector((0, n.z, -n.y)); box_ = lambda d, w, h, dy=0.: [hub-n*d+X*x+up*(y+dy) for x, y in rounded(w, h, min(w, h)*.32, 3)]; out.append(loft([box_(.050, .080, .070), box_(.062, .104, .086), box_(.190, .115, .100, -.01), box_(.420, .150, .130, -.03)], HARD, smooth=60.)); out.append(bar(hub-n*.40-up*.03, (-.58, CAB, -3.24), .036, TRIM, 10))
+    hub, n = BUS_HUB, tilted(35); up = Vector((0, n.z, -n.y)); box_ = lambda d, w, h, dy=0.: [hub-n*d+X*x+up*(y+dy) for x, y in rounded(w, h, min(w, h)*.32, 3)]; out.append(loft([box_(.050, .080, .070), box_(.062, .104, .086), box_(.190, .115, .100, -.01), box_(.490, .155, .135, -.034)], HARD, smooth=60.)); out.append(bar(hub-n*.47-up*.03, (-.58, CAB, -3.24), .036, TRIM, 10))
     for s, long, d in ((-1, .155, .100), (1, .140, .100)):
         a = hub-n*d+X*s*.050; z = a+X*s*long+up*.026+n*.012; way = (z-a).normalized(); out += [sweep([a, a.lerp(z, .55), z], [(.0060*math.cos(q), .0076*math.sin(q)) for q in np.linspace(0, TAU, 9)[:-1]], TRIM, scale=lambda t: 1.-.25*t), sweep([z-way*.004, z+way*.004, z+way*.034, z+way*.038], [(.0076*math.cos(q), .0104*math.sin(q)) for q in np.linspace(0, TAU, 11)[:-1]], TRIM, scale=lambda t: (.55, 1., 1., .6)[round(t*3)])]
     for x, w, h in ((-.46, .062, .150), (-.62, .092, .070)):

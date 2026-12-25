@@ -14,6 +14,8 @@ const KNEE_RADIUS := .032
 const ELBOW_RADIUS := .010
 const HIP_RADIUS := .050
 const TOE_OUT := .10
+## Which way a held arm's elbow points, out to its own side.
+const POLE := Vector3(.34,-1.,-.75)
 
 var skeleton: Skeleton3D
 var rest := {}
@@ -292,7 +294,7 @@ func _collar(m: Motion, i: int, free: Vector3) -> Transform3D:
 	lift[i] = shrug
 	return Transform3D(collar,chest*pivot("Clavicle"+s)-collar*pivot("Clavicle"+s))
 
-func hinge(a: Vector3, b: Vector3, pole: Vector3, upper: float, lower: float) -> Vector3:
+static func hinge(a: Vector3, b: Vector3, pole: Vector3, upper: float, lower: float) -> Vector3:
 	var axis := (b-a).normalized()
 	var length := maxf(.0001,a.distance_to(b))
 	var along := (upper*upper-lower*lower+length*length)/(2.*length)
@@ -489,7 +491,7 @@ func _reach(m: Motion, i: int, target: Vector3, u: Vector3, v: Vector3) -> Array
 	target.z = lerpf(target.z,maxf(.21,target.z),smoothstep(0.,.74,loose))
 	target.y = lerpf(target.y,maxf(-.12,target.y),smoothstep(0.,.74,loose))
 	var end := target.limit_length(u.length()+v.length()-.003)
-	var pole := Vector3(.30*side,-1.,-.4) if m.vertical else Vector3(.34*side,-1.,-.75)
+	var pole := Vector3(.30*side,-1.,-.4) if m.vertical else POLE*Vector3(side,1.,1.)
 	# Tuck each elbow inside its upright. Once the shoulder
 	# overtakes the first grip, the elbow must trail the wrist.
 	if m.vertical and i==0:
