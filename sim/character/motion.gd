@@ -88,6 +88,9 @@ func _init(start := 0., on: Footing = null) -> void:
 func stand(at: Vector3, heading: float) -> void:
 	pos = Vector3(at.x,ground.height(at.x,at.z),at.z)
 	yaw = heading
+	# A stop half made would go on from where it began.
+	brace.active = false
+	speed = 0.
 	for foot in feet: foot.reset(pos,yaw)
 
 ## Go on walking in another place whose floor is the same where she is.
