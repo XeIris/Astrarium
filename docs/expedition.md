@@ -477,7 +477,7 @@ roofs that keep the rain off, so neither is drawn a second time by hand. Only th
 ### Cars
 
 The car parks have a small electric car in most bays, and a minibus waits at each stop. **E** at the
-driver's door gets in, and out again once it stands still. W, A, S and D drive, C is the handbrake, V
+driver's door gets in, and out again once it stands still. W, A, S and D drive, C or Space is the handbrake, V
 changes the view, and T puts it back on the road.
 
 | Part | Where |
@@ -511,11 +511,13 @@ behind her and hands over. **Resume** opens the latest save.
 
 | Default key | Effect |
 | --- | --- |
-| W A S D, Shift, C | Walk, run (faster outdoors), crouch. Drag to look round, scroll to come closer |
+| W A S D, Shift, C, Space | Walk, run (faster outdoors), crouch, jump. Drag to look round, scroll to come closer |
 | E | Use what the prompt names: the locker, the planning table, the shuttle |
 | V | In the seat, look through her eyes or see the cabin |
 
-The keys are the "On foot" group in Settings › Controls.
+The keys are the "On foot" group in Settings › Controls. Space pauses everywhere else, but not here: Esc stops the
+island for as long as Settings is open. On the Moon a jump is as high as at home and lasts 1.7 s; aboard the lander
+Space still pauses.
 
 | Part | Where |
 | --- | --- |

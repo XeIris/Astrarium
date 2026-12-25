@@ -172,8 +172,8 @@ func set_veil(a: float) -> void:
 func hint(lead := "") -> void:
 	var c: ControlBindings = expedition.main.controls
 	var name_of := func(action: String) -> String: return Hud.binding_label(c.bindings[action])
-	var keys := "%s %s %s %s walk    %s run    %s crouch    %s map    %s weather and hour    drag to look round" % [name_of.call("foot_forward"), name_of.call("foot_left"),
-		name_of.call("foot_back"), name_of.call("foot_right"), name_of.call("foot_run"), name_of.call("foot_crouch"), name_of.call("foot_map"), name_of.call("foot_sky")]
+	var keys := "%s %s %s %s walk    %s run    %s crouch    %s jump    %s map    %s weather and hour    drag to look round" % [name_of.call("foot_forward"), name_of.call("foot_left"),
+		name_of.call("foot_back"), name_of.call("foot_right"), name_of.call("foot_run"), name_of.call("foot_crouch"), name_of.call("foot_jump"), name_of.call("foot_map"), name_of.call("foot_sky")]
 	hint_l.text = (lead+"    " if lead != "" else "")+keys
 	hint_box.visible = true
 	hint_box.modulate.a = 1.0

@@ -92,6 +92,11 @@ func stand(at: Vector3, heading: float) -> void:
 	yaw = heading
 	# A stop half made would go on from where it began.
 	brace.active = false
+	jump = -1.
+	launch = 0.
+	impact = 0.
+	follow = 0.
+	compression = 0.
 	speed = 0.
 	for foot in feet: foot.reset(pos,yaw)
 
@@ -111,6 +116,8 @@ func recast(by: Transform3D, on: Footing) -> void:
 		foot.anchor = by*foot.anchor
 		foot.target = by*foot.target
 	brace.recast(by)
+	takeoff_pos = by*takeoff_pos
+	for i in jump_from.size(): jump_from[i] = by*jump_from[i]
 	move_to(on)
 
 # Slide the whole stance along the deck without a step.

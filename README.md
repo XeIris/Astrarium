@@ -35,7 +35,7 @@ explore, **Spaceflight** and **Planetary exploration**, each with its own **New 
 and **Load game**, and **Cosmic events**. Esc goes back a menu.
 
 **Expedition** puts you on foot at the spaceport. Walk with **W A S D**, run with
-**Shift**, crouch with **C**, drag to look round, and press **E** at whatever the
+**Shift**, crouch with **C**, jump with **Space**, drag to look round, and press **E** at whatever the
 prompt names. The locker in the planning room holds a flight suit, a base uniform and
 a pressure suit with its helmet, and colours for hair, eyes and trim. The planning
 table shows where the planets are. A Survey Shuttle stands on the apron: board it, and
@@ -44,7 +44,7 @@ on the title goes back to the latest save.
 
 Behind the planning room a maglev runs round the island: Academic, Launch, Manufacturing, Trade & Recreation
 and Research, whose cable car climbs to the observatory. In a waiting train **V** picks the stop, **E** leaves and **T**
-goes straight there. **E** at a car's door, or a minibus's, gets in: **W A S D** drive, **C** is the handbrake, **V**
+goes straight there. **E** at a car's door, or a minibus's, gets in: **W A S D** drive, **C** or **Space** is the handbrake, **V**
 changes the view and **T** puts it back on the road, though it goes over grass as well. A map in the corner follows
 her, and **M** opens it to the whole island. **N** chooses the hour and the weather, from a clear dawn to
 snow; left alone, both change by the clock.

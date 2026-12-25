@@ -291,7 +291,7 @@ func _tick() -> void:
 		wish = Expedition.steer(main,yaw)
 		pace = Explorer.Motion.RUN if main.controls.held("foot_run",main.keys) else Explorer.Motion.BRISK
 	var from := [motion.feet[0].planted,motion.feet[1].planted]
-	motion.advance(TICK*tempo(),wish,pace,main.expedition.low or _busy(),false,false)
+	motion.advance(TICK*tempo(),wish,pace,main.expedition.low or _busy(),main.expedition.leap() and errand.is_empty() and motion.burden==null,false)
 	if motion.burden!=null and motion.burden.done(): _set_down()
 	for i in 2:
 		if motion.feet[i].planted and not from[i]: prints.press(motion.feet[i].anchor,i==0)
@@ -302,6 +302,8 @@ func _tick() -> void:
 ## half that and half muscle, a lope nearly all of it. Standing still is no slower.
 func tempo() -> float:
 	var g := float(flight.vessel.env.gSurf)/EARTH
+	# As high as on the Earth, and as long as a fall from there takes here.
+	if motion.jump>=0.: return sqrt(g)
 	var fall := lerpf(pow(g,.30),pow(g,.44),motion.drive)
 	return lerpf(1.,fall,smoothstep(0.,.35,motion.speed))
 

@@ -156,6 +156,17 @@ func here() -> bool:
 	return campus!=null or walk!=null
 
 ## Her hands are the player's: nothing is fading, loading or walking her somewhere.
+## Whether the jump key is hers here. Aboard a lander it stops the clock, as on any flight.
+func leaps() -> bool:
+	return place!=MOON or at==At.OUT
+
+# Asked for, and taken by the next tick.
+var _leap := false
+func leap() -> bool:
+	var out := _leap
+	_leap = false
+	return out
+
 func at_will() -> bool:
 	return active and fading<=0. and not loading
 
@@ -698,8 +709,16 @@ func input(e: InputEvent) -> bool:
 		if controls.matches("foot_use",key):
 			use()
 			return true
+		# At the wheel both are the handbrake, which is held and so read from the keys that are down.
+		if at==At.DRIVE and (controls.matches("foot_crouch",key) or controls.matches("foot_jump",key)): return false
 		if controls.matches("foot_crouch",key):
-			if at!=At.DRIVE: low = not low
+			low = not low
+			return true
+		if controls.matches("foot_jump",key) and leaps():
+			# Time may have been stopped elsewhere, where this key does that.
+			if main.state.paused: main.state.paused = false
+			elif low: low = false
+			elif at in [At.FOOT,At.OUT] and at_will() and errand.is_empty(): _leap = true
 			return true
 		if controls.matches("foot_view",key):
 			if at==At.SEAT: _face(not own_eyes)
@@ -1214,7 +1233,7 @@ func _pedals() -> void:
 	var free := at_will() and errand.is_empty() and fading==0.
 	car.ahead = float(controls.held("foot_forward",keys))-float(controls.held("foot_back",keys)) if free else 0.
 	car.left = float(controls.held("foot_left",keys))-float(controls.held("foot_right",keys)) if free else 0.
-	car.hand = controls.held("foot_crouch",keys) and free
+	car.hand = (controls.held("foot_crouch",keys) or controls.held("foot_jump",keys)) and free
 
 # Keep the place she is in, and her in her seat, where the car has got to.
 func _follow_car(dt: float) -> void:
@@ -1361,7 +1380,7 @@ func _face(hers: bool) -> void:
 func frame(dt: float) -> void:
 	var pipe: RenderPipeline = main.pipe
 	if campus!=null:
-		var held_still: bool = active and main.state.paused
+		var held_still: bool = active and (main.state.paused or main.hud.settings_open)
 		if active: _veil(dt)
 		# The black may have been the way to the Moon.
 		if campus==null: return
@@ -1434,7 +1453,7 @@ func _tick() -> void:
 		var go := toward(errand,motion,TICK)
 		wish = go.wish
 		pace = go.pace
-		if go.done:
+		if go.done and (go.late or motion.jump<0.):
 			if go.late:
 				stranded = true
 				motion.stand(errand.at,errand.yaw)
@@ -1443,7 +1462,7 @@ func _tick() -> void:
 	elif at in [At.FOOT,At.SWING] and at_will() and not outside:
 		wish = steer(main,yaw)
 		pace = Explorer.Motion.BRISK if not main.controls.held("foot_run",main.keys) else Explorer.Motion.RUN if in_car() or ground.indoors(motion.pos)>.5 else Explorer.Motion.DASH
-	motion.advance(TICK,wish,pace,low,false,false)
+	motion.advance(TICK,wish,pace,low,leap() and at==At.FOOT and errand.is_empty() and motion.carry==null,false)
 	frame_y = lerpf(frame_y,motion.pos.y,1.-exp(-TICK*9.))
 
 ## Which way the walking keys ask her to go, with the camera looking along `heading`.

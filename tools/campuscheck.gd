@@ -60,6 +60,7 @@ func _ready() -> void:
 		underfoot()
 		await over_the_grass()
 		await runs()
+		await jumps()
 		off_the_road()
 		await under_the_line()
 		at_the_pads()
@@ -1062,6 +1063,83 @@ func runs() -> void:
 	await seconds(2.0)
 	check("she runs as one does with room to", fast > 5.4 and fast < 5.8, "%.2f m/s" % fast)
 	check("and stops within a few steps", ex.motion.speed < .05 and ex.motion.pos.distance_to(from) < 5.0, "%.2f m/s, %.1f m" % [ex.motion.speed, ex.motion.pos.distance_to(from)])
+
+# Up and down again from one press of the jump key: [how high, m, how long off the ground, s, and how far].
+func hop(before := 0.0) -> Array:
+	await seconds(before)
+	var from := ex.motion.pos
+	var high := 0.0
+	var off := 0
+	tap("foot_jump")
+	for i in 90:
+		await frames(1)
+		if not ex.motion.feet[0].planted and not ex.motion.feet[1].planted and ex.motion.jump >= 0.0: off += 1
+		high = maxf(high, ex.motion.pos.y-from.y)
+	return [high, off*DT, Vector2(ex.motion.pos.x-from.x, ex.motion.pos.z-from.z).length()]
+
+func jumps() -> void:
+	ex._go_to("launch")
+	ex.motion.move_to(ex.ground)
+	ex.motion.stand(Vector3(-40, 0, 60), 0.0)
+	ex.yaw = 0.0
+	await seconds(.5)
+	var up := await hop()
+	check("Space jumps, and does not stop the clock", up[0] > .5 and up[0] < .65 and up[1] > .6 and up[1] < .75 and not main.state.paused, str(up))
+	check("and she lands where she stood", up[2] < .02 and ex.motion.jump < 0.0 and ex.motion.feet.all(func(f): return f.planted), str(up))
+	press("foot_forward", true)
+	press("foot_run", true)
+	up = await hop(2.0)
+	check("on the run it carries her on", up[0] > .4 and up[2] > 6.5 and ex.motion.speed > 5.0, "%s, %.1f m/s" % [up, ex.motion.speed])
+	press("foot_forward", false)
+	press("foot_run", false)
+	await seconds(1.5)
+	# Off one place's ground and down on the next one's.
+	var own: Rect2 = Crescent.STOPS.launch.own
+	ex.motion.stand(Vector3(own.position.x+76.0, 0, 60), -PI*.5)
+	ex.yaw = -PI*.5
+	press("foot_forward", true)
+	press("foot_run", true)
+	var last := here()*ex.motion.pos
+	var leap := 0.0
+	var aloft := false
+	for i in 60*5:
+		if ex.motion.jump < 0.0: tap("foot_jump")
+		var was := ex.place
+		await frames(1)
+		if ex.place != was: aloft = ex.motion.jump >= 0.0
+		var now := here()*ex.motion.pos
+		leap = maxf(leap, last.distance_to(now))
+		last = now
+	press("foot_forward", false)
+	press("foot_run", false)
+	check("a jump goes on over an area's edge", aloft and ex.place == Expedition.ROAD and leap < .14, "%s, %s, %.2f m" % [aloft, ex.place, leap])
+	await seconds(2.0)
+	tap("foot_crouch")
+	await seconds(.5)
+	tap("foot_jump")
+	await seconds(.5)
+	check("crouched, Space stands her up", not ex.low and ex.motion.jump < 0.0)
+	main.state.paused = true
+	tap("foot_jump")
+	check("and it never leaves her stopped", not main.state.paused)
+	main.hud.set_settings_open(true)
+	var clock := ex.clock
+	await seconds(.5)
+	check("the island waits while Settings is open", ex.clock == clock)
+	main.hud.set_settings_open(false)
+	ex._go_to("launch")
+	ex.motion.move_to(ex.ground)
+	ex._take_wheel("launch:0")
+	for action: String in ["foot_crouch", "foot_jump"]:
+		tap(action)
+		await frames(2)
+		check("%s is the handbrake from the moment it goes down" % OS.get_keycode_string(int(main.controls.bindings[action][0])), ex.campus.cars.driven.hand and not main.state.paused)
+		press(action, false)
+		await frames(2)
+		check("and lets go", not ex.campus.cars.driven.hand)
+	ex.campus.cars.leave()
+	ex.she.show_head(true)
+	ex.at = Expedition.At.FOOT
 
 # A car that leaves the road goes on over the grass, and gets back up on to the road from a standstill.
 func off_the_road() -> void:

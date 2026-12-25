@@ -30,7 +30,8 @@ const GROUPS := [
 		["helicopter", "Deploy helicopter / take or leave its controls"], ["climb", "Climb"], ["descend", "Descend"],
 		["mouse_aim", "Show the cursor / point with the mouse"]]],
 	["On foot", [["foot_forward", "Walk forward"], ["foot_back", "Walk back"], ["foot_left", "Walk left"],
-		["foot_right", "Walk right"], ["foot_run", "Run"], ["foot_crouch", "Crouch"],
+		["foot_right", "Walk right"], ["foot_run", "Run"], ["foot_crouch", "Crouch, or handbrake"],
+		["foot_jump", "Jump, or handbrake"],
 		["foot_use", "Use / board / leave"], ["foot_view", "Change the view"], ["foot_wait", "Let time pass, or skip a ride"],
 		["foot_map", "Open the map of the island"], ["foot_atlas", "Look at another world"], ["foot_sky", "Choose the hour and the weather"]]],
 	["Observatory", [["site_previous", "Previous site"], ["site_next", "Next site"],
@@ -86,6 +87,7 @@ const DEFAULTS := {
 	"foot_right": [KEY_D, false, false, false],
 	"foot_run": [KEY_SHIFT, false, false, false],
 	"foot_crouch": [KEY_C, false, false, false],
+	"foot_jump": [KEY_SPACE, false, false, false],
 	"foot_use": [KEY_E, false, false, false],
 	"foot_view": [KEY_V, false, false, false],
 	"foot_wait": [KEY_T, false, false, false],
@@ -197,7 +199,7 @@ func _valid_saved_bindings(data: Dictionary) -> bool:
 ## hold them, so their defaults give way to its keys rather than reject it.
 const ADDED := ["dock_command", "space_map", "flight_follow", "site_previous", "site_next", "site_observe",
 	"rover", "drive_forward", "drive_back", "steer_left", "steer_right", "helicopter", "climb", "descend", "mouse_aim",
-	"foot_forward", "foot_back", "foot_left", "foot_right", "foot_run", "foot_crouch", "foot_use", "foot_view", "foot_wait", "foot_map", "foot_atlas", "foot_sky"]
+	"foot_forward", "foot_back", "foot_left", "foot_right", "foot_run", "foot_crouch", "foot_jump", "foot_use", "foot_view", "foot_wait", "foot_map", "foot_atlas", "foot_sky"]
 
 ## A saved file's bindings, with defaults for what it leaves out. An ADDED action it
 ## lacks keeps its default key unless the file already uses it in the same context;
@@ -254,6 +256,8 @@ func _report(message: String) -> void:
 
 func _same_context(a: String, b: String) -> bool:
 	if a == "settings" or b == "settings": return true
+	# On her feet the jump goes first (Expedition.leaps), so both may be on Space.
+	if a == "pause" and b == "foot_jump" or a == "foot_jump" and b == "pause": return false
 	if a == "pause" or b == "pause": return true
 	var ac := _context(a)
 	var bc := _context(b)

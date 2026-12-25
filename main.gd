@@ -1393,6 +1393,7 @@ func _key(e: InputEventKey) -> void:
 	keys[code] = true
 	if e.echo: return
 	# The orrery's keys would move a stage nobody is looking at.
+	if expedition.active and controls.matches("foot_jump", e) and expedition.leaps(): return
 	if expedition.active and not (controls.matches("pause", e) or controls.matches("hide_hud", e)): return
 	# Flight takes the keys it needs first; everything it does not claim falls
 	# through to the orrery's own bindings.

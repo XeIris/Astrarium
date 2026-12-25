@@ -305,6 +305,24 @@ func walk() -> void:
 	check("both are slower than at home", speeds[1] < Explorer.Motion.RUN*.6)
 	check("standing still she breathes at her own pace", absf(w.tempo()-1.) < .001)
 	check("she leaves a print at every step", w.prints.sides.size() > 14, str(w.prints.sides.size()))
+	# John Young's leap in salute was 0.4 m high and 1.45 s long.
+	var ground_ := w.motion.pos.y
+	var high := 0.
+	var aloft := 0
+	var last := w.motion.pos.y
+	var fastest := 0.
+	tap("foot_jump")
+	for i in 60*4:
+		w._idle = 0.
+		await frames(1)
+		high = maxf(high, w.motion.pos.y-ground_)
+		if w.motion.jump >= Explorer.Motion.PREPARE and w.motion.jump < Explorer.Motion.PREPARE+Explorer.Motion.FLIGHT: aloft += 1
+		fastest = maxf(fastest, absf(w.motion.pos.y-last)/DT)
+		last = w.motion.pos.y
+		if i == 70: await shot("3-jump")
+	check("a jump falls as things fall here", high > .5 and high < .65 and aloft*DT > 1.55 and aloft*DT < 1.8 and absf(fastest-sqrt(2.*1.62*high)) < .15,
+		"%.2f m, %.2f s, %.2f m/s" % [high, aloft*DT, fastest])
+	check("and does not stop the clock", not main.state.paused and w.motion.jump < 0.)
 
 # Run at the craft from all round, and at the pallet: she never gets inside.
 func round_the_craft() -> void:
