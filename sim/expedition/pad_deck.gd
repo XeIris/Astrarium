@@ -30,8 +30,28 @@ func _init(pad: String) -> void:
 	# Notices on the barrier toward the rocket, and one by the van.
 	for i in 4: put("pad_sign_a" if i%2==0 else "pad_sign_b",quarter(Vector3(-22.+14.*i,.76,-40.036),2),SIGN,false)
 	for z: float in [-90.,-66.]: put("pad_sign_b" if z<-80. else "pad_sign_a",quarter(Vector3(-33.964,.76,z),1),SIGN,false)
+	# Where the pad's crew works from: their cabin with a seat outside it, and what is kept within reach.
+	put("pad_cabin",quarter(Vector3(29.6,0.,-82.),3),[AABB(Vector3(-3.05,0.,-1.25),Vector3(6.1,2.74,2.56)),AABB(Vector3(-1.73,0.,1.26),Vector3(.06,1.18,.81))])
+	shelters.append((quarter(Vector3(29.6,0.,-82.),3)*AABB(Vector3(-3.05,0.,-1.25),Vector3(6.1,2.74,2.9))).abs())
+	put("bench",quarter(Vector3(27.3,0.,-85.),1),Finishes.BENCH)
+	put("court_bin",quarter(Vector3(27.5,0.,-87.4),0),[AABB(Vector3(-.23,0.,-.23),Vector3(.46,1.05,.46))])
+	put("pad_shower",quarter(Vector3(32.6,0.,-71.5),3),[AABB(Vector3(-.17,0.,-.42),Vector3(.52,2.3,.60))])
+	put("pad_valves",quarter(Vector3(32.,0.,-51.),3),[AABB(Vector3(-1.25,0.,-.57),Vector3(2.5,2.38,1.14))])
+	put("pad_mast",quarter(Vector3(31.6,0.,-43.4),0),[AABB(Vector3(-.09,0.,-.10),Vector3(.18,7.,.20))],false)
+	put("pad_windsock",quarter(Vector3(31.6,6.72,-43.4),0),[AABB(Vector3(.06,-.30,-.30),Vector3(2.3,.60,.60))],false)
+	put("pad_steps",quarter(Vector3(24.,0.,-43.6),2),[AABB(Vector3(-.51,0.,-1.02),Vector3(1.02,3.,2.03))],false)
+	put("pad_bottles",quarter(Vector3(-32.7,0.,-54.),1),[AABB(Vector3(-.97,0.,-.40),Vector3(2.,2.02,.80))])
+	put("pad_drum",quarter(Vector3(-31.,0.,-65.),1),[AABB(Vector3(-.61,0.,-.44),Vector3(1.22,1.16,.90))])
+	for at: Vector3 in [Vector3(-28.9,0.,-63.1),Vector3(-28.7,0.,-66.6),Vector3(-19.7,0.,-61.2),Vector3(-19.6,0.,-62.9),Vector3(22.3,0.,-42.2),Vector3(22.4,0.,-45.4)]: put("pad_cone",quarter(at,0),[AABB(Vector3(-.21,0.,-.21),Vector3(.42,.71,.42))],false)
+	# Which pad it is, for whoever steps out of the van.
+	put("pad_board",quarter(BOARD,2),[AABB(Vector3(-1.33,.9,-.14),Vector3(2.66,1.34,.21)),AABB(Vector3(-1.1,0.,-.22),Vector3(.30,2.15,.30)),AABB(Vector3(.80,0.,-.22),Vector3(.30,2.15,.30))])
+	# A lead over the painted way, under ramps, and the rings that a crane is tied down to.
+	for i in 7: put("pad_ramp",quarter(Vector3(-18.1+.9*i,0.,-62.),0),[],false)
+	for x: float in [-27.,-9.,9.,27.]:
+		for z: float in [-93.,-75.,-57.,-45.]: put("pad_anchor",quarter(Vector3(x,.008,z),0),[],false)
 	settle()
 
+const BOARD := Vector3(-9.6,0.,-77.)
 const SIGN := [AABB(Vector3(-.31,-.26,0.),Vector3(.62,.52,.01))]
 const FLOOD := [AABB(Vector3(-.60,0.,-.43),Vector3(1.20,.74,.86)),AABB(Vector3(.33,0.,-.07),Vector3(.14,3.9,.14))]
 

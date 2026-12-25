@@ -1,6 +1,7 @@
 shader_type spatial;
 // Mown grass, in the place's metres: painted blades (green_turf), clover through it in patches.
 #include "sward.gdshaderinc"
+#include "rain.gdshaderinc"
 uniform sampler2D skin : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D clover : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D clover_weave : filter_linear_mipmap_anisotropic, repeat_enable;
@@ -40,9 +41,16 @@ void fragment(){
 	}
 	// Seen level it is all lit tips; from above the shade between them shows.
 	float level = 1.-clamp(normalize(to).y,0.,1.);
-	ALBEDO = max(c,0.)*mix(.86,1.10,level*level);
+	c = max(c,0.)*mix(.86,1.10,level*level);
 	NORMAL = normalize((VIEW_MATRIX*MODEL_MATRIX*vec4((n.r*2.-1.)*1.1,1.,(n.g*2.-1.)*-1.1,0.)).xyz);
-	ROUGHNESS = .84;
+	float rough = .84;
+	if(crescent_rain.x+crescent_rain.w>.001){
+		vec3 normal = NORMAL;
+		soak(at,vec3(0.,1.,0.),.72+2.*(slow-.5)+.4*(a.a-.5),.45,VIEW_MATRIX,c,rough,normal);
+		NORMAL = normal;
+	}
+	ALBEDO = c;
+	ROUGHNESS = rough;
 	SPECULAR = .22;
 	AO = .84+.16*a.a;
 	AO_LIGHT_AFFECT = .3;

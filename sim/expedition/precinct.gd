@@ -64,11 +64,57 @@ var trees: Array[Vector3] = []
 var posts: Array[Vector3] = []
 ## What she can use: {id, at, yaw, say}.
 var spots: Array[Dictionary] = []
+## Where cars stand: {id ("bay", or "bus" for a minibus), at, yaw (0 has the nose toward -z), taken}.
+var bays: Array[Dictionary] = []
+## What stops her that was not built here and may be gone the next moment, the cars round her: each [its metres in
+## the place's, on the level, and the ground it covers in its own].
+var movers: Array[Array] = []
 var _cells := {}
+
+## What it draws besides its blocks and props, into `node`. On a worker thread for all but the terrace.
+func dress(_campus: Campus, _node: Node3D) -> void:
+	pass
+
+## Roofs that only a model has, which rain does not come through: the box from the ground to the roof. Those of
+## rooms and of blocks are known without.
+var shelters: Array[AABB] = []
+
+## The live screens hung in it: {show, at, size, px, glow}. What they show is Screens' or its own (tell, paint).
+var panels: Array[Dictionary] = []
+
+## Hang a screen, `at` its middle with +z out of it, `size` in metres and `px` how fine it is across.
+func screen(show: String, at: Transform3D, size: Vector2, px := 640, glow := 1.) -> void:
+	panels.append({"show": show, "at": at, "size": size, "px": Vector2i(px,roundi(px*size.y/size.x)), "glow": glow})
+
+## What one of its own screens has to say just now. It is drawn again when this changes.
+func tell(_show: String, _campus: Campus) -> Variant:
+	return 0
+
+func paint(_show: String, _sheet: Sheet, _told: Variant) -> void:
+	pass
+
+## The craft it shows, whose models are the flights'.
+func vehicles() -> Array:
+	return []
+
+## Another precinct in the same metres, drawn apart from this one, whose walls and doors she meets here.
+var annex: Precinct = null
+
+func adjoin(other: Precinct) -> void:
+	annex = other
+	_stand_in(other.blocks)
+	floors.append_array(other.floors)
+	rooms.append_array(other.rooms)
+	gates.append_array(other.gates)
+	spots.append_array(other.spots)
+	bays.append_array(other.bays)
 
 ## Call once every block is in.
 func settle() -> void:
-	for b in blocks:
+	_stand_in(blocks)
+
+func _stand_in(those: Array) -> void:
+	for b: Dictionary in those:
 		if b.solid:
 			var i := solids.size()
 			solids.append(b.box)
@@ -129,7 +175,15 @@ func landing(p: Vector3, from: Vector3) -> Vector3:
 
 ## Whether she could stand at p: on a floor and clear of everything.
 func standable(p: Vector3) -> bool:
-	return floors.any(func(r: Rect2): return r.has_point(Vector2(p.x,p.z))) and limit(p,p).distance_to(p)<.005
+	return floors.any(func(r: Rect2): return r.has_point(Vector2(p.x,p.z))) and limit(p,p).distance_to(p)<.005 and roomy(p)
+
+## Whether nothing overlaps her at p. In a gap narrower than she is its two sides push her to and fro, and where the
+## last of them leaves her limit() finds nothing to move.
+func roomy(p: Vector3) -> bool:
+	var on := Vector2(p.x,p.z)
+	for box in _around(p,p,BODY):
+		if _push(on,box,BODY).distance_to(on)>.005: return false
+	return true
 
 ## Open the doors she is near and shut the rest. True if any moved.
 func attend(p: Vector3, dt: float) -> bool:
@@ -151,6 +205,20 @@ func indoors(p: Vector3) -> float:
 
 # Walk from `from` toward p a decimetre at a time and slide along whatever is in the way.
 func _clear(p: Vector3, from: Vector3, r: float) -> Vector3:
+	var near := _around(p,from,r)
+	if near.is_empty() and movers.is_empty(): return p
+	var at := Vector2(from.x,from.z)
+	var span := Vector2(p.x,p.z)-at
+	var n := maxi(1,ceili(span.length()/.1))
+	for i in n:
+		at += span/n
+		for k in 2:
+			for box in near: at = _push(at,box,r)
+			for car in movers: at = car[0]*_push((car[0] as Transform2D).affine_inverse()*at,car[1],r)
+	return Vector3(at.x,p.y,at.y)
+
+# What stands in the way of anything `r` wide on its way between two places, doors with it.
+func _around(p: Vector3, from: Vector3, r: float) -> Array[Rect2]:
 	var base := height(from.x,from.z)
 	var lo := Vector2(minf(p.x,from.x)-r,minf(p.z,from.z)-r)
 	var hi := Vector2(maxf(p.x,from.x)+r,maxf(p.z,from.z)+r)
@@ -166,19 +234,31 @@ func _clear(p: Vector3, from: Vector3, r: float) -> Vector3:
 		var d := Vector2(gate.at.x-from.x,gate.at.z-from.z)
 		if absf(d.x)>gate.half*2.+3. or absf(d.y)>gate.half*2.+3.: continue
 		for leaf in gate.leaves(): _stop(near,leaf,lo,hi,base)
-	if near.is_empty(): return p
-	var at := Vector2(from.x,from.z)
-	var span := Vector2(p.x,p.z)-at
-	var n := maxi(1,ceili(span.length()/.1))
-	for i in n:
-		at += span/n
-		for k in 2:
-			for box in near: at = _push(at,box,r)
-	return Vector3(at.x,p.y,at.y)
+	return near
 
-static func _stop(out: Array[Rect2], b: AABB, lo: Vector2, hi: Vector2, base: float) -> void:
+## The way out of whatever a disc of radius `r` at p is in, for something `high` that stands there.
+func shove(p: Vector3, r: float, high: float) -> Vector2:
+	var lo := Vector2(p.x-r,p.z-r)
+	var hi := Vector2(p.x+r,p.z+r)
+	var near: Array[Rect2] = []
+	var seen := {}
+	for x in range(floori(lo.x/CELL),floori(hi.x/CELL)+1):
+		for z in range(floori(lo.y/CELL),floori(hi.y/CELL)+1):
+			for i: int in _cells.get(Vector2i(x,z),PackedInt32Array()):
+				if seen.has(i): continue
+				seen[i] = true
+				_stop(near,solids[i],lo,hi,p.y,high)
+	for gate in gates:
+		if absf(gate.at.x-p.x)>gate.half*2.+3. or absf(gate.at.z-p.z)>gate.half*2.+3.: continue
+		for leaf in gate.leaves(): _stop(near,leaf,lo,hi,p.y,high)
+	var at := Vector2(p.x,p.z)
+	for k in 2:
+		for box in near: at = _push(at,box,r)
+	return at-Vector2(p.x,p.z)
+
+static func _stop(out: Array[Rect2], b: AABB, lo: Vector2, hi: Vector2, base: float, high := 1.6) -> void:
 	if b.position.x>hi.x or b.end.x<lo.x or b.position.z>hi.y or b.end.z<lo.y: return
-	if b.position.y>base+1.6 or b.end.y<base+.25: return
+	if b.position.y>base+high or b.end.y<base+.25: return
 	out.append(Rect2(b.position.x,b.position.z,b.size.x,b.size.z))
 
 static func _push(at: Vector2, box: Rect2, r: float) -> Vector2:

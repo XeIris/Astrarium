@@ -25,3 +25,22 @@ window/size/viewport_height=1000
 
 textures/vram_compression/import_etc2_astc=true
 environment/defaults/default_clear_color=Color(0, 0, 0, 1)
+
+[shader_globals]
+
+crescent_air={
+"type": "vec4",
+"value": Vector4(1.6, 1, 0, 1)
+}
+crescent_rain={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+crescent_roofs={
+"type": "sampler2D",
+"value": ""
+}
+crescent_roof_at={
+"type": "vec4",
+"value": Vector4(1e+06, 1e+06, 0.001, 0.001)
+}

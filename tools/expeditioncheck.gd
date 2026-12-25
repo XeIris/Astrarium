@@ -19,6 +19,7 @@ var shots := ""
 var worst_boot := 0.0
 var worst_boot_at := Vector3.ZERO
 var worst_wall := 0.0
+var worst_wall_at := ""
 var narrowest := INF
 
 func check(label: String, ok: bool, detail := "") -> void:
@@ -79,7 +80,7 @@ func shot(name_: String) -> void:
 
 # Her weight-bearing boots on the floor, and her body out of the walls, every frame.
 func measure() -> void:
-	if ex.campus == null or ex.at in [Expedition.At.SEAT, Expedition.At.WINDOW]: return
+	if ex.campus == null or ex.at in [Expedition.At.SEAT, Expedition.At.WINDOW, Expedition.At.DRIVE, Expedition.At.REST]: return
 	for foot in ex.motion.feet:
 		if not foot.planted: continue
 		var sole: Vector3 = foot.anchor.origin
@@ -88,7 +89,10 @@ func measure() -> void:
 			worst_boot = off
 			worst_boot_at = sole
 	var p := ex.motion.pos
-	worst_wall = maxf(worst_wall, ex.ground.limit(p, p).distance_to(p))
+	var into := ex.ground.limit(p, p).distance_to(p)
+	if into > worst_wall:
+		worst_wall = into
+		worst_wall_at = "%s %s" % [ex.place, p]
 	for gate in ex.ground.gates:
 		var d := p-gate.at
 		if absf(d.x if gate.turned else d.z) < .16 and absf(d.z if gate.turned else d.x) < gate.half: narrowest = minf(narrowest, gate.open)
@@ -345,7 +349,7 @@ func walls() -> void:
 	check("sixty runs into walls, rails and glass never put her through one", bad == "", bad)
 	check("and most of them were stopped by something", stopped > 12, "%d of %d" % [stopped, runs])
 	check("her boots stayed on the floor all the way", worst_boot < .012, "%.1f mm off at %s" % [1000.0*worst_boot, worst_boot_at])
-	check("her body stayed out of the walls", worst_wall < .004, "%.1f mm in" % (1000.0*worst_wall))
+	check("her body stayed out of the walls", worst_wall < .004, "%.1f mm in at %s" % [1000.0*worst_wall, worst_wall_at])
 	check("the doors were open when she went through", narrowest > .7, "%.2f open" % narrowest)
 	check("the surface scene never ran", SurfaceStats.total() == 0)
 

@@ -1,0 +1,251 @@
+class_name Motorpool
+extends Node3D
+
+# The campus's cars and minibuses: which stand where, the one she drives, what stops them, and how each is drawn. All of
+# it is in the terrace's metres. A car belongs to the bay it was found in (Precinct.bays) and is known by that, so a
+# save keeps only those that have been moved.
+
+const Driver := preload("res://sim/expedition/driver.gd")
+## Past this a car is not drawn, and within CLOSE one can see into it, m.
+const SIGHT := 420.
+const CLOSE := 24.
+## How near its door she has to be.
+const REACH := 1.7
+const TREES := 20.
+
+var campus: Campus
+var cars := {}
+var driven: Motorcar = null
+## How much longer the door she uses is held open, s, where it is.
+var doors := {}
+var _rigs := {}
+var _moved := {}
+var _trunks := {}
+var _stocked := {}
+var _head := SpotLight3D.new()
+
+func _init(for_: Campus) -> void:
+	campus = for_
+	name = "Cars"
+	_head.spot_range = 95.
+	_head.spot_angle = 38.
+	_head.spot_attenuation = .45
+	_head.spot_angle_attenuation = .55
+	_head.light_color = Color(1.,.95,.86)
+	_head.light_specular = .4
+	_head.visible = false
+	add_child(_head)
+
+## Put a car in each bay of a place that has one, but for those that stand elsewhere.
+func stock(id: String, on: Precinct) -> void:
+	if _stocked.has(id): return
+	_stocked[id] = true
+	var frame := Crescent.frame(id)
+	var turn := frame.basis.get_euler().y
+	for i in on.bays.size():
+		var bay: Dictionary = on.bays[i]
+		if not bay.get("taken",true): continue
+		var key := "%s:%d" % [id,i]
+		if cars.has(key): continue
+		var car := Motorcar.new(key,"coach" if bay.id=="bus" else "motor",frame*(bay.at as Vector3),wrapf(turn+bay.yaw,-PI,PI))
+		car.settle(campus.ground_at)
+		cars[key] = car
+
+## What stands in the way of a wheel out there: `at` in the metres of `frame`, each a trunk's x, z and radius.
+func root(at: PackedVector3Array, frame: Transform3D) -> void:
+	for t in at:
+		var p := frame*Vector3(t.x,0.,t.y)
+		var key := Vector2i(floori(p.x/TREES),floori(p.z/TREES))
+		if not _trunks.has(key): _trunks[key] = PackedVector3Array()
+		_trunks[key].append(Vector3(p.x,p.z,t.z))
+
+## The way out of any trunk that a disc of radius r at p stands in, m.
+func trunk(p: Vector3, r: float) -> Vector2:
+	var out := Vector2.ZERO
+	var key := Vector2i(floori(p.x/TREES),floori(p.z/TREES))
+	for x in range(key.x-1,key.x+2):
+		for z in range(key.y-1,key.y+2):
+			for t: Vector3 in _trunks.get(Vector2i(x,z),PackedVector3Array()):
+				var d := Vector2(p.x-t.x,p.z-t.y)
+				var near := d.length()
+				if near<r+t.z and near>1e-4: out += d/near*(r+t.z-near)
+	return out
+
+# DRIVING
+
+## The way out of whatever a disc of radius `r` at p is in, whose foot is at height `foot` and which is `high` tall.
+func walls(p: Vector3, r: float, foot: float, high: float) -> Vector2:
+	var out := trunk(p,r)
+	var id := campus.area_at(p)
+	if id!="":
+		var frame := Crescent.frame(id)
+		var on: Precinct = campus.ground if id=="terrace" else campus.parks[id]
+		var q := frame.affine_inverse()*Vector3(p.x,foot,p.z)
+		var push := on.shove(q,r,high)
+		# Nothing is driven onto the track.
+		var off := q.x+push.x-Crescent.DOCK.x
+		if id!="summit" and absf(off)<4.4+r: push.x += (4.4+r)*signf(off)-off
+		var home := frame.basis*Vector3(push.x,0.,push.y)
+		out += Vector2(home.x,home.z)
+	else:
+		var road := Roads.held().near(Vector2(p.x,p.z))
+		if not road.is_empty() and Roads.held().bridge(road.s) and absf(road.off)<Roads.VERGE+1.5 and absf(foot-road.y)<1.5:
+			var over: float = absf(road.off)+r-Roads.VERGE
+			if over>0.:
+				var right := Roads.held().pose(road.s).basis.x
+				out -= Vector2(right.x,right.z)*over*signf(road.off)
+	for other: Motorcar in cars.values():
+		if other==driven or other.at.distance_squared_to(p)>90. or absf(other.at.y-foot)>2.5: continue
+		out += _apart(other,p,r)
+	# The sea shoves back up the beach.
+	var y := campus.ground_at(p)
+	if y<Crescent.WATER+.2:
+		var up := Vector2(campus.ground_at(p+Vector3(1.5,0.,0.))-campus.ground_at(p-Vector3(1.5,0.,0.)),campus.ground_at(p+Vector3(0.,0.,1.5))-campus.ground_at(p-Vector3(0.,0.,1.5)))/3.
+		if up.length()>.002: out += up.normalized()*minf((Crescent.WATER+.2-y)/up.length(),.3)
+	return out
+
+# Out of another car, which is a box that lies at any angle.
+static func _apart(other: Motorcar, p: Vector3, r: float) -> Vector2:
+	var box: Vector3 = other.spec.box
+	var turn := Basis(Vector3.UP,other.yaw)
+	var q := turn.inverse()*(p-other.at)
+	var at := Vector2(q.x,q.z)
+	var out := Precinct._push(at,Rect2(-box.x,-box.y,2.*box.x,2.*box.y),r)-at
+	var home := turn*Vector3(out.x,0.,out.y)
+	return Vector2(home.x,home.z)
+
+## What is under the car: how much of a dry road's grip it has, and how it drags.
+func soil(p: Vector3) -> Dictionary:
+	var sky := campus.skies
+	var hard := campus.hard_at(p)
+	var grip := 1. if hard else .62
+	grip *= lerpf(1.,.70 if hard else .80,sky.wet)
+	grip = lerpf(grip,.34,sky.lying)
+	return {"grip": grip, "drag": (.012 if hard else .075)+.03*sky.lying+.01*sky.puddles}
+
+func tick(dt: float) -> void:
+	if driven!=null: driven.step(dt,campus.ground_at,soil,walls)
+
+func take(id: String) -> void:
+	driven = cars[id]
+	driven.hand = false
+	_moved[id] = true
+
+func leave() -> void:
+	if driven==null: return
+	driven.hand = true
+	driven.ahead = 0.
+	driven.left = 0.
+	driven.settle(campus.ground_at)
+	driven = null
+
+# GETTING IN
+
+## Which side the door she uses is on: the driver's own in a car, the passengers' in a minibus. +1 is the right.
+static func side(car: Motorcar) -> float:
+	return -1. if car.kind=="motor" else 1.
+
+## Where she stands to get in, or on the `other` side of it.
+static func door(car: Motorcar, other := false) -> Vector3:
+	var box: Vector3 = car.spec.box
+	return car.at+Basis(Vector3.UP,car.yaw)*Vector3(side(car)*(-1. if other else 1.)*(box.x+.42),0.,-.30 if car.kind=="motor" else -.10)
+
+## The car whose door she is at, or null. `p` is hers.
+func beside(p: Vector3) -> Motorcar:
+	var best: Motorcar = null
+	var least := REACH
+	for car: Motorcar in cars.values():
+		if car.at.distance_squared_to(p)>36.: continue
+		var d := door(car)
+		var gap := Vector2(p.x-d.x,p.z-d.z).length()
+		if gap<least and absf(car.at.y-p.y)<.8:
+			least = gap
+			best = car
+	return best
+
+## What stops her at the cars round p, for a place whose frame is `frame` (Precinct.movers).
+func round_her(p: Vector3, frame: Transform3D) -> Array[Array]:
+	var out: Array[Array] = []
+	var into := frame.affine_inverse()
+	for car: Motorcar in cars.values():
+		if car==driven or car.at.distance_squared_to(p)>150.: continue
+		var box: Vector3 = car.spec.box
+		var pose := into*Transform3D(Basis(Vector3.UP,car.yaw),car.at)
+		if absf(pose.origin.y-(into*p).y)>2.: continue
+		out.append([Transform2D(Vector2(pose.basis.x.x,pose.basis.x.z),Vector2(pose.basis.z.x,pose.basis.z.z),Vector2(pose.origin.x,pose.origin.z)),Rect2(-box.x,-box.y,2.*box.x,2.*box.y)])
+	return out
+
+# WHAT IS DRAWN
+
+## Once a frame. `eye` and `her` are in the terrace's metres.
+func attend(dt: float, eye: Vector3) -> void:
+	if not campus.has(Campus.CARS): return
+	for car: Motorcar in cars.values():
+		var far := car.at.distance_to(eye)
+		if far>SIGHT and not (car==driven):
+			if _rigs.has(car.id):
+				_rigs[car.id].queue_free()
+				_rigs.erase(car.id)
+			continue
+		if not _rigs.has(car.id):
+			var rig := MotorRig.new(campus,car)
+			_rigs[car.id] = rig
+			add_child(rig)
+		var rig: MotorRig = _rigs[car.id]
+		var held: float = doors.get(car.id,0.)
+		if held>0.: doors[car.id] = held-dt
+		rig.door = move_toward(rig.door,1. if held>0. else 0.,dt*(2.2 if car.kind=="motor" else .75))
+		rig.show_(car,far<CLOSE or car==driven,car==driven,dt)
+	var dark := campus.skies.lamps()
+	_head.visible = driven!=null and dark>.05
+	if _head.visible:
+		_head.transform = driven.pose()*Transform3D(Basis(Vector3.RIGHT,-.045),Vector3(0.,.72 if driven.kind=="motor" else .80,-driven.spec.box.y-.02))
+		_head.light_energy = 60.*dark
+
+func rig(id: String) -> MotorRig:
+	return _rigs.get(id)
+
+# WHAT IS SAVED
+
+func save() -> Dictionary:
+	var moved := []
+	for id: String in _moved: moved.append((cars[id] as Motorcar).save())
+	return {"driving": "" if driven==null else driven.id, "moved": moved}
+
+func restore(from: Dictionary) -> void:
+	driven = null
+	for row: Dictionary in from.moved:
+		var car := Motorcar.new(row.id,row.kind,Vector3(row.at[0],row.at[1],row.at[2]),row.yaw)
+		car.settle(campus.ground_at)
+		cars[row.id] = car
+		_moved[row.id] = true
+	if from.driving!="":
+		take(from.driving)
+		for row: Dictionary in from.moved:
+			if row.id==from.driving: driven.velocity = Basis(Vector3.UP,driven.yaw)*Vector3(0.,0.,-row.pace)
+
+## Back to an island where none has been moved.
+func clear() -> void:
+	driven = null
+	doors.clear()
+	for id: String in _moved: cars.erase(id)
+	_moved.clear()
+	_stocked.clear()
+	for id: String in _rigs: _rigs[id].queue_free()
+	_rigs.clear()
+	for id: String in campus.parks:
+		if campus.has(id): stock(id,campus.parks[id])
+	stock("terrace",campus.ground)
+
+static func error(from: Variant) -> String:
+	const BAD := "the cars are malformed."
+	if not from is Dictionary or from.size()!=2 or not from.get("driving") is String or not from.get("moved") is Array or from.moved.size()>64: return BAD
+	var ids := []
+	for row: Variant in from.moved:
+		if not row is Dictionary or row.size()!=5 or not row.get("id") is String or not Motorcar.KINDS.has(row.get("kind","")): return BAD
+		var stop: String = row.id.get_slice(":",0)
+		if not Crescent.STOPS.has(stop) or not row.id.get_slice(":",1).is_valid_int() or row.id.count(":")!=1 or row.id in ids: return BAD
+		ids.append(row.id)
+		if not row.get("at") is Array or row.at.size()!=3 or not row.at.all(Expedition._number) or not Expedition._number(row.get("yaw")) or not Expedition._number(row.get("pace")): return BAD
+		if absf(row.pace)>60. or not Wayside.dry(Vector3(row.at[0],0.,row.at[2])): return "a car stands in the sea."
+	return "" if from.driving=="" or from.driving in ids else "she drives a car that is not there."

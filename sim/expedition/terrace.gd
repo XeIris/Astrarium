@@ -120,6 +120,7 @@ func _init(shuttle: Dictionary = {}) -> void:
 	Carriage.lay(station)
 	floors.append_array([Rect2(-EDGE,SEA,2.*EDGE,FRONT-SEA),Rect2(-PORCH,FRONT,2.*PORCH,BACK-FRONT),Rect2(EDGE,APRON_SEA,APRON.x-EDGE,APRON.y-APRON_SEA)])
 	settle()
+	adjoin(Academy.new())
 
 func _terrace() -> void:
 	block(Vector2(-EDGE,EDGE),Vector2(-.6,0.),Vector2(SEA,FRONT),"deck",false)
@@ -296,8 +297,8 @@ func _green() -> void:
 	# A low wall over the shore, and hedges round the rest.
 	pair(Vector2(PORCH,-g.position.x),Vector2(-1.2,FLOOR+.86),Vector2(17.5,18.),"stone")
 	block(Vector2(-g.position.x,g.end.x),Vector2(-1.2,FLOOR+.86),Vector2(17.5,18.),"stone")
-	block(Vector2(g.position.x-.9,g.position.x),Vector2(0.,FLOOR+1.2),Vector2(17.5,g.end.y),"green_hedge")
-	block(Vector2(g.position.x,g.end.x),Vector2(0.,FLOOR+1.2),Vector2(g.end.y,g.end.y+.9),"green_hedge")
+	for z: Vector2 in [Vector2(17.5,Academy.WEST.x),Vector2(Academy.WEST.y,g.end.y)]: block(Vector2(g.position.x-.9,g.position.x),Vector2(0.,FLOOR+1.2),z,"green_hedge")
+	for x: Vector2 in [Vector2(g.position.x,104.),Vector2(110.,g.end.x)]: block(x,Vector2(0.,FLOOR+1.2),Vector2(g.end.y,g.end.y+.9),"green_hedge")
 	for z: Vector2 in [Vector2(18.,DOCK_LOW),Vector2(DOCK_HIGH,g.end.y)]: block(Vector2(g.end.x,g.end.x+.9),Vector2(0.,FLOOR+1.2),z,"green_hedge")
 	# The armillary sphere on its plinth.
 	put("plinth",quarter(SPHERE,0),[AABB(Vector3(-2.2,0.,-2.2),Vector3(4.4,.42,4.4)),AABB(Vector3(-1.2,.42,-1.2),Vector3(2.4,.48,2.4))])
@@ -323,6 +324,7 @@ func _plant() -> void:
 		if WALKS.any(func(w): return Geometry2D.get_closest_point_to_segment(at,w.from,w.to).distance_to(at)<w.half+2.): continue
 		if absf(at.x)<14. and absf(at.y-SPHERE.z)<13.: continue
 		if at.x>126. and absf(at.y-212.)>12.: continue
+		if [Rect2(58.,34.,82.,108.),Rect2(-44.,100.,44.,26.)].any(func(r: Rect2) -> bool: return r.has_point(at)): continue
 		if trees.any(func(t: Vector3): return Vector2(t.x,t.z).distance_to(at)<8.5): continue
 		trees.append(Vector3(at.x,FLOOR,at.y))
 		block(Vector2(at.x-.17,at.x+.17),Vector2(FLOOR,FLOOR+2.2),Vector2(at.y-.17,at.y+.17),"",true,false)
@@ -334,8 +336,21 @@ func _post(at: Vector2) -> void:
 	posts.append(Vector3(at.x,FLOOR,at.y))
 	block(Vector2(at.x-.07,at.x+.07),Vector2(FLOOR,FLOOR+3.),Vector2(at.y-.07,at.y+.07),"",true,false)
 
+## The annex's rooms are its own to draw and to light: here they would be drawn with the title. They still keep rain off.
+func adjoin(other: Precinct) -> void:
+	var mine := rooms.duplicate()
+	super(other)
+	rooms = mine
+	shelters.append_array(other.rooms)
+	shelters.append_array(other.shelters)
+
+func limit(p: Vector3, from: Vector3) -> Vector3:
+	var out := super(p,from)
+	out.z = minf(out.z,Academy.END)
+	return out
+
 func height(x: float, z: float) -> float:
-	if z>=BACK: return FLOOR
+	if z>=BACK: return FLOOR if annex==null else annex.height(x,z)
 	if z<FIRST or absf(x)>PORCH: return 0.
 	if z>=LIP: return FLOOR
 	return RISE*(1.+floorf((z-FIRST)/DEPTH)) if absf(x)<STAIR else 0.
@@ -355,7 +370,7 @@ func plant(at: Vector3, yaw: float) -> Transform3D:
 ## The planning room's lamps reach past its door.
 func indoors(p: Vector3) -> float:
 	var room_ := smoothstep(FRONT-.6,FRONT+1.2,p.z)*(1.-smoothstep(BACK-1.2,BACK+.6,p.z)) if absf(p.x)<PORCH else 0.
-	return maxf(room_,super(p))
+	return maxf(room_,maxf(super(p),0. if annex==null else annex.indoors(p)))
 
 ## The two panels of the planning room's front door where they stand now.
 func doors() -> Array[AABB]:

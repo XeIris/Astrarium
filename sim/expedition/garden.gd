@@ -11,8 +11,8 @@ const FINISHES := {
 	"green_fine": {"shader": "leaf", "map": "green_leaves", "tint": "667a3c", "through": "7f8a3c", "sway": .035},
 	"green_needle": {"shader": "leaf", "map": "green_leaves", "tint": "3e5538", "through": "2c3c1a", "sway": .008, "edge_on": .16},
 	"green_far": {"shader": "far", "map": "green_far"},
-	"green_bark": {"map": "green_bark", "tile": 1.1, "tint": "5b4d40", "gloss": .94, "spec": .25},
-	"green_birch": {"map": "green_bark", "tile": 1.1, "tint": "7a7469", "gloss": .88, "relief": .5, "spec": .08},
+	"green_bark": {"bends": true, "map": "green_bark", "tile": 1.1, "tint": "5b4d40", "gloss": .94, "spec": .25},
+	"green_birch": {"bends": true, "map": "green_bark", "tile": 1.1, "tint": "7a7469", "gloss": .88, "relief": .5, "spec": .08},
 	"green_lawn": {"shader": "lawn", "map": "green_turf"},
 	"green_tuft": {"shader": "tuft", "map": "green_clover"},
 	"green_gravel": {"shader": "walk", "map": "green_gravel"},
@@ -63,9 +63,10 @@ static func skins(finishes: Dictionary) -> void:
 	finishes.green_lawn.set_shader_parameter("stones",tile.call("green_gravel_a"))
 	finishes.green_tuft.set_shader_parameter("weave",tile.call("green_turf_n"))
 	finishes.green_gravel.set_shader_parameter("slow",tile.call("green_turf_n"))
-	finishes.land.set_shader_parameter("sward",tile.call("green_turf_a"))
-	finishes.land.set_shader_parameter("sward_weave",tile.call("green_turf_n"))
-	finishes.land.set_shader_parameter("shingle",tile.call("green_gravel_a"))
+	for id: String in ["land","country"]:
+		finishes[id].set_shader_parameter("sward",tile.call("green_turf_a"))
+		finishes[id].set_shader_parameter("sward_weave",tile.call("green_turf_n"))
+		finishes[id].set_shader_parameter("shingle",tile.call("green_gravel_a"))
 
 ## Trees with their feet at `feet`, of whichever kinds the ground favours. Each is a model near by, a coarser
 ## one farther off, which is also what casts its shadow, and beyond that a picture.

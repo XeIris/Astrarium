@@ -22,6 +22,8 @@ var prompt_say: Label
 var hint_box: PanelContainer
 var hint_l: Label
 var locker: HudPanel
+var sky: HudPanel
+var sky_rows := {}
 var rows := {}
 var helmet_b: HudButton
 var curtain: ColorRect
@@ -61,6 +63,10 @@ func _init() -> void:
 	locker = HudPanel.new([16, 16, 16, 16])
 	add_child(locker)
 	_build_locker()
+	sky = HudPanel.new([16, 16, 16, 16])
+	sky.visible = false
+	add_child(sky)
+	_build_sky()
 	resized.connect(_layout)
 
 func _box(child: Control) -> PanelContainer:
@@ -90,9 +96,41 @@ func _build_locker() -> void:
 	close_b.pressed.connect(func(): done.emit())
 	body.add_child(HudStack.m(close_b, 18.0, 0.0))
 
-func _heading(text: String) -> void:
+# The hour and the weather, each as it comes or as she would have it.
+func _build_sky() -> void:
+	Hud.label(sky.body, "Sky", TITLE)
+	for row: Array in [["kind", "Weather", [["", "As it comes"]]+Skies.KINDS.keys().map(func(id): return [id, Skies.KINDS[id].name])],
+			["hour", "Hour", [["natural", "As it goes"]]+Skies.HOURS.keys().map(func(id): return [id, Skies.HOURS[id][0]])]]:
+		_heading(row[1], sky)
+		var grid := Hud.grid(sky.body, [1.0, 1.0], 6.0, 6.0)
+		for option: Array in row[2]:
+			var b := HudButton.new("Toggle", option[1], "")
+			b.pressed.connect(func():
+				var skies := expedition.campus.skies
+				expedition.ask_sky(option[0] if row[0] == "kind" else skies.asked, option[0] if row[0] == "hour" else "")
+				_hour = option[0] if row[0] == "hour" else _hour
+				show_sky(true))
+			grid.add_child(b)
+			sky_rows[row[0]+option[0]] = b
+	var close_b := HudButton.new("Add", "Done", "Close")
+	close_b.pressed.connect(func(): show_sky(false))
+	sky.body.add_child(HudStack.m(close_b, 18.0, 0.0))
+
+var _hour := "natural"
+
+func sky_open() -> bool:
+	return sky.visible
+
+func show_sky(on: bool) -> void:
+	sky.visible = on and expedition.campus != null and expedition.at != Expedition.At.LOCKER
+	if sky.visible:
+		var skies := expedition.campus.skies
+		for id: String in sky_rows: sky_rows[id].set_active(id == "kind"+skies.asked or id == "hour"+(_hour if skies.shift != 0.0 else "natural"))
+	_layout()
+
+func _heading(text: String, to: HudPanel = null) -> void:
 	var f := Hud.frame(Hud.label(null, text, Hud.H3), {"bw": 0, "bb": 1, "bc": HudTheme.BORDER, "pad": [0, 0, 5, 0]})
-	locker.body.add_child(HudStack.m(f, 12.0, 7.0))
+	(locker if to == null else to).body.add_child(HudStack.m(f, 12.0, 7.0))
 
 func _choice(parent: Control, group: String, id: String, text: String, swatch := Color.TRANSPARENT) -> void:
 	var line := HudRow.new(8.0)
@@ -127,8 +165,8 @@ func set_veil(a: float) -> void:
 func hint(lead := "") -> void:
 	var c: ControlBindings = expedition.main.controls
 	var name_of := func(action: String) -> String: return Hud.binding_label(c.bindings[action])
-	var keys := "%s %s %s %s walk    %s run    %s crouch    drag to look round" % [name_of.call("foot_forward"), name_of.call("foot_left"),
-		name_of.call("foot_back"), name_of.call("foot_right"), name_of.call("foot_run"), name_of.call("foot_crouch")]
+	var keys := "%s %s %s %s walk    %s run    %s crouch    %s weather and hour    drag to look round" % [name_of.call("foot_forward"), name_of.call("foot_left"),
+		name_of.call("foot_back"), name_of.call("foot_right"), name_of.call("foot_run"), name_of.call("foot_crouch"), name_of.call("foot_sky")]
 	hint_l.text = (lead+"    " if lead != "" else "")+keys
 	hint_box.visible = true
 	hint_box.modulate.a = 1.0
@@ -139,6 +177,7 @@ func hint(lead := "") -> void:
 func refresh() -> void:
 	if expedition == null or not expedition.here(): return
 	locker.visible = expedition.at == Expedition.At.LOCKER
+	if locker.visible or expedition.campus == null: sky.visible = false
 	if expedition.at in [Expedition.At.LOCKER, Expedition.At.TABLE, Expedition.At.SEAT, Expedition.At.ABOARD, Expedition.At.WINDOW, Expedition.At.SCREEN]:
 		hint_box.visible = false
 		_hint_left = 0.0
@@ -159,6 +198,7 @@ func sync() -> void:
 	var say: String = offer.get("say", "")
 	for more: Array in offer.get("more", []): say += "        %s  %s" % [Hud.binding_label(c.bindings[more[0]]), more[1]]
 	if offer.has("note"): say += "        " + offer.note
+	say = say.strip_edges()
 	_read()
 	if say == _shown: return
 	_shown = say
@@ -197,9 +237,10 @@ func _layout() -> void:
 		c.position = Vector2(roundf((size.x-c.size.x)*.5), roundf(size.y-box[1]-c.size.y))
 	card.size = card.get_combined_minimum_size()
 	card.position = Vector2(size.x-card.size.x-24.0, roundf((size.y-card.size.y)*.5))
-	locker.size.x = WIDE
-	locker.size.y = minf(locker.natural_height(), size.y-32.0)
-	locker.position = Vector2(16.0, maxf(16.0, roundf((size.y-locker.size.y)*.5)))
+	for side: HudPanel in [locker, sky]:
+		side.size.x = WIDE
+		side.size.y = minf(side.natural_height(), size.y-32.0)
+		side.position = Vector2(16.0, maxf(16.0, roundf((size.y-side.size.y)*.5)))
 
 ## Sunlight against time, from an instrument's own record.
 class LogPlot extends Control:

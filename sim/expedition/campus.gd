@@ -39,6 +39,7 @@ var water: ShaderMaterial
 var sun_way := SUN.normalized()
 ## Which place that is.
 var place := "terrace"
+var screens: Screens
 var _noise := FastNoiseLite.new()
 var _here: Node3D
 ## What is drawn of the ground round the terrace.
@@ -52,8 +53,13 @@ func _init(on: Terrace) -> void:
 	_noise.seed = 11
 	_noise.frequency = .013
 	_noise.fractal_octaves = 5
+	screens = Screens.new(self)
+	add_child(screens)
 	_stock()
 	_light()
+	skies = Skies.new(self)
+	add_child(skies)
+	cars = Motorpool.new(self)
 	water = finishes.green_sea
 	island = Island.new(_finish,water)
 	add_child(island)
@@ -65,14 +71,18 @@ func _init(on: Terrace) -> void:
 	_marks(solid)
 	for walk: Dictionary in Terrace.WALKS: Garden.path(walk.from,walk.to,walk.half,Crescent.LEVEL-.004,solid)
 	Garden.armillary(Terrace.SPHERE+Vector3.UP*2.55,1.25,solid)
-	_portal(solid)
 	solid.build(_here,_finish)
 	_table()
 	_planters()
 	_part()
 	_coast()
+	_outlines()
 	berth.name = "Shuttle"
 	_here.add_child(berth)
+	add_child(cars)
+	cars.stock("terrace",ground)
+	for part in island.get_children():
+		if part.has_meta("trunks"): cars.root(part.get_meta("trunks"),Transform3D.IDENTITY)
 	lay(Transform3D.IDENTITY,"terrace")
 
 func _area(id: String, on: Precinct) -> Node3D:
@@ -134,6 +144,7 @@ func _join(id: String, node: Node3D) -> void:
 	areas[id] = node
 	gates[id] = node.get_meta("doors",[])
 	node.remove_meta("doors")
+	screens.hang(ground if id=="terrace" else parks.get(id,ground),node)
 
 # A place being made on a worker thread. The finishes and the craft's own materials are
 # shared, so it is one place at a time, and finish() comes before anything else builds a craft.
@@ -151,38 +162,92 @@ class Raising:
 			OS.delay_usec(200)
 		WorkerThreadPool.wait_for_task_completion(task)
 
+## The ground an area draws, as the triangles have it: what stands there asks this.
+class Field:
+	var rect := Rect2()
+	var grid := Vector2i.ZERO
+	var tall := PackedFloat32Array()
+	func _init(rect_: Rect2, grid_: Vector2i, tall_: PackedFloat32Array) -> void:
+		rect = rect_
+		grid = grid_
+		tall = tall_
+	func at(p: Vector2) -> float:
+		var g := ((p-rect.position)/rect.size*Vector2(grid-Vector2i.ONE)).clamp(Vector2.ZERO,Vector2(grid)-Vector2(1.001,1.001))
+		var i := Vector2i(g)
+		var f := g-Vector2(i)
+		var n := i.y*grid.x+i.x
+		# Each square is cut from its first corner to its last.
+		if f.x>=f.y: return tall[n]+f.x*(tall[n+1]-tall[n])+f.y*(tall[n+grid.x+1]-tall[n+1])
+		return tall[n]+f.y*(tall[n+grid.x]-tall[n])+f.x*(tall[n+grid.x+1]-tall[n+grid.x])
+
+const LEGS := "leg-"
+const ACADEMY := "academy"
+const ROADS := "roads"
+const LIFT := "lift"
+const CARS := Finishes.CARS
+var cars: Motorpool
 var _raising: Raising = null
 var _due: Array[String] = []
-var _park: LaunchPark = null
-# Files the pads need, null while they load.
+## Every place asked for, whether it is there yet or not.
+var parks := {}
+## The ground each place draws, by its id.
+var fields := {}
+# Legs of the line and roads that are there, which belong to the island.
+var _laid := {}
+# Files that wait to be used, null while they load, and what of an area is still to be made of them.
 var _files := {}
+var _shelf: Array[Callable] = []
+var _stocked := {}
 
-## Start making the Launch area and the real pads, if they are not there yet.
-func raise(on: LaunchPark) -> void:
-	if _park!=null: return
-	_park = on
-	_due.assign(["launch"]+Crescent.PADS.keys())
-	for id: String in Crescent.PADS:
-		var vehicle: String = Crescent.PADS[id].vehicle
-		CraftAssets.preload_craft(vehicle)
-		for path in LaunchSite.files(Vehicles.get_vehicle(vehicle)):
-			if _files.has(path): continue
-			_files[path] = null
-			if _threaded(path): ResourceLoader.load_threaded_request(path)
+## Start making a place, if it is not there yet: `on` its precinct. A leg of the line, the roads and a pad have none.
+func raise(id: String, on: Precinct = null) -> void:
+	if on!=null: parks[id] = on
+	if areas.has(id) or _laid.has(id) or _due.has(id) or _raising!=null and _raising.id==id: return
+	_due.append(id)
+	for vehicle in _vehicles(id): CraftAssets.preload_craft(vehicle)
+	for path in _wants(id):
+		if _files.has(path): continue
+		_files[path] = null
+		if _threaded(path): ResourceLoader.load_threaded_request(path)
+
+func _vehicles(id: String) -> Array:
+	if Crescent.PADS.has(id): return [Crescent.PADS[id].vehicle]
+	return parks[id].vehicles() if parks.has(id) else []
+
+func _wants(id: String) -> PackedStringArray:
+	var out := PackedStringArray()
+	if Crescent.PADS.has(id): out.append_array(LaunchSite.files(Vehicles.get_vehicle(Crescent.PADS[id].vehicle)))
+	id = _stock_of(id)
+	if Finishes.has(id) and not _stocked.has(id): out.append_array(Finishes.files(id))
+	return out
+
+# Whose finishes and models a place is made of: a pad is Launch's.
+static func _stock_of(id: String) -> String:
+	return "launch" if Crescent.PADS.has(id) else id
 
 static func _threaded(path: String) -> bool:
 	return DisplayServer.get_name()!="headless" and path.get_extension()!="gdshader"
 
-# Have a pad's files in memory, or say that they are still loading. Godot 4.7 leaks an
+# Have a place's files in memory, or say that they are still loading. Godot 4.7 leaks an
 # object each time a load() on a worker opens a file, so the worker must find them all here.
-func _loaded(vehicle: String, now: bool) -> bool:
-	if not now and not CraftAssets.arrived(vehicle): return false
-	CraftAssets.craft_models_ready([vehicle])
-	for path in LaunchSite.files(Vehicles.get_vehicle(vehicle)):
-		if _files[path]!=null: continue
-		if not _threaded(path): _files[path] = load(path)
+func _loaded(id: String, now: bool) -> bool:
+	for vehicle in _vehicles(id):
+		if not now and not CraftAssets.arrived(vehicle): return false
+		CraftAssets.craft_models_ready([vehicle])
+	for path in _wants(id):
+		if _files.get(path)!=null: continue
+		if not _files.has(path) or not _threaded(path): _files[path] = load(path)
 		elif not now and ResourceLoader.load_threaded_get_status(path)==ResourceLoader.THREAD_LOAD_IN_PROGRESS: return false
 		else: _files[path] = ResourceLoader.load_threaded_get(path)
+	var area := _stock_of(id)
+	if Finishes.has(area) and not _stocked.has(area):
+		_stocked[area] = true
+		_fill(area)
+	# A few of its models a frame, so that none is long.
+	var since := Time.get_ticks_usec()
+	while not _shelf.is_empty():
+		if not now and Time.get_ticks_usec()-since>4000: return false
+		(_shelf.pop_back() as Callable).call()
 	return true
 
 ## Once a frame: bring in the place that is finished, or begin the next.
@@ -191,32 +256,56 @@ func attend(now := false) -> void:
 		if _raising.task>=0:
 			if not now and not WorkerThreadPool.is_task_completed(_raising.task): return
 			_raising.wait()
-		_join(_raising.id,_raising.node)
+		_settle_in(_raising.id,_raising.node)
 		_raising = null
 		if _due.is_empty(): _files.clear()
 		lay(_frame,place)
 		return
 	if _due.is_empty(): return
 	var id := _due[0]
-	if Crescent.PADS.has(id) and not _loaded(Crescent.PADS[id].vehicle,now): return
+	if not _loaded(id,now): return
 	_due.pop_front()
 	_raising = Raising.new()
 	_raising.id = id
-	var make := _pad.bind(id) if Crescent.PADS.has(id) else _launch
+	var make := _maker(id)
 	# DummyRenderer's mesh RID allocator races when headless workers build.
 	if DisplayServer.get_name()=="headless": _raising.work(make)
 	else: _raising.task = WorkerThreadPool.add_task(_raising.work.bind(make),false,"Expedition "+id)
+
+func _maker(id: String) -> Callable:
+	if id==ROADS: return Roads.held().draw.bind(self)
+	if id==LIFT: return island.lift
+	if id==CARS: return func() -> Node3D: return Node3D.new()
+	# The first leg is there from the start, but for what grows beside it.
+	if id==LEGS+"terrace": return island.belt.bind("terrace")
+	if id.begins_with(LEGS): return island.leg.bind(id.trim_prefix(LEGS))
+	return _pad.bind(id) if Crescent.PADS.has(id) else _place.bind(id)
+
+func _settle_in(id: String, node: Node3D) -> void:
+	if node.has_meta("trunks"): cars.root(node.get_meta("trunks"),Crescent.frame(id))
+	if id not in [ROADS,LIFT,CARS] and not id.begins_with(LEGS):
+		_join(id,node)
+		if node.has_meta("field"): fields[id] = node.get_meta("field")
+		if parks.has(id): cars.stock("terrace" if id==ACADEMY else id,parks[id])
+		return
+	_laid[id] = true
+	island.add_child(node)
 
 ## Have one place now, ahead of the rest.
 func need(id: String) -> void:
 	if _due.has(id):
 		_due.erase(id)
 		_due.push_front(id)
-	while not areas.has(id) and (_raising!=null or not _due.is_empty()): attend(true)
+	while not areas.has(id) and not _laid.has(id) and (_raising!=null or not _due.is_empty()): attend(true)
+
+## Whether a place is there to be walked in.
+func has(id: String) -> bool:
+	return areas.has(id) or _laid.has(id)
 
 ## Give up what is not in the scene yet. The craft's materials are free to use after this.
 func finish() -> void:
 	_due.clear()
+	_shelf.clear()
 	if _raising!=null:
 		if _raising.task>=0: _raising.wait()
 		if _raising.node!=null: _raising.node.free()
@@ -226,11 +315,18 @@ func finish() -> void:
 		if _files[path]==null and _threaded(path): ResourceLoader.load_threaded_get(path)
 	_files.clear()
 
-func _launch() -> Node3D:
-	var node := _compose("launch",_park)
-	LaunchDress.ground(self,node)
-	LaunchDress.dress(self,_park,node)
+func masonry() -> Masonry:
+	return Masonry.new()
+
+func _place(id: String) -> Node3D:
+	var on: Precinct = parks[id]
+	var node := _compose(id,on)
+	on.dress(self,node)
 	return node
+
+# What each area is from far off, until it is near and built.
+func _outlines() -> void:
+	for id: String in Finishes.AREAS: island.outline(id,Finishes.script_of(id).FAR)
 
 # A launch complex as flights have it, with its rocket, from the top of its mound.
 func _pad(id: String) -> Node3D:
@@ -248,10 +344,15 @@ func _pad(id: String) -> Node3D:
 	craft.group.position.y = site.deck_height
 	node.add_child(site.group)
 	node.add_child(craft.group)
+	LaunchDress.weather(self,site.group,craft.group)
 	var out := Masonry.new()
 	LaunchDress.pad(out,Transform3D(Basis(Vector3.UP,PI*.5),PadDeck.VAN))
+	LaunchDress.apparatus(self,id,node,out)
 	out.build(node,_finish)
 	return node
+
+## The station whose train she would take from here.
+var home_stop := "terrace"
 
 ## Draw everything from a place whose metres are `frame` in the terrace's. `id` is the area
 ## it is at, or "" on the way between them.
@@ -260,31 +361,164 @@ func lay(frame: Transform3D, id: String) -> void:
 	_frame = frame
 	var back := frame.affine_inverse()
 	island.transform = back
+	cars.transform = back
 	for key: String in areas:
 		areas[key].transform = Transform3D.IDENTITY if key==id else back*Crescent.frame(key)
 		# A probe that moves is taken again, six more views of everything, and under way they all move.
-		for eye_: ReflectionProbe in areas[key].find_children("*","ReflectionProbe",false,false): eye_.visible = key==id
-	# The train she came by waits at Launch while she is out at a pad.
-	train.transform = (back*Crescent.frame("launch") if Crescent.PADS.has(id) else Transform3D.IDENTITY).translated_local(Crescent.DOCK)
+		for eye_: ReflectionProbe in areas[key].find_children("*","ReflectionProbe",false,false): eye_.visible = key==id or key==ACADEMY and id=="terrace"
+	if Crescent.STOPS.has(id): home_stop = id
+	elif Crescent.PADS.has(id): home_stop = "launch"
+	elif id=="summit": home_stop = "research"
 	# The sea goes with her; its waves stay on the map.
 	island.sea.position = Vector3(frame.origin.x,WATER,frame.origin.z)
 	water.set_shader_parameter("middle",Vector2(frame.origin.x,frame.origin.z))
 	water.set_shader_parameter("home",frame.basis)
-	sun_way = (back.basis*SUN).normalized()
-	sun.basis = Basis.looking_at(-sun_way)
+	face(_sunward)
 	env.sky_rotation = back.basis.get_euler()
+	RenderingServer.global_shader_parameter_set("crescent_roof_at",Vector4(1e6,1e6,.001,.001))
+	_cover(id if id!="" else "way")
+	stand_train()
 	_settle()
 
-## Height of the land or sea under a point of the current place, along the island's up.
+## Turn the light to come from `way`, which is in the terrace's metres.
+func face(way: Vector3) -> void:
+	_sunward = way
+	sun_way = (_frame.basis.inverse()*way).normalized()
+	sun.basis = Basis.looking_at(-sun_way)
+var _sunward := SUN.normalized()
+
+# THE WEATHER
+
+var skies: Skies
+var _covers := {}
+const COVER := 512.
+
+# Tell the rain what stands over each point of the place she is in, half a metre at a time.
+func _cover(id: String) -> void:
+	var on: Precinct = ground if id=="terrace" else parks.get(id)
+	if id=="way": on = null
+	elif on==null: return
+	if not _covers.has(id):
+		var roofs: Array[AABB] = []
+		var mid := Vector2(Crescent.DOCK.x,Crescent.DOCK.z)
+		if on==null: roofs.append(AABB(Crescent.DOCK+Vector3(-1.7,0.,-40.),Vector3(3.4,2.6,80.)))
+		else:
+			mid = Vector2(10.,150.) if id=="terrace" else (Crescent.about(id).get("core",Rect2(-120.,130.,240.,160.)) as Rect2).get_center() if not Crescent.PADS.has(id) else Vector2.ZERO
+			for part: Precinct in [on,on.annex]:
+				if part==null: continue
+				for b in part.blocks:
+					var box: AABB = b.box
+					if box.size.x>1.6 and box.size.z>1.6 and box.position.y>Crescent.LEVEL+1.9 and box.size.x*box.size.z>5.: roofs.append(box)
+				for room in part.rooms: roofs.append(room.grow(.25))
+				roofs.append_array(part.shelters)
+			if on.station!=null: roofs.append(on.station.aabb(Vector2(-Station.HALF,Station.HALF),Vector2(0.,Station.TALL+3.2),Vector2(-3.4,Station.FRONT+.4)))
+		roofs.sort_custom(func(a: AABB, b: AABB) -> bool: return a.end.y<b.end.y)
+		var n := int(COVER*2.)
+		var image := Image.create(n,n,false,Image.FORMAT_RF)
+		image.fill(Color(-1e4,0.,0.))
+		var corner := mid-Vector2.ONE*COVER*.5
+		for box in roofs:
+			var a := Vector2i(((Vector2(box.position.x,box.position.z)-corner)*2.).round())
+			var b := Vector2i(((Vector2(box.end.x,box.end.z)-corner)*2.).round())
+			image.fill_rect(Rect2i(a,b-a).intersection(Rect2i(0,0,n,n)),Color(box.end.y,0.,0.))
+		_covers[id] = [ImageTexture.create_from_image(image),Vector4(corner.x,corner.y,1./COVER,1./COVER)]
+	RenderingServer.global_shader_parameter_set("crescent_roofs",_covers[id][0])
+	RenderingServer.global_shader_parameter_set("crescent_roof_at",_covers[id][1])
+
+## The rooms' reflections were taken under another sky: take them again.
+func retake() -> void:
+	for eye_: ReflectionProbe in find_children("*","ReflectionProbe",true,false):
+		if not eye_.is_visible_in_tree(): continue
+		_nudge = -_nudge
+		eye_.position.y += _nudge
+var _nudge := .002
+
+## Where lamps stand in the place she is in.
+func posts_here() -> Array[Vector3]:
+	var on: Precinct = ground if place=="terrace" else parks.get(place)
+	var out: Array[Vector3] = []
+	if on==null: return out
+	out.append_array(on.posts)
+	if on.annex!=null: out.append_array(on.annex.posts)
+	return out
+
+## Put the train where it waits for her, or round her when she is `aboard`.
+func stand_train(aboard := false) -> void:
+	train.transform = (Transform3D.IDENTITY if aboard or place==home_stop else _frame.affine_inverse()*Crescent.frame(home_stop)).translated_local(Crescent.DOCK)
+
+# The cable car's cabin, there from the first time she is where it is seen from inside.
+var cab: Node3D = null
+var _leaves: Array[MeshInstance3D] = []
+
+func slide_cab(gates_: Array) -> void:
+	if gates_.is_empty():
+		if cab!=null: cab.visible = false
+		return
+	if cab==null:
+		cab = Node3D.new()
+		cab.name = "Cabin"
+		var alone := Precinct.new()
+		Gondola.lay(alone,true)
+		var solid := Masonry.new()
+		for b in alone.blocks: solid.box(b.box,b.mat,.01)
+		Gondola.dress(solid)
+		solid.build(cab,_finish)
+		for gate in alone.gates: cab.set_meta("doors",cab.get_meta("doors",[])+[_panels(gate,cab)])
+		add_child(cab)
+	cab.visible = true
+	for i in gates_.size(): _hang(gates_[i],cab.get_meta("doors")[i])
+
+## Height of what is underfoot at a point of the current place, along the island's up: an area's ground, the
+## road, the country or the sea.
 func land_under(p: Vector3) -> float:
 	var home := _frame*p
-	var there := Crescent.frame("launch").affine_inverse()*home
-	var y := WATER
-	for i in Crescent.COASTS.size():
-		if Geometry2D.is_point_in_polygon(Vector2(home.x,home.z),Crescent.coast(i)): y = Crescent.COUNTRY
-	if HILLS.has_point(Vector2(home.x,home.z)): y = maxf(WATER,academic(Vector2(home.x,home.z)))
-	elif LaunchDress.ROUND.has_point(Vector2(there.x,there.z)): y = LaunchDress.height(Vector2(there.x,there.z),_noise)
-	return y-home.y+p.dot(island.transform.basis.y)
+	return ground_at(home)-home.y+p.dot(island.transform.basis.y)
+
+## The same, in the terrace's metres throughout.
+func ground_at(home: Vector3) -> float:
+	var q := Vector2(home.x,home.z)
+	var y := maxf(WATER,Country.held().at(q))
+	if HILLS.has_point(q): y = maxf(WATER,academic(q))
+	for id: String in fields:
+		var frame := Crescent.frame(id)
+		var there := frame.affine_inverse()*home
+		var field: Field = fields[id]
+		var on: Precinct = parks.get(id)
+		# The pads' road goes on past the ground that is laid for her.
+		if on is LaunchPark and LaunchYard.HARD.any(func(r: Rect2): return r.has_point(Vector2(there.x,there.z))): return frame.origin.y+LaunchYard.LEVEL
+		if not field.rect.grow(-14.).has_point(Vector2(there.x,there.z)): continue
+		if on is District:
+			y = frame.origin.y+on.height(there.x,there.z)
+			if on.paved(Vector2(there.x,there.z)): return y
+		else: y = frame.origin.y+field.at(Vector2(there.x,there.z))
+	return Roads.held().over(q,y)
+
+## The place whose own ground a point is on, "" in the open country or where none is there yet. In the terrace's metres.
+func area_at(home: Vector3) -> String:
+	for id: String in _yards():
+		if id!="terrace" and not areas.has(id): continue
+		var row: Array = _yards()[id]
+		var there: Vector3 = row[0]*home
+		if (row[1] as Rect2).has_point(Vector2(there.x,there.z)): return id
+	return ""
+
+static var _yard := {}
+static func _yards() -> Dictionary:
+	if _yard.is_empty():
+		for id: String in Crescent.STOPS.keys()+Crescent.SIGHTS.keys(): _yard[id] = [Crescent.frame(id).affine_inverse(),Crescent.about(id).own]
+	return _yard
+
+## Whether what is underfoot there is made ground.
+func hard_at(home: Vector3) -> bool:
+	var road := Roads.held().near(Vector2(home.x,home.z))
+	if not road.is_empty() and absf(road.off)<Roads.HALF+.3: return true
+	var id := area_at(home)
+	if id=="": return false
+	var there: Vector3 = _yards()[id][0]*home
+	var on: Precinct = ground if id=="terrace" else parks[id]
+	var p := Vector2(there.x,there.z)
+	if on is District: return on.paved(p)
+	return on.floors.any(func(r: Rect2) -> bool: return r.has_point(p))
 
 ## Where she is looking from, when that is not where she is.
 var eye := Vector3.ZERO:
@@ -293,30 +527,60 @@ var eye := Vector3.ZERO:
 		eye = v
 		_settle()
 
-# Only what is near enough to see is worth drawing.
+# Only what is near enough to see is worth drawing. What is further is an outline.
 func _settle() -> void:
 	for key: String in areas:
-		var pad := Crescent.PADS.has(key)
-		var near: bool = key==place or areas[key].position.distance_to(eye)<(4300. if pad else 3400.)
-		areas[key].visible = near
-		if pad: island.far_pads[key].visible = not near
+		areas[key].visible = key==place or areas[key].position.distance_to(eye)<(4300. if Crescent.PADS.has(key) else 3400.)
+	for key: String in island.far_pads: island.far_pads[key].visible = not areas.has(key) or not areas[key].visible
+	for key: String in island.far_areas: island.far_areas[key].visible = not areas.has(key) or not areas[key].visible
+	_soundings()
+
+# Which area's ground the sea goes by for its shallows and its foam: the nearest that has any.
+func _soundings() -> void:
+	var best := ""
+	for key: String in fields:
+		if best=="" or areas[key].position.distance_to(eye)<areas[best].position.distance_to(eye): best = key
+	if best==_sounded: return
+	_sounded = best
+	if best=="": return
+	var field: Field = fields[best]
+	var to := Crescent.frame(best).affine_inverse()
+	water.set_shader_parameter("near_bed",ImageTexture.create_from_image(Image.create_from_data(field.grid.x,field.grid.y,false,Image.FORMAT_RF,field.tall.to_byte_array())))
+	var step := field.rect.size/Vector2(field.grid-Vector2i.ONE)
+	water.set_shader_parameter("near_at",Vector4(field.rect.position.x-.5*step.x,field.rect.position.y-.5*step.y,field.grid.x*step.x,field.grid.y*step.y))
+	water.set_shader_parameter("near_x",Vector3(to.basis.x.x,to.basis.z.x,to.origin.x))
+	water.set_shader_parameter("near_z",Vector3(to.basis.x.z,to.basis.z.z,to.origin.z))
+	water.set_shader_parameter("near_level",WATER-Crescent.frame(best).origin.y)
+
+var _sounded := ""
 
 func _finish(mat: String) -> Material:
 	return finishes[mat]
 
-# Every finish and model is made here on the main thread, so a worker only looks them up.
+# Every finish and model is made on the main thread, so a worker only looks them up: here what every
+# area shares, and an area's own (_fill) when she is on her way to it.
 func _stock() -> void:
-	var table := Finishes.table()
+	_mix(Finishes.table())
+	finishes["apron"].set_shader_parameter("lane",Vector4(Terrace.EDGE,16.4,.5*(Terrace.GATE.x+Terrace.GATE.y),1.05))
+	for id in Finishes.props(): _model(id)
+
+func _mix(table: Dictionary) -> void:
 	for id: String in table:
 		finishes[id] = Finishes.make(id,table[id])
 		finishes[id].resource_name = id
-	finishes["apron"].set_shader_parameter("lane",Vector4(Terrace.EDGE,16.4,.5*(Terrace.GATE.x+Terrace.GATE.y),1.05))
-	for id in Finishes.props():
-		var scene: Node = (load(Finishes.PROPS+id+".glb") as PackedScene).instantiate()
-		var shape: ArrayMesh = (scene.find_children("*","MeshInstance3D",true,false)[0] as MeshInstance3D).mesh
-		for i in shape.get_surface_count(): shape.surface_set_material(i,_finish(shape.surface_get_material(i).resource_name))
-		models[id] = shape
-		scene.free()
+		if table[id].has("live"): screens.fit(finishes[id],screens.sheet(table[id].live,table[id].px),table[id].get("glow",1.))
+
+func _model(id: String) -> void:
+	if models.has(id): return
+	var scene: Node = (load(Finishes.PROPS+id+".glb") as PackedScene).instantiate()
+	var shape: ArrayMesh = (scene.find_children("*","MeshInstance3D",true,false)[0] as MeshInstance3D).mesh
+	for i in shape.get_surface_count(): shape.surface_set_material(i,_finish(shape.surface_get_material(i).resource_name))
+	models[id] = shape
+	scene.free()
+
+func _fill(area: String) -> void:
+	_mix(Finishes.table(area))
+	for id in Finishes.props(area): _shelf.append(_model.bind(id))
 
 ## Models standing at `rows` of {id, at}, one draw for all of a kind within some 24 m, so that far ones
 ## can be coarser than near ones and what is out of sight is left out.
@@ -588,7 +852,7 @@ func _coast() -> void:
 	const GRID := Vector2i(205,136)
 	const FINE := Rect2i(63,4,48,16)
 	var step := HILLS.size/Vector2(GRID-Vector2i.ONE)
-	turf(HILLS,GRID,academic,_here,func(p: Vector2) -> bool: return _apart(p)>9. and Vector2(p.x+98.,p.y+40.).length()>19. and track(p)>9.,1500,FINE.grow(-1))
+	turf(HILLS,GRID,academic,_here,func(p: Vector2) -> bool: return _apart(p)>9. and Vector2(p.x+98.,p.y+40.).length()>19. and track(p)>9. and not Academy.HUMP.has_point(p),1500,FINE.grow(-1))
 	var strand := Rect2(HILLS.position+Vector2(FINE.position)*step,Vector2(FINE.size)*step)
 	turf(strand,FINE.size*3+Vector2i.ONE,_strand.bind(strand),_here,Callable(),0)
 	_land(_noise,Vector2(-104.,-34.),Vector2(58.,40.),13.,.62,true,111)
@@ -615,6 +879,8 @@ func _lawn(rect: Rect2, into: Node3D) -> void:
 	for id: String in ["green_lawn","green_tuft"]:
 		finishes[id].set_shader_parameter("walks",walks)
 		finishes[id].set_shader_parameter("halves",Vector3(Terrace.WALKS[0].half,Terrace.WALKS[1].half,Terrace.WALKS[2].half))
+		finishes[id].set_shader_parameter("laid",Academy.LAID.map(func(r: Rect2) -> Vector4: return Vector4(r.position.x,r.position.y,r.end.x,r.end.y)))
+		finishes[id].set_shader_parameter("floors",Academy.LAID.size())
 	Garden.kerbs(Terrace.WALKS,Crescent.LEVEL+.010,into)
 	Garden.litter(ground.trees,Crescent.LEVEL-.010,into)
 	Garden.fringes(ground.blocks,Crescent.LEVEL-.010,into)
@@ -623,11 +889,13 @@ func _lawn(rect: Rect2, into: Node3D) -> void:
 # How far a point is outside the green and the station, m.
 func _apart(p: Vector2) -> float:
 	var g := Rect2(Terrace.GREEN.position.x,17.,Terrace.GREEN.size.x+17.,Terrace.GREEN.size.y)
-	return p.distance_to(p.clamp(g.position,g.end))
+	var best := p.distance_to(p.clamp(g.position,g.end))
+	for r: Rect2 in Academy.PADS: best = minf(best,p.distance_to(p.clamp(r.position,r.end)))
+	return best
 
 ## How far a point is from the middle of the guideway near the terrace, m.
 static func track(p: Vector2) -> float:
-	var line := Crescent.line()
+	var line := Crescent.leg("terrace")
 	if p.y>=Crescent.DOCK.z: return absf(p.x-Crescent.DOCK.x)
 	var at := line.place(clampf(Crescent.DOCK.z-p.y,0.,line.length))
 	at = line.place(clampf(Crescent.DOCK.z-p.y+(at.z-p.y)*.9,0.,line.length))
@@ -642,7 +910,6 @@ func _strand(p: Vector2, over: Rect2) -> float:
 
 ## Height of the ground round the terrace.
 func academic(p: Vector2) -> float:
-	const PORTAL := 318.
 	var inland := p.y-Crescent.shore(p.x)+11.*_noise.get_noise_2d(p.x*1.7+90.,p.y*1.7)
 	var y := lerpf(WATER-3.,Crescent.COUNTRY-.1,smoothstep(-8.,27.,inland))
 	var out := _apart(p)
@@ -650,28 +917,21 @@ func academic(p: Vector2) -> float:
 	var rim := minf(minf(p.x+420.,520.-p.x),544.-p.y)
 	var broad := .5+.9*_noise.get_noise_2d(p.x*.30+40.,p.y*.30)
 	var ridge := 1.-1.6*absf(_noise.get_noise_2d(p.x*.42,p.y*.42))
-	var cut := smoothstep(5.,34.,track(p)) if p.y<PORTAL else 1.
+	# The line and the road come through the hill in a cutting. The land that crosses the line is laid by academy_dress.gd.
+	var gap := track(p)
+	var cut := smoothstep(5.,34.,minf(gap,absf(p.x-122.) if p.y>262. else INF))
 	y += 34.*clampf(broad,.12,1.)*(.62+.38*ridge)*smoothstep(8.,150.,out)*smoothstep(12.,95.,inland)*smoothstep(0.,110.,rim)*cut
 	y += .8*_noise.get_noise_2d(p.x*8.,p.y*8.)*smoothstep(4.,30.,out)*smoothstep(0.,20.,inland)
 	if out<14.: y = lerpf(Crescent.LEVEL-.016,y,smoothstep(1.5,14.,out))
 	if rim<45.: y -= .7*(1.-rim/45.)
-	if p.y<PORTAL:
-		var gap := track(p)
-		if gap<8. and p.y>-40.: y = minf(y,lerpf(-1.35,y,smoothstep(3.6,8.,gap)))
+	if gap<8. and p.y>-40.: y = minf(y,lerpf(-1.35,y,smoothstep(3.6,8.,gap)))
 	# Nothing rises through the terrace or the apron.
 	if p.x>-11.5 and p.x<37. and p.y<15.: y = minf(y,WATER-1.)
 	return y
 
-# Where the guideway goes into the hill behind the station. It stands clear of the slope, which
-# would otherwise lie across its mouth.
-func _portal(out: Masonry) -> void:
-	var c := Vector3(Crescent.DOCK.x,Crescent.LEVEL,309.)
-	stand([{"id": "hall_mouth", "at": Transform3D(Basis.IDENTITY,c)}],_here)
-	out.box(AABB(c+Vector3(-3.3,-2.3,4.5),Vector3(6.6,7.,.1)),"hall_void",0.)
-
 ## A patch of ground `rect` wide, `grid` points across, its heights from `height`. Pines
 ## stand where `wooded` allows. `gap` is squares of the grid to leave out.
-func turf(rect: Rect2, grid: Vector2i, height: Callable, into: Node3D, wooded: Callable, pines := 1500, gap := Rect2i()) -> void:
+func turf(rect: Rect2, grid: Vector2i, height: Callable, into: Node3D, wooded: Callable, pines := 1500, gap := Rect2i(), on: Precinct = null) -> Field:
 	var points := PackedVector3Array()
 	var tall := PackedFloat32Array()
 	points.resize(grid.x*grid.y)
@@ -714,10 +974,14 @@ func turf(rect: Rect2, grid: Vector2i, height: Callable, into: Node3D, wooded: C
 	node.material_override = _finish("land")
 	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	into.add_child(node)
-	if pines>0: _wood(rect,grid,tall,into,wooded,pines)
-	if into!=_here: return
+	if pines>0: _wood(rect,grid,tall,into,wooded,pines,ground if on==null else on)
+	var out := Field.new(rect,grid,tall)
+	if into!=_here:
+		into.set_meta("field",out)
+		return out
 	_shoal("bed" if pines>0 else "strand",rect,grid,tall)
 	Garden.boulders(rect,grid,tall,WATER,320 if pines>0 else 170,rng,into)
+	return out
 
 # The terrace stands on piers in the water, a head on each under the slab.
 func _seawall(out: Masonry) -> void:
@@ -759,7 +1023,7 @@ func _land(noise: FastNoiseLite, at: Vector2, size: Vector2, high: float, flat: 
 	_here.add_child(node)
 	Garden.boulders(Rect2(at-size,size*2.),Vector2i(W,W),tall,WATER,170,rng,_here)
 	if wooded: _shoal("head",Rect2(at-size,size*2.),Vector2i(W,W),tall)
-	if wooded: _wood(Rect2(at-size,size*2.),Vector2i(W,W),tall,_here,func(p: Vector2) -> bool: return Vector2(p.x+98.,p.y+40.).length()>17.,900)
+	if wooded: _wood(Rect2(at-size,size*2.),Vector2i(W,W),tall,_here,func(p: Vector2) -> bool: return Vector2(p.x+98.,p.y+40.).length()>17.,900,ground)
 
 # Tell the sea how the ground lies under it, which is what its colour and its foam go by.
 func _shoal(name_: String, rect: Rect2, grid: Vector2i, tall: PackedFloat32Array) -> void:
@@ -770,10 +1034,13 @@ func _shoal(name_: String, rect: Rect2, grid: Vector2i, tall: PackedFloat32Array
 
 # Woods on whatever is neither shore nor cliff, thick in some places and open in others, with bushes
 # along their edges. Within sight of her feet they are models, and pictures beyond.
-func _wood(rect: Rect2, grid: Vector2i, tall: PackedFloat32Array, into: Node3D, may: Callable, count: int) -> void:
+func _wood(rect: Rect2, grid: Vector2i, tall: PackedFloat32Array, into: Node3D, may: Callable, count: int, on: Precinct) -> void:
 	const CLOSE := 34.
-	var on: Precinct = ground if into==_here else _park
+	# A wood of one's own dice, since two places may be made at once.
+	var rng := self.rng if into==_here else RandomNumberGenerator.new()
+	if into!=_here: rng.seed = 5+hash(on.title)
 	var far := Garden.Thicket.new()
+	var trunks := PackedVector3Array()
 	var step := rect.size/Vector2(grid.x-1,grid.y-1)
 	for i in count:
 		var p := rect.position+Vector2(rng.randf_range(.02,.98),rng.randf_range(.02,.98))*rect.size
@@ -795,8 +1062,10 @@ func _wood(rect: Rect2, grid: Vector2i, tall: PackedFloat32Array, into: Node3D, 
 			var close := on.floors.any(func(r: Rect2) -> bool: return q.distance_to(q.clamp(r.position,r.end))<CLOSE)
 			if close: Garden.stand(id+"_mid" if id.begins_with("tree") else id,to,into,0.,CLOSE)
 			far.add(id,to,CLOSE if close else 0.,rng)
+			if id!="shrub_a": trunks.append(Vector3(q.x,q.y,.20*big))
+	into.set_meta("trunks",trunks)
 	# Low scrub over the open country on the way to the pads, where nothing tall may stand.
-	if into!=_here:
+	if on is LaunchPark:
 		for i in 1100:
 			var g := Vector2(rng.randf_range(2.,grid.x-3.),rng.randf_range(2.,grid.y-3.))
 			var q := rect.position+g*step

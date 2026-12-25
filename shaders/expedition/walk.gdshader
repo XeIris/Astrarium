@@ -6,6 +6,7 @@ uniform sampler2D weave : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D slow : filter_linear_mipmap, repeat_enable;
 uniform vec3 tint : source_color = vec3(.55,.52,.47);
 uniform vec3 fines : source_color = vec3(.60,.56,.49);
+#include "rain.gdshaderinc"
 varying vec2 q;
 
 void vertex(){
@@ -30,10 +31,13 @@ void fragment(){
 	// Still damp where the night's dew has run together.
 	float damp = smoothstep(.66,.80,1.-broad+.30*(.5-mid))*(1.-.6*a.a);
 	c *= 1.-.38*damp;
-	ALBEDO = c;
 	float flat_ = 1.-.62*buried;
-	NORMAL = normalize((VIEW_MATRIX*MODEL_MATRIX*vec4((n.r*2.-1.)*flat_*.75,1.,(n.g*2.-1.)*-flat_*.75,0.)).xyz);
-	ROUGHNESS = .90-.42*damp;
+	vec3 normal = normalize((VIEW_MATRIX*MODEL_MATRIX*vec4((n.r*2.-1.)*flat_*.75,1.,(n.g*2.-1.)*-flat_*.75,0.)).xyz);
+	float rough = .90-.42*damp;
+	soak((INV_VIEW_MATRIX*vec4(VERTEX,1.)).xyz,vec3(0.,1.,0.),.50+1.1*(broad-.5)+2.2*(mid-.5)+.16*(a.a-.5),.75*(1.-damp),VIEW_MATRIX,c,rough,normal);
+	ALBEDO = c;
+	NORMAL = normal;
+	ROUGHNESS = rough;
 	SPECULAR = .35;
 	AO = .70+.30*a.a;
 	AO_LIGHT_AFFECT = .3;

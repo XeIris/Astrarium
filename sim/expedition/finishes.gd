@@ -5,6 +5,8 @@ extends RefCounted
 # and how it is worn, tinted and lit. An area keeps its own in its FINISHES, so a name says
 # the same thing in Campus, in Masonry and on a prop's mesh.
 #
+# What an area keeps to itself is read only when she sets out for it (AREAS).
+#
 # {map, tint, tile (m, the tile's own size if absent), gloss (roughness), metal, spec, depth, relief,
 #  swing, drift, vary, grime, bare [colour, how much], rubbed} are shaders/expedition/finish.gdshaderinc's.
 # {slab, joint, bond, lip, heave, fill, lane} lay it as slabs (deck.gdshader); {coat, coat_rough}
@@ -52,42 +54,63 @@ const SHARED := {
 const COMMON: Array[String] = ["bench"]
 const BENCH := [AABB(Vector3(-1.05,0.,-.22),Vector3(2.1,.45,.44))]
 
-static func areas() -> Array[Dictionary]:
-	return [Carriage.FINISHES,Station.FINISHES,Terrace.FINISHES,LaunchPark.FINISHES,Garden.FINISHES]
+## The areas whose own finishes (OWN) and models (MODELS) are read only when she is on her way there.
+const AREAS: Array[String] = ["academy","launch","make","trade","research","summit"]
+## What the cars are made of, which is read after the first place she is in.
+const CARS := "motors"
 
-## Every finish there is, shared or an area's.
-static func table() -> Dictionary:
+static func has(area: String) -> bool:
+	return area in AREAS or area==CARS
+
+static func script_of(area: String) -> GDScript:
+	match area:
+		"academy": return Academy
+		CARS: return MotorFinishes
+		"launch": return LaunchPark
+		"make": return WorksPark
+		"trade": return HarbourPark
+		"research": return ResearchPark
+	return SummitPark
+
+## Every finish that is there from the start, or an area's own.
+static func table(area := "") -> Dictionary:
+	if area!="": return script_of(area).OWN
 	var out := SHARED.duplicate()
-	for area in areas(): out.merge(area)
+	for rows in sets(): out.merge(rows)
 	return out
+
+static func sets() -> Array[Dictionary]:
+	return [Carriage.FINISHES,Station.FINISHES,Terrace.FINISHES,LaunchPark.FINISHES,Garden.FINISHES,District.FINISHES]
 
 const Station := preload("res://sim/expedition/station.gd")
 const Garden := preload("res://sim/expedition/garden.gd")
 
-static func surfaces() -> Array[String]:
+static func surfaces(area := "") -> Array[String]:
 	var out: Array[String] = []
-	for row: Dictionary in table().values():
+	for row: Dictionary in table(area).values():
 		if row.has("map") and not out.has(row.map): out.append(row.map)
 	return out
 
-## Every prop an area puts down.
-static func props() -> Array[String]:
+## Every prop that is there from the start, or an area's own.
+static func props(area := "") -> Array[String]:
 	var out: Array[String] = []
-	for area: Array in [COMMON,Carriage.PROPS,Station.PROPS,Terrace.PROPS,LaunchPark.PROPS,Garden.PROPS]:
-		for id: String in area:
+	for ids: Array in ([script_of(area).MODELS] if area!="" else [COMMON,Carriage.PROPS,Station.PROPS,Terrace.PROPS,LaunchPark.PROPS,Garden.PROPS]):
+		for id: String in ids:
 			if not out.has(id): out.append(id)
 	return out
 
-## Everything the campus reads from disk for its looks. A worker thread may load none of it.
-static func files() -> PackedStringArray:
+## Everything the campus reads from disk for its looks, at the start or for one area. A worker thread may load none of it.
+static func files(area := "") -> PackedStringArray:
 	var out := PackedStringArray()
-	for id in surfaces():
+	for id in surfaces(area):
 		for part: String in ["_a","_n"]: out.append(DIR+id+part+".webp")
-	for id in props(): out.append(PROPS+id+".glb")
-	for row: Dictionary in table().values():
+	for id in props(area): out.append(PROPS+id+".glb")
+	var rows := table(area).values()
+	for row: Dictionary in rows:
 		if row.has("sheet") and not out.has(DIR+str(row.sheet)+".webp"): out.append(DIR+str(row.sheet)+".webp")
-	for id: String in ["finish","coated","deck"]: out.append(SHADERS+id+".gdshader")
-	for row: Dictionary in table().values():
+	if area=="":
+		for id: String in ["finish","coated","deck"]: out.append(SHADERS+id+".gdshader")
+	for row: Dictionary in rows:
 		if row.has("shader") and not out.has(SHADERS+str(row.shader)+".gdshader"): out.append(SHADERS+str(row.shader)+".gdshader")
 	return out
 
@@ -108,7 +131,7 @@ static func make(id: String, row: Dictionary) -> Material:
 		out.set_shader_parameter("tile",row.get("tile",TILES.get(row.map,1.)))
 	if row.has("sheet"): out.set_shader_parameter("sheet",load(DIR+str(row.sheet)+".webp"))
 	for key: String in row:
-		if key in ["shader","map","tile","sheet"]: continue
+		if key in ["shader","map","tile","sheet","live","glow"] and row.has("live") or key in ["shader","map","tile","sheet"]: continue
 		if key=="bare": out.set_shader_parameter("bare",Color(Color(row.bare[0]),row.bare[1]))
 		else: out.set_shader_parameter(key,_value(row[key]))
 	return out

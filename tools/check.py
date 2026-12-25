@@ -58,8 +58,8 @@ CHANGED_RULES = (
     (("tools/field/*", "tools/field_lab.tscn", "tools/fieldcheck.gd*"), ("wardrobecheck", "fieldcheck")),
     (("tools/character/*", "tools/character_lab.tscn", "tools/charactercheck.gd"), ("charactercheck", "seatcheck-*")),
     # The Expedition: its place, its mode and its save, the pilot's seat she takes, and the title she stands on.
-    (("sim/expedition/*", "shaders/expedition/*", "assets/campus/*", "ui/expedition_panel.gd", "sim/titlereel.gd", "tools/expeditioncheck.*", "tools/campuscheck.*"),
-     ("expeditioncheck", "campuscheck-*", "gamesavecheck", "hud*", "_soak_check-expedition", "_soak_check-start_screen", "mooncheck")),
+    (("sim/expedition/*", "shaders/expedition/*", "assets/campus/*", "ui/expedition_panel.gd", "sim/titlereel.gd", "tools/expeditioncheck.*", "tools/campuscheck.*", "tools/motorcheck.gd"),
+     ("expeditioncheck", "campuscheck-*", "motorcheck", "gamesavecheck", "hud*", "_soak_check-expedition", "_soak_check-start_screen", "mooncheck")),
     # The complexes and rockets at the campus's pads are the flights' own.
     (("sim/flight/launchsite.gd", "sim/flight/craftmodel.gd", "sim/flight/craftassets.gd", "sim/character/motion.gd", "sim/character/footing.gd",
       "sim/character/sitting.gd", "sim/character/passenger.gd", "sim/save_game.gd"), ("campuscheck-*",)),
@@ -414,6 +414,8 @@ def checks(suite, godot, output, repeat, export_preset):
         yield script("flighttimecheck", r"^FLIGHT TIME PASS \(0 failures\)$")
         # The LRV's physics against the Apollo record: sinkage, speed, slip, turning, breakout, dust.
         # Timeouts sized for CI's runners, about three times a desktop's wall time beside other checks.
+        # The campus's car and minibus on ground made for them: pulling away, stopping, bends, slides, hills, kerbs, walls.
+        yield script("motorcheck", r"^MOTORCHECK DONE checks=[1-9]\d* failures=0$")
         yield script("rovercheck", r"^ROVERCHECK DONE checks=[1-9]\d* failures=0$", timeout=900)
         # Rotors against momentum theory and the flown record; Ingenuity and Dragonfly flown over planes.
         yield script("rotorcheck", r"^ROTORCHECK DONE checks=[1-9]\d* failures=0$", timeout=600)
@@ -564,8 +566,9 @@ def checks(suite, godot, output, repeat, export_preset):
         # The Expedition played through by its keys: title, walk, locker, table, seat, save and reload.
         # title=0: it opens the title itself.
         yield headless_scene("expeditioncheck", r"^EXPEDITIONCHECK DONE checks=[1-9]\d* failures=0$", "settings=default", "title=0")
-        # The campus beyond the terrace: the map, a ride and a skipped one, Launch, its pads, saves on the way.
-        for part in ("ride", "places"):
+        # The campus beyond the terrace: the map, a ride and a skipped one, every other area, Launch, its pads, the
+        # weather, a car driven out onto the island road, saves on the way.
+        for part in ("ride", "round", "places", "sky", "drive"):
             campus = headless_scene("campuscheck", r"^CAMPUSCHECK DONE checks=[1-9]\d* failures=0$", "settings=default", "title=0", f"part={part}")
             yield (f"campuscheck-{part}", *campus[1:])
         # The Expedition on the Moon: a landed lander kept through a walk, a save, a preview of another world and a

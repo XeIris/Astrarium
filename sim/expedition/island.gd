@@ -1,16 +1,13 @@
 extends Node3D
 
 # The Crescent as it is seen from its areas and from the train, at its true size and place
-# in the terrace's metres: the sea, low country, the observatory's mountain, the assembly
-# hall, the pads, and the guideway. Each area draws its own ground over this.
+# in the terrace's metres: the sea, the country and its mountain, the maglev, the roads, the woods
+# along both, and a plain shape for each area and pad until it is near. Each area draws its own ground over this.
 
 const Masonry := preload("res://sim/expedition/masonry.gd")
 const Garden := preload("res://sim/expedition/garden.gd")
 const WATER := Crescent.WATER
-## The part of the main island that Campus draws in detail, in x and z.
-const NEAR := Rect2(-345.,-300.,790.,770.)
-const SKIRT := 55.
-## How far the guideway goes on past each station.
+## How much of the legs either side goes with the first one, m: what is seen from its two stations.
 const BEFORE := 150.
 const AFTER := 900.
 ## A length of guideway, which is its model's, and how many of them stand between two piers.
@@ -18,32 +15,57 @@ const SPAN := 12.
 const STRIDE := 3
 ## Past this its fittings are finer than a pixel and a plain beam does, m.
 const CLOSE := 170.
+## Past this so is the beam, and one ribbon a leg is what is left of it.
+const BEAM := 2600.
 
+var campus: Campus
 var finish: Callable
 var sea := MeshInstance3D.new()
-## The pads as seen from afar, by name.
+## The pads and the areas as seen from afar, by name.
 var far_pads := {}
+var far_areas := {}
+## What lights the rockets after dark (Skies).
+var floods: Array[SpotLight3D] = []
 
 func _init(finish_: Callable, water: ShaderMaterial) -> void:
 	finish = finish_
+	campus = finish_.get_object()
 	name = "Island"
 	_sea(water)
-	for i in Crescent.COASTS.size(): _country(i)
-	_mountain()
-	_guideway()
-	_works()
+	add_child(Country.held().draw(finish.call("country"),water))
+	add_child(leg("terrace"))
+	_ribbons()
 	for id: String in Crescent.PADS: _pad(id)
-	_scrub()
 
 func _sea(water: ShaderMaterial) -> void:
 	var plane := PlaneMesh.new()
-	plane.size = Vector2(44000.,44000.)
+	plane.size = Vector2(60000.,60000.)
 	sea.mesh = plane
 	sea.name = "Sea"
 	sea.position.y = WATER
 	sea.material_override = water
 	sea.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(sea)
+
+# What is left of the line a long way off: a flat ribbon inside the beam's own depth.
+func _ribbons() -> void:
+	for row: Array in Crescent.legs():
+		var line: Crescent.Line = row[1]
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var n := ceili(line.length/60.)
+		for i in n+1:
+			var at := line.pose(line.length*i/n)
+			for x: float in [-1.35,1.35]:
+				for y: float in [-.55,-1.7]:
+					st.set_normal(Vector3.UP if y>-1. else at.basis.x*signf(x))
+					st.add_vertex(at*Vector3(x,y,0.))
+			if i==0: continue
+			var k := i*4
+			for q: Vector2i in [Vector2i(0,2),Vector2i(1,0),Vector2i(2,3)]:
+				for t: int in [k-4+q.x,k+q.x,k-4+q.y,k-4+q.y,k+q.x,k+q.y]: st.add_index(t)
+		var node := _node(st.commit(),"Ribbon",finish.call("hall_beam"))
+		node.extra_cull_margin = 10.
 
 func _node(mesh: Mesh, name_: String, mat: Material) -> MeshInstance3D:
 	var node := MeshInstance3D.new()
@@ -54,116 +76,73 @@ func _node(mesh: Mesh, name_: String, mat: Material) -> MeshInstance3D:
 	add_child(node)
 	return node
 
-# Flat land inside a coast, with a slope of beach round it.
-func _country(i: int) -> void:
-	var edge := Crescent.coast(i)
-	if i==0:
-		var box := PackedVector2Array([NEAR.position,Vector2(NEAR.end.x,NEAR.position.y),NEAR.end,Vector2(NEAR.position.x,NEAR.end.y)])
-		var best := PackedVector2Array()
-		for part in Geometry2D.clip_polygons(edge,box):
-			if part.size()>best.size(): best = part
-		edge = best
-	if Geometry2D.is_polygon_clockwise(edge): edge.reverse()
-	var inner := PackedVector2Array()
-	for k in edge.size():
-		var a := edge[(k-1+edge.size())%edge.size()]
-		var b := edge[(k+1)%edge.size()]
-		var side := (b-a).normalized().orthogonal()*SKIRT
-		var p := edge[k]+side
-		inner.append(p if Geometry2D.is_point_in_polygon(p,edge) else edge[k]-side)
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var tri := Geometry2D.triangulate_polygon(inner)
-	st.set_normal(Vector3.UP)
-	for k in range(0,tri.size(),3):
-		var p := [inner[tri[k]],inner[tri[k+1]],inner[tri[k+2]]]
-		if (p[1]-p[0]).cross(p[2]-p[0])<0.: p = [p[0],p[2],p[1]]
-		for q: Vector2 in p: st.add_vertex(Vector3(q.x,Crescent.COUNTRY,q.y))
-	for k in edge.size():
-		var m := (k+1)%edge.size()
-		var a := Vector3(edge[k].x,WATER-2.,edge[k].y)
-		var b := Vector3(edge[m].x,WATER-2.,edge[m].y)
-		var c := Vector3(inner[m].x,Crescent.COUNTRY,inner[m].y)
-		var d := Vector3(inner[k].x,Crescent.COUNTRY,inner[k].y)
-		var n := (b-a).cross(d-a).normalized()
-		if n.y<0.: n = -n
-		st.set_normal(n)
-		for q: Vector3 in ([a,b,c,a,c,d] if (b-a).cross(c-a).dot(n)<0. else [a,c,b,a,d,c]): st.add_vertex(q)
-	_node(st.commit(),"Country%d"%i,finish.call("land"))
-
-func _mountain() -> void:
-	const RINGS := 30
-	const SIDES := 110
-	const WIDE := 5200.
-	var foot := Crescent.at(Crescent.SUMMIT.x,Crescent.SUMMIT.y,Crescent.COUNTRY)
-	var noise := FastNoiseLite.new()
-	noise.seed = 4
-	noise.frequency = .00042
-	noise.fractal_octaves = 4
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for j in RINGS+1:
-		var r := WIDE*pow(float(j)/RINGS,1.15)
-		for i in SIDES+1:
-			var a := TAU*(i%SIDES)/SIDES
-			var way := Vector2(cos(a),sin(a))
-			# Spurs run down from the top and spread with the slope.
-			var spur := 1.-absf(noise.get_noise_2d(way.x*5200.+300.,way.y*5200.+r*.22))*1.6
-			var reach := WIDE*(.80+.20*spur)
-			var t := clampf(1.-r/reach,0.,1.)
-			var y := Crescent.SUMMIT.z*1000.*pow(t,1.42)*lerpf(1.,.80+.24*spur,smoothstep(0.,.25,1.-t))
-			y += 90.*noise.get_noise_2d(way.x*r*3.,way.y*r*3.)*smoothstep(0.,.2,t)*smoothstep(1.,.85,t)
-			st.add_vertex(foot+Vector3(way.x*r,y-4.*(1.-smoothstep(0.,.02,t)),way.y*r))
-			if i>0 and j>0:
-				var n := j*(SIDES+1)+i
-				for k: int in [n-SIDES-2,n-1,n,n-SIDES-2,n,n-SIDES-1]: st.add_index(k)
-	st.generate_normals()
-	_node(st.commit(),"Mountain",finish.call("land"))
-
-func _guideway() -> void:
-	var line := Crescent.line()
-	var start := line.pose(0.)
-	var end := line.pose(line.length)
-	var n := roundi(line.length/SPAN)
+## One leg of the guideway, close up. The first has the ends of its neighbours that show from its
+## stations; the others leave those out. Safe on a worker thread.
+func leg(id: String) -> Node3D:
+	var node := Node3D.new()
+	node.name = "Leg"+id.capitalize()
+	var line := Crescent.leg(id)
 	var at: Array[Transform3D] = []
-	for i in range(ceili(BEFORE/SPAN),0,-1): at.append(start.translated_local(Vector3(0.,0.,(i-.5)*SPAN)))
-	for i in n: at.append(line.pose(line.length*(i+.5)/n))
-	for i in ceili(AFTER/SPAN): at.append(end.translated_local(Vector3(0.,0.,-(i+.5)*SPAN)))
+	if id=="terrace":
+		var last := Crescent.leg("research")
+		for i in range(ceili(BEFORE/SPAN),0,-1): at.append(last.pose(last.length-(i-.5)*SPAN))
+	var from := AFTER if id=="launch" else 0.
+	var to := line.length-(BEFORE if id=="research" else 0.)
+	var n := roundi((to-from)/SPAN)
+	for i in n: at.append(line.pose(lerpf(from,to,(i+.5)/n)))
+	if id=="terrace":
+		var next := Crescent.leg("launch")
+		for i in ceili(AFTER/SPAN): at.append(next.pose((i+.5)*SPAN))
 	# Under a station the platforms hide all but the top of it. Outside, each station stands in a cutting,
 	# which has a floor of its own as far as the ground round it is drawn.
-	var into := Crescent.frame("launch").affine_inverse()
-	var off := func(p: Transform3D) -> float: return minf(p.origin.distance_to(Crescent.DOCK),(into*p.origin).distance_to(Crescent.DOCK))
-	var open := at.filter(func(p: Transform3D) -> bool: return off.call(p)>36.)
-	_rank("hall_girder_far",at.filter(func(p: Transform3D) -> bool: return off.call(p)<=36.),"Under")
-	_rank("hall_girder",open,"Guideway",Vector2(0.,CLOSE))
-	_rank("hall_girder_far",open,"Far",Vector2(CLOSE,0.))
-	_rank("hall_bed",open.filter(func(p: Transform3D) -> bool:
-		var there := (into*p.origin).z
-		return p.origin.z>-36. and p.origin.z<306. or there>-256. and there<680.),"Cutting",Vector2(0.,CLOSE))
+	var under: Array[Transform3D] = []
+	var open: Array[Transform3D] = []
+	var cut: Array[Transform3D] = []
+	var stands := []
+	for stop: String in Crescent.STOPS: stands.append([Crescent.frame(stop).affine_inverse(),Crescent.STOPS[stop].own,stop])
+	for p in at:
+		var docked := false
+		var sunk := false
+		for row: Array in stands:
+			var there: Vector3 = row[0]*p.origin
+			if there.distance_to(Crescent.DOCK)>700.: continue
+			docked = docked or there.distance_to(Crescent.DOCK)<=36.
+			sunk = sunk or (there.z>-36. and there.z<306. if row[2]=="terrace" else there.z>row[1].position.y+12. and there.z<row[1].end.y-12.)
+		(under if docked else open).append(p)
+		if sunk: cut.append(p)
+	_rank(node,"hall_girder_far",under,"Under")
+	_rank(node,"hall_girder",open,"Guideway",Vector2(0.,CLOSE))
+	_rank(node,"hall_girder_far",open,"Far",Vector2(CLOSE,BEAM))
+	_rank(node,"hall_bed",cut,"Cutting",Vector2(0.,CLOSE))
 	var feet: Array[Transform3D] = []
 	var deep := PackedFloat32Array()
 	for i in range(STRIDE,n,STRIDE):
-		var p := line.pose(line.length*i/n)
+		var p := line.pose(lerpf(from,to,float(i)/n))
 		# It stands upright under a beam that leans into the bend.
 		var top := p*Vector3(0.,-1.92,0.)+Vector3.UP*1.92
 		feet.append(Transform3D(Basis(Vector3.UP,atan2(p.basis.z.x,p.basis.z.z)),top))
 		deep.append(WATER-top.y)
-	_rank("hall_pier",feet,"Piers",Vector2.ZERO,deep)
+	_rank(node,"hall_pier",feet,"Piers",Vector2(0.,BEAM),deep)
+	# The line's own feet stop a car as trees do.
+	var trunks := PackedVector3Array()
+	for foot in feet: trunks.append(Vector3(foot.origin.x,foot.origin.z,1.1))
+	if id!="terrace":
+		var grown := belt(id)
+		trunks.append_array(grown.get_meta("trunks"))
+		node.add_child(grown)
+	node.set_meta("trunks",trunks)
+	return node
 
 # A row of one model, in pieces short enough to leave out behind her. `seen` is how near and how far from
 # the middle of a piece it is drawn, 0 for no limit; `tide` where the water stands on each, for the finish
 # that shows it.
-func _rank(id: String, at: Array[Transform3D], name_: String, seen := Vector2.ZERO, tide := PackedFloat32Array()) -> void:
+func _rank(into: Node3D, id: String, at: Array[Transform3D], name_: String, seen := Vector2.ZERO, tide := PackedFloat32Array()) -> void:
 	const PIECE := 10
-	var scene: Node = (load(Finishes.PROPS+id+".glb") as PackedScene).instantiate()
-	var shape: ArrayMesh = (scene.find_children("*","MeshInstance3D",true,false)[0] as MeshInstance3D).mesh
-	scene.free()
-	for i in shape.get_surface_count(): shape.surface_set_material(i,finish.call(shape.surface_get_material(i).resource_name))
 	for from in range(0,at.size(),PIECE):
 		var many := MultiMesh.new()
 		many.transform_format = MultiMesh.TRANSFORM_3D
 		many.use_custom_data = not tide.is_empty()
-		many.mesh = shape
+		many.mesh = campus.models[id]
 		many.instance_count = mini(PIECE,at.size()-from)
 		for i in many.instance_count:
 			many.set_instance_transform(i,at[from+i])
@@ -174,30 +153,122 @@ func _rank(id: String, at: Array[Transform3D], name_: String, seen := Vector2.ZE
 		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		node.visibility_range_begin = seen.x
 		node.visibility_range_end = seen.y
-		add_child(node)
+		into.add_child(node)
 
-func _many(mesh: Mesh, at: Array[Transform3D], name_: String, mat: Material) -> MultiMeshInstance3D:
-	var many := MultiMesh.new()
-	many.transform_format = MultiMesh.TRANSFORM_3D
-	many.mesh = mesh
-	many.instance_count = at.size()
-	for i in at.size(): many.set_instance_transform(i,at[i])
-	var node := MultiMeshInstance3D.new()
-	node.name = name_
-	node.multimesh = many
-	node.material_override = mat
-	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(node)
+## The cable to the summit: its towers and ropes, and the feet they stand on.
+func lift() -> Node3D:
+	var node := Node3D.new()
+	node.name = "Lift"
+	var out := Masonry.new()
+	var line := Crescent.lift()
+	var side := Vector3(line.b.x-line.a.x,0.,line.b.z-line.a.z).normalized().cross(Vector3.UP)
+	var over := Vector3.UP*(Gondola.HIGH+4.)
+	var ahead := Vector3.UP.cross(side).normalized()
+	for head in line.towers():
+		var foot := Vector3(head.x,Country.held().at(Vector2(head.x,head.z))-3.,head.z)
+		var top := head+over
+		var leg := func(s: float, t: float) -> Vector3: return (foot+side*s*4.6).lerp(top+side*s*2.,t)
+		for s: float in [-1.,1.]:
+			out.rod(leg.call(s,0.),leg.call(s,(3.8)/(top.y-foot.y)),1.3,"court_base",1.2,14)
+			out.rod(leg.call(s,0.),leg.call(s,1.),.62,"shed_steel",.42,14)
+			out.rod(leg.call(s,.9),top+side*s*6.6,.2,"shed_steel",.2,8)
+			# A walk along the arm for whoever greases the wheels, and the rail of it.
+			ResearchDress.plank(out,top+side*s*.1+ahead*.7+Vector3.UP*.35,top+side*s*7.2+ahead*.7+Vector3.UP*.35,1.,.06,"works_dark")
+			for k in 4: out.rod(top+side*s*2.3*k+ahead*1.15+Vector3.UP*.34,top+side*s*2.3*k+ahead*1.15+Vector3.UP*1.44,.025,"works_yellow",.025,5)
+			out.rod(top+ahead*1.15+Vector3.UP*1.44,top+side*s*6.9+ahead*1.15+Vector3.UP*1.44,.025,"works_yellow",.025,5)
+		for k in 4:
+			var t := .16+.21*k
+			out.rod(leg.call(-1.,t),leg.call(1.,t),.17,"shed_steel",.17,8)
+			out.rod(leg.call(-1. if k%2==0 else 1.,t),leg.call(1. if k%2==0 else -1.,t+.21),.11,"shed_steel",.11,8)
+		out.rod(top-side*7.,top+side*7.,.34,"shed_steel",.34,12)
+		# The ladder, and the wheels the ropes run over.
+		for off: float in [-.2,.2]: out.rod(leg.call(1.,.08)+side*.62+ahead*off,leg.call(1.,.98)+side*.62+ahead*off,.03,"works_yellow",.03,5)
+		for off: float in [-.45,.45,6.2]:
+			out.rod(top+side*off-ahead*1.7+Vector3.UP*-.24,top+side*off+ahead*1.7+Vector3.UP*-.24,.12,"works_dark",.12,6)
+			for k in 5: out.rod(top+side*(off-.09)+ahead*(-1.5+.75*k)-Vector3.UP*.24,top+side*(off+.09)+ahead*(-1.5+.75*k)-Vector3.UP*.24,.24,"court_steel",.24,12)
+	var rope := line.rope()
+	for i in rope.size()-1:
+		# The second pair of ropes is the way down.
+		for off: float in [-.45,.45,6.2]: out.rod(rope[i]+over+side*off,rope[i+1]+over+side*off,.05,"works_dark",.05,4)
+	out.build(node,finish)
 	return node
 
-# The assembly hall at Manufacturing: as long, wide and high as Kennedy's.
-func _works() -> void:
+## What grows beside a leg and the road that goes with it, wherever the country is wooded, and scrub where
+## it is not. Within sight of the road they are models, and pictures beyond.
+func belt(id: String) -> Node3D:
+	const PIECE := 800.
+	const EACH := 640
+	const NEAR := 70.
+	var out := Node3D.new()
+	out.name = "Belt"
+	var line := Crescent.leg(id)
+	var country := Country.held()
+	var roads := Roads.held()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 31+hash(id)
+	var owns := []
+	for stop: String in Crescent.STOPS: owns.append([Crescent.frame(stop).affine_inverse(),(Crescent.STOPS[stop].own as Rect2).grow(-20.)])
+	var trunks := PackedVector3Array()
+	for part in ceili(line.length/PIECE):
+		var far := Garden.Thicket.new()
+		var close := {}
+		var mid := line.place((part+.5)*PIECE)
+		for i in EACH:
+			var s := (part+rng.randf())*PIECE
+			if s>line.length: continue
+			var t := line.pose(s)
+			var side := rng.randf()
+			var off := lerpf(9.,70.,side*side*4.) if side<.5 else lerpf(70.,460.,(side-.5)*2.)
+			var p := t.origin+t.basis.x*off*(1. if rng.randf()<.5 else -1.)
+			var q := Vector2(p.x,p.z)
+			var y := country.at(q)
+			if y<WATER+1.6: continue
+			var in_place := false
+			for own: Array in owns:
+				var there: Vector3 = own[0]*Vector3(p.x,0.,p.z)
+				in_place = in_place or (own[1] as Rect2).has_point(Vector2(there.x,there.z))
+			if in_place: continue
+			var road := roads.near(q)
+			var beside: float = absf(road.off) if not road.is_empty() else INF
+			if beside<Roads.VERGE+2.5: continue
+			var wooded := country.woods(q)
+			var kind := "shrub_a"
+			if rng.randf()<wooded*1.1:
+				var die := rng.randf()
+				kind = "spruce_a" if die<.42 else ("spruce_b" if die<.62 else ("tree_b" if die<.84 else "tree_c"))
+				if beside<Roads.BANK or off<11.: continue
+			elif rng.randf()<.45: continue
+			var big := rng.randf_range(.8,1.5) if kind!="shrub_a" else rng.randf_range(.6,1.5)*(1.+.0012*off)
+			var to := Transform3D(Basis(Vector3.UP,rng.randf()*TAU).scaled(Vector3(big,big*rng.randf_range(.85,1.2),big)),Vector3(p.x,roads.over(q,y)-.12,p.z))
+			if kind!="shrub_a": trunks.append(Vector3(p.x,p.z,.20*big))
+			if beside<44. and kind!="shrub_a":
+				var model := kind+"_mid" if kind.begins_with("tree") else kind
+				close.get_or_add(model,[] as Array[Transform3D]).append(to)
+				far.add(kind,to,NEAR,rng)
+			else: far.add(kind,to,0.,rng)
+		if not far.data.is_empty():
+			var node := far.node(finish.call("green_far"))
+			node.name = "Woods"
+			# Its cards stand up in the shader, so its box has to be told.
+			node.custom_aabb = AABB(mid-Vector3(1000.,60.,1000.),Vector3(2000.,160.,2000.))
+			node.visibility_range_end = 3200.
+			out.add_child(node)
+		for model: String in close: Garden.strew(campus.models[model],close[model],"Tree",out,60.,NEAR+36.)
+	out.set_meta("trunks",trunks)
+	return out
+
+## The plain shape an area has until it is built: `rows` of [box in its own metres, finish].
+func outline(id: String, rows: Array) -> void:
 	var out := Masonry.new()
-	var at := Crescent.at(Crescent.MAKE.x+.254,Crescent.MAKE.y+.228,Crescent.COUNTRY)
-	out.box(AABB(at+Vector3(-109.,0.,-79.),Vector3(218.,160.,158.)),"shell",1.)
-	for x: float in [-66.,-22.,22.,66.]: out.box(AABB(at+Vector3(x-11.,0.,-79.6),Vector3(22.,139.,.7)),"dark",.1)
-	out.box(AABB(at+Vector3(109.,0.,-60.),Vector3(84.,64.,120.)),"shell",1.)
-	out.build(self,finish)
+	var node := Node3D.new()
+	node.name = id.capitalize()
+	for row: Array in rows: out.box(row[0],row[1],0.)
+	out.build(node,finish)
+	for child: Node in node.get_children():
+		if child is GeometryInstance3D: child.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	node.transform = Crescent.frame(id)
+	add_child(node)
+	far_areas[id] = node
 
 func _pad(id: String) -> void:
 	var pad: Dictionary = Crescent.PADS[id]
@@ -219,21 +290,17 @@ func _pad(id: String) -> void:
 	out.build(node,finish)
 	add_child(node)
 	far_pads[id] = node
-
-# Bushes beside the line on the launch island, which are what shows how fast she is going.
-func _scrub() -> void:
-	var line := Crescent.line()
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 31
-	var land := Crescent.coast(1)
-	var far := Garden.Thicket.new()
-	for i in 2600:
-		var s := rng.randf_range(4700.,line.length-330.)
-		var p := line.pose(s)
-		var out := p.origin+p.basis.x*(rng.randf_range(9.,60.) if i%2 else rng.randf_range(60.,420.))*(1. if i%4<2 else -1.)
-		if not Geometry2D.is_point_in_polygon(Vector2(out.x,out.z),land): continue
-		var big := rng.randf_range(.8,2.2)*(1.+.0012*(out-p.origin).length())
-		far.add("shrub_a",Transform3D(Basis.IDENTITY.scaled(Vector3(big,big*rng.randf_range(.7,1.),big)),Vector3(out.x,Crescent.COUNTRY-.10,out.z)),0.,rng)
-	var node := far.node(finish.call("green_far"))
-	node.name = "Scrub"
-	add_child(node)
+	# From its masts at three corners, up the whole of it.
+	var frame := Crescent.frame(id)
+	for mast: Vector3 in [Vector3(-92.,16.,-88.),Vector3(92.,16.,-88.),Vector3(20.,16.,120.)]:
+		var beam := SpotLight3D.new()
+		var from_ := frame*mast
+		beam.transform = Transform3D(Basis.looking_at(frame*Vector3(0.,tower[id]*.52,0.)-from_),from_)
+		beam.spot_range = 320.
+		beam.spot_angle = 38.
+		beam.spot_attenuation = .35
+		beam.light_color = Color(1.,.96,.88)
+		beam.light_specular = .3
+		beam.visible = false
+		add_child(beam)
+		floods.append(beam)

@@ -6,6 +6,7 @@ uniform vec3 tint : source_color = vec3(.36,.45,.24);
 uniform vec3 wood : source_color = vec3(.25,.19,.14);
 // Height of the ground at its foot, m.
 uniform float level = .396;
+#include "rain.gdshaderinc"
 varying vec3 p;
 varying vec3 up;
 
@@ -39,8 +40,12 @@ void fragment(){
 	float stem = smoothstep(.34,.18,abs(fract(s)-.5-.25*(cell(vec2(floor(s),3.))-.5)+foot*.4*(cell(vec2(floor(s),7.))-.5)))*step(.35,cell(vec2(floor(s),1.)));
 	ALBEDO = mix(mix(vec3(.010,.012,.008),wood*.55,stem),lit,open);
 	vec3 bump = (t*(n.r*2.-1.)+b*(n.g*2.-1.))*1.1*open;
-	NORMAL = normalize(NORMAL+(VIEW_MATRIX*MODEL_MATRIX*vec4(bump,0.)).xyz);
-	ROUGHNESS = .72;
+	vec3 normal = normalize(NORMAL+(VIEW_MATRIX*MODEL_MATRIX*vec4(bump,0.)).xyz), green = ALBEDO;
+	float rough = .72;
+	soak((INV_VIEW_MATRIX*vec4(VERTEX,1.)).xyz,mat3(MODEL_MATRIX)*up,1.,.45,VIEW_MATRIX,green,rough,normal);
+	ALBEDO = green;
+	NORMAL = normal;
+	ROUGHNESS = rough;
 	SPECULAR = .25*open;
 	BACKLIGHT = lit*.35*open;
 	AO = mix(.35,.76+.24*c.a,open)*(1.-.5*hollow);

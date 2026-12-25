@@ -3,9 +3,10 @@ extends "res://tools/expeditioncheck.gd"
 # The campus beyond the terrace: the map and its line, the walk to the station, a whole
 # ride, one skipped, one saved half way, and the Launch area with its pads. State and
 # distances, so headless; `shots=/abs/dir` in a window writes a frame of each stop.
-# `part=ride` and `part=places` are halves that need nothing of each other.
+# `part=ride`, `part=round`, `part=places` and `part=sky` need nothing of each other.
 #   Godot --headless --path . res://tools/campuscheck.tscn -- settings=default title=0 part=ride
 
+const Shed := preload("res://sim/expedition/shed.gd")
 const DOCK := Crescent.DOCK
 var part := ""
 
@@ -23,7 +24,7 @@ func _ready() -> void:
 	for i in 3: await get_tree().process_frame
 	SaveStore.dir = dir
 	ex = main.expedition
-	if part != "places":
+	if part in ["", "ride"]:
 		mapped()
 		the_line()
 		same_car()
@@ -31,7 +32,10 @@ func _ready() -> void:
 		await to_the_train()
 		await ride()
 		await back_again()
-	if part != "ride":
+	if part in ["", "round"]:
+		await begin()
+		await round_the_island()
+	if part in ["", "places"]:
 		await begin()
 		await skipped()
 		await forecourt()
@@ -41,8 +45,18 @@ func _ready() -> void:
 		everywhere()
 		made_of()
 		await nothing_left()
+	if part in ["", "sky"]:
+		await begin()
+		spells()
+		await skies()
+		await drawn_again()
+	if part in ["", "drive"]:
+		await begin()
+		await drives()
+		await gets_out()
+		await buses()
 	check("her boots stayed on the floor", worst_boot < .012, "%.1f mm off at %s" % [1000.0*worst_boot, worst_boot_at])
-	check("her body stayed out of the walls", worst_wall < .004, "%.1f mm in" % (1000.0*worst_wall))
+	check("her body stayed out of the walls", worst_wall < .004, "%.1f mm in at %s" % [1000.0*worst_wall, worst_wall_at])
 	check("every door was open when she went through it", narrowest > .7, "%.2f open" % narrowest)
 	for i in 3: await get_tree().process_frame
 	for error in catcher.take(): check("engine: " + str(error), false)
@@ -86,61 +100,82 @@ func mapped() -> void:
 	var out := Crescent.at(Crescent.TERRACE.x+sin(Crescent.FACES), Crescent.TERRACE.y+cos(Crescent.FACES))
 	check("and looks out at its bearing", out.distance_to(Vector3(0, 0, -1000)) < .1, str(out))
 	var inland := 0
-	for p: Vector2 in [Crescent.MAKE, Vector2(Crescent.SUMMIT.x, Crescent.SUMMIT.y), Crescent.TERRACE+Vector2(-.15, .15)]:
-		var q := Crescent.at(p.x, p.y)
-		inland += int(Geometry2D.is_point_in_polygon(Vector2(q.x, q.z), Crescent.coast(0)))
+	for id: String in Crescent.stops()+["summit"]:
+		var q := Crescent.frame(id)*DOCK
+		check("%s stands on land" % id, Geometry2D.is_point_in_polygon(Vector2(q.x, q.z), Crescent.coast(1 if id == "launch" else 0)))
 	for pad: Dictionary in Crescent.PADS.values():
 		var q := Crescent.at(pad.at.x, pad.at.y)
 		inland += int(Geometry2D.is_point_in_polygon(Vector2(q.x, q.z), Crescent.coast(1)))
-	check("everything stands on land", inland == 6, "%d of 6" % inland)
+	check("and so do the pads", inland == 3, str(inland))
+	# What the country is baked to and what the game stands on it must be the same map.
+	for id: String in Crescent.stops():
+		var q := Crescent.frame(id)*DOCK
+		check("the country is baked to lie under %s" % Crescent.STOPS[id].name, id == "terrace" or absf(Country.held().at(Vector2(q.x, q.z))-(Crescent.frame(id).origin.y-3.0)) < 3.0, "%.2f" % (Country.held().at(Vector2(q.x, q.z))-Crescent.frame(id).origin.y))
+	var cable := Crescent.lift()
+	var low := INF
+	for i in range(3, 98):
+		var q := cable.place(cable.length*i/100.0)
+		low = minf(low, q.y-maxf(Crescent.WATER, Country.held().at(Vector2(q.x, q.z))))
+	check("the cable car clears the mountainside", low > 12.0, "%.1f m" % low)
+	check("from tower to tower, in a few minutes", cable.towers().size() in range(1, 9) and cable.duration < 720.0, "%d, %.0f s" % [cable.towers().size(), cable.duration])
 
 func the_line() -> void:
-	var line := Crescent.line()
-	check("the line starts and ends at rest at the stations", apart(line.frame(0.0), Transform3D.IDENTITY) < 1e-4
-		and apart(line.frame(line.length), Crescent.frame("launch")) < 1e-3 and line.speed(0.0) == 0.0 and line.speed(line.length) == 0.0)
-	var worst := {"step": 0.0, "pull": 0.0, "side": 0.0, "lean": 0.0, "clear": INF}
-	var dt := .1
-	var was := 0.0
-	var v0 := 0.0
-	for i in range(1, ceili(line.duration/dt)):
-		var s := line.reach(i*dt)
-		var v := (s-was)/dt
-		worst.step = maxf(worst.step, absf(v-.5*(line.speed(s)+line.speed(was))))
-		worst.pull = maxf(worst.pull, absf(v-v0)/dt)
-		# What her feet feel sideways, once the car has leaned.
-		worst.side = maxf(worst.side, absf(line.speed(s)**2*absf(line._bend(s))-9.81*tan(line.pose(s).basis.y.angle_to(Vector3.UP))))
-		worst.lean = maxf(worst.lean, rad_to_deg(line.pose(s).basis.y.angle_to(Vector3.UP)))
-		for pad: Dictionary in Crescent.PADS.values():
-			var q := Crescent.at(pad.at.x, pad.at.y)
+	var sum := 0.0
+	for id: String in Crescent.stops():
+		var line := Crescent.leg(id)
+		var next := Crescent.after(id)
+		var name_: String = "%s to %s" % [id, next]
+		sum += line.duration
+		check("%s: it starts and ends at rest at the stations" % name_, apart(line.frame(0.0), Crescent.frame(id)) < 1e-2
+			and apart(line.frame(line.length), Crescent.frame(next)) < 2e-2 and line.speed(0.0) == 0.0 and line.speed(line.length) < .01, "%.4f m" % apart(line.frame(line.length), Crescent.frame(next)))
+		var worst := {"step": 0.0, "pull": 0.0, "side": 0.0, "lean": 0.0, "clear": INF, "low": INF}
+		var dt := .1
+		var was := 0.0
+		var v0 := 0.0
+		for i in range(1, ceili(line.duration/dt)):
+			var s := line.reach(i*dt)
+			var v := (s-was)/dt
+			worst.step = maxf(worst.step, absf(v-.5*(line.speed(s)+line.speed(was))))
+			worst.pull = maxf(worst.pull, absf(v-v0)/dt)
+			# What her feet feel sideways, once the car has leaned.
+			worst.side = maxf(worst.side, absf(line.speed(s)**2*absf(line._bend(s))-9.81*tan(line.pose(s).basis.y.angle_to(Vector3.UP))))
+			worst.lean = maxf(worst.lean, rad_to_deg(line.pose(s).basis.y.angle_to(Vector3.UP)))
 			var p := line.place(s)
-			worst.clear = minf(worst.clear, Vector2(q.x-p.x, q.z-p.z).length()-1000.0*pad.clear)
-		was = s
-		v0 = v
-	check("a train goes as fast as the line says", worst.step < .2, "%.3f m/s out" % worst.step)
-	check("and starts and brakes gently enough to stand", worst.pull < Crescent.Line.PULL*1.06 and Crescent.Line.PULL <= 1.5, "%.2f m/s2" % worst.pull)
-	check("bends included", worst.side < .8 and worst.lean < 12.5, "%.2f m/s2, %.1f deg" % [worst.side, worst.lean])
-	check("clear of the ground each pad empties before a launch", worst.clear > 150.0, "%.0f m to spare" % worst.clear)
+			for pad: Dictionary in Crescent.PADS.values():
+				var q := Crescent.at(pad.at.x, pad.at.y)
+				worst.clear = minf(worst.clear, Vector2(q.x-p.x, q.z-p.z).length()-1000.0*pad.clear)
+			if id != "terrace": worst.low = minf(worst.low, p.y-Country.held().at(Vector2(p.x, p.z)))
+			was = s
+			v0 = v
+		check("%s: a train goes as fast as the line says" % name_, worst.step < .2, "%.3f m/s out" % worst.step)
+		check("%s: and starts and brakes gently enough to stand" % name_, worst.pull < Crescent.Line.PULL*1.06 and Crescent.Line.PULL <= 1.5, "%.2f m/s2" % worst.pull)
+		check("%s: bends included" % name_, worst.side < .8 and worst.lean < 12.5, "%.2f m/s2, %.1f deg" % [worst.side, worst.lean])
+		check("%s: clear of the ground each pad empties before a launch" % name_, worst.clear > 150.0, "%.0f m to spare" % worst.clear)
+		check("%s: and of the country it crosses" % name_, worst.low > .5, "%.1f m" % worst.low)
+	check("once round takes a quarter of an hour", sum > 780.0 and sum < 900.0, "%.0f s" % sum)
 	var there := Crescent.frame("launch")*Vector3(100, 0, 215)
 	for id: String in Crescent.PADS:
 		var pad: Dictionary = Crescent.PADS[id]
 		var q := Crescent.at(pad.at.x, pad.at.y)
 		check("the forecourt is clear of %s too" % pad.name, Vector2(q.x-there.x, q.z-there.z).length() > 1000.0*pad.clear+150.0)
 
-# A station, the other station and the car under way must hold the same car, or changing
-# places would leave her in a wall.
+# Every station and the car under way must hold the same car, or changing places would leave her in a
+# wall; and both ends of the cable the same cabin.
 func same_car() -> void:
-	var room := AABB(DOCK+Vector3(-Carriage.WALL-.1, -.2, -Carriage.LONG), Vector3(2.0*Carriage.WALL+.2, 3.0, 2.0*Carriage.LONG))
-	var seen := []
-	for id: String in ["terrace", "launch", "train"]:
-		var rows := []
-		for box: AABB in Expedition._make(id).solids:
-			if room.grow(-.2).intersects(box): rows.append("%s %s" % [box.position.snappedf(.001), box.size.snappedf(.001)])
-		rows.sort()
-		seen.append(rows)
-	check("the car is the same in every place it is part of", seen[0] == seen[1] and seen[0] == seen[2] and seen[0].size() > 20, "%d, %d, %d blocks" % [seen[0].size(), seen[1].size(), seen[2].size()])
+	var car := AABB(DOCK+Vector3(-Carriage.WALL-.1, -.2, -Carriage.LONG), Vector3(2.0*Carriage.WALL+.2, 3.0, 2.0*Carriage.LONG))
+	var cab := AABB(Gondola.CAB+Vector3(-Gondola.LONG-.1, -.2, -Gondola.WIDE-.1), Vector3(2.0*Gondola.LONG+.2, 2.8, 2.0*Gondola.WIDE+.2))
+	for row: Array in [["car", car, Crescent.stops()+["train"], 20], ["cabin", cab, ["research", "summit", "cable"], 1]]:
+		var seen := []
+		for id: String in row[2]:
+			var rows := []
+			for box: AABB in Expedition._make(id).solids:
+				if (row[1] as AABB).grow(-.2).intersects(box): rows.append("%s %s" % [box.position.snappedf(.001), box.size.snappedf(.001)])
+			rows.sort()
+			seen.append(rows)
+		check("the %s is the same in every place it is part of" % row[0], seen.all(func(r): return r == seen[0]) and seen[0].size() > int(row[3]), str(seen.map(func(r): return r.size())))
 
 func to_the_train() -> void:
-	check("only the Academic area is built at first", ex.campus.areas.keys() == ["terrace"], str(ex.campus.areas.keys()))
+	check("only the Academic area is built at first", ex.campus.areas.keys().all(func(id): return id in ["terrace", "academy"]), str(ex.campus.areas.keys()))
 	check("she goes in, and out at the back", await along([Vector3(2.2, 0, -1.2), Vector3(0, 0, 4.6), DOOR_WAY, Vector3(-2.7, 0, 11.6), Vector3(-2.7, 0, 13.9), Vector3(0, 0, 15.0), Vector3(0, 0, 19.0)]), str(ex.motion.pos))
 	await shot("1-green")
 	check("onto the level of the green", absf(ex.motion.pos.y-Terrace.FLOOR) < .012)
@@ -167,7 +202,7 @@ func camera_inside() -> String:
 
 func ride() -> void:
 	var cam: Camera3D = main.pipe.model_cam
-	var line := Crescent.line()
+	var line := Crescent.leg("terrace")
 	await seconds(1.5)
 	await go(Vector3(154, 0, 205.5), false, .2)
 	ex.yaw = -PI*.5
@@ -225,7 +260,7 @@ func ride() -> void:
 	check("and the view in the car is steady", worst.eye < .05, "%.3f m" % worst.eye)
 	check("it arrives where Launch is", ex.place == "launch" and apart(was, here()) < .02 and apart(here(), Crescent.frame("launch")) < 1e-3, "%.4f m" % apart(was, here()))
 	check("and she has not been moved", ex.motion.pos.distance_to(stood) < .002)
-	check("with everything there built behind the ride", ex.campus.areas.keys() == ["terrace", "launch", "pad-a", "pad-b", "pad-c"], str(ex.campus.areas.keys()))
+	check("with everything there built behind the ride", ["terrace", "launch", "pad-a", "pad-b", "pad-c", "roads"].all(ex.campus.has), str(ex.campus.areas.keys()))
 	await seconds(1.0)
 	check("she walks off at the other end", await along([Vector3(154, 0, 205.5), Vector3(149.5, 0, 205.5), Vector3(144, 0, 212), Vector3(130, 0, 212)]), str(ex.motion.pos))
 	await shot("8-launch")
@@ -294,7 +329,7 @@ func kept_and_loaded(where: String) -> void:
 		if ex.active and ex.campus != null and ex.fading == 0.0: break
 	var why := alike(held, ex.capture())
 	check("loaded, she is as she was, %s" % where, why == "", why)
-	check("in the same part of the island", (here()*DOCK).distance_to(frame*DOCK) < 100.0 and ex.campus.place == ("" if ex.place == "train" else ex.place), "%.0f m" % (here()*DOCK).distance_to(frame*DOCK))
+	check("in the same part of the island", (here()*DOCK).distance_to(frame*DOCK) < 100.0 and ex.campus.place == ("" if ex.place in ["train", "cable"] else ex.place), "%.0f m" % (here()*DOCK).distance_to(frame*DOCK))
 
 # Launch to Academic with T, once docked and once under way: the same as riding.
 func back_again() -> void:
@@ -303,7 +338,7 @@ func back_again() -> void:
 	check("for Academic this time", "Academic" in ex.offer().get("say", ""), str(ex.offer()))
 	tap("foot_use")
 	await seconds(9.0)
-	check("it goes back the way it came", ex.trip.to == "terrace" and ex.trip.along() < Crescent.line().length-5.0 and (here()*DOCK).distance_to(Crescent.frame("launch")*DOCK) < 120.0)
+	check("it goes back the way it came", ex.trip.to == "terrace" and ex.trip.along() < Crescent.leg("terrace").length-5.0 and (here()*DOCK).distance_to(Crescent.frame("launch")*DOCK) < 120.0)
 	tap("foot_use")
 	await fade()
 	check("facing the other way, she sits facing that way", ex.she.eyes().basis.z.dot(Vector3.FORWARD) > .8)
@@ -316,11 +351,128 @@ func back_again() -> void:
 func skipped() -> void:
 	ex.motion.stand(DOCK+Vector3(0, 0, -4), PI)
 	await seconds(.5)
-	check("a docked train offers the way straight there", ex.offer().get("more", [["", ""]])[0][0] == "foot_wait", str(ex.offer()))
+	check("a docked train offers the way straight there", ex.offer().get("more", [["", ""]])[0][0] == "foot_view" and ex.offer().more[1][0] == "foot_wait", str(ex.offer()))
 	tap("foot_wait")
 	await fade()
 	check("T goes there at once", ex.place == "launch" and ex.trip == null and ex.motion.pos.distance_to(DOCK+Vector3(0, 0, -4)) < .01, ex.place)
 	check("and it is there", ex.campus.areas.has("launch") and ex.campus.areas.launch.visible and ex.campus.areas.launch.transform == Transform3D.IDENTITY)
+
+# The other stops by train, the first of them at one it only calls at, and the summit by cable.
+func round_the_island() -> void:
+	ex.motion.stand(DOCK+Vector3(0, 0, -4), PI)
+	await seconds(.3)
+	for name_: String in ["Launch", "Manufacturing", "Trade", "Research", "Launch"]:
+		check("V goes through the stops to %s" % name_, name_ in ex.offer().get("say", ""), str(ex.offer()))
+		if name_ == "Manufacturing": break
+		tap("foot_view")
+		await frames(1)
+	check("a ride to Manufacturing is by way of Launch", ex._other() == "make" and Expedition.Trip.toward("terrace", "make") == "launch" and Expedition.Trip.toward("terrace", "research") == "research" and Expedition.Trip.toward("make", "terrace") == "launch")
+	tap("foot_use")
+	await frames(3)
+	check("and says so", ex.trip != null and ex.trip.to == "launch" and ex.trip.bound == "make" and "Launch" in ex.trip.board(), "" if ex.trip == null else ex.trip.board())
+	# Straight to the last of the leg: the ride itself is another part's.
+	ex.trip.clock = ex.trip.total()-1.0
+	for i in 200:
+		await frames(1)
+		if ex.trip == null: break
+	check("it calls there, for her to get out if she likes", ex.place == "launch" and ex.calling >= 0.0 and "Manufacturing" in ex.offer().get("say", ""), str(ex.offer()))
+	await seconds(2.0)
+	check("with its doors open", Expedition._car_doors(ex.ground).all(func(g): return g.open > .5) or ex.in_car())
+	await kept_and_loaded("in a train that called at Launch")
+	ex.heading = "make"
+	ex.calling = 0.0
+	await seconds(Expedition.Trip.CALL+1.0)
+	check("and goes on by itself", ex.trip != null and ex.trip.to == "make", str(ex.offer()))
+	tap("foot_wait")
+	await fade()
+	await visited("make")
+	for id: String in ["trade", "research"]:
+		ex.motion.stand(DOCK+Vector3(0, 0, -4), PI)
+		ex.heading = id
+		await seconds(.3)
+		tap("foot_wait")
+		await fade()
+		await visited(id)
+	await up_the_mountain()
+
+# Off the train, in at every door of its big halls, and a seat on a bench.
+func visited(id: String) -> void:
+	var on: District = ex.ground
+	check("she is at %s" % id, ex.place == id and ex.trip == null and apart(here(), Crescent.frame(id)) < 1e-2 and ex.campus.has(id) and ex.campus.areas[id].visible, ex.place)
+	check("whose far shape has given way to it", not ex.campus.island.far_areas[id].visible)
+	await seconds(1.0)
+	check("she walks out into it", await along([Vector3(154, 0, 205.5), Vector3(149.5, 0, 205.5), Vector3(144, 0, 212), Vector3(112, 0, 212)]), str(ex.motion.pos))
+	await shot("12-"+id)
+	var shut := []
+	for hall: Shed.Frame in on.sheds:
+		for hole: Array in hall.doors:
+			ex.motion.stand(hall.plot.at(hole[0], 0, -4.0), 0.0)
+			if not on.standable(ex.motion.pos) or not await along([hall.plot.at(hole[0], 0, 1.8)]): shut.append("%s at %s, %s" % [hole, hall.plot.at(0, 0, 0), ex.motion.pos])
+	check("%d halls at %s let her in" % [on.sheds.size(), id], shut.is_empty() and not on.sheds.is_empty(), str(shut))
+	await seconds(.5)
+	check("and are lit as rooms are", on.indoors(ex.motion.pos) > .9)
+	await seat_taken()
+
+# One of each kind of seat there.
+func seat_taken() -> void:
+	var on := ex.ground
+	var kinds := {}
+	for prop: Dictionary in on.props+([] if on.annex == null else on.annex.props):
+		if Expedition.SITS.has(prop.id): kinds.get_or_add(prop.id, []).append(prop.at)
+	check("there is a bench to sit on", kinds.has("bench"))
+	for kind: String in kinds:
+		var sat := false
+		var row: Array = Expedition.SITS[kind][0]
+		for at: Transform3D in kinds[kind].slice(0, 60):
+			var way: float = 1.0 if row[2] == 0 else row[2]
+			for to: Vector2 in [Vector2(.2, row[1]+.6), Vector2(row[0]+.62, row[1]), Vector2(-row[0]-.62, row[1]), Vector2(0, row[1]-.72)]:
+				var p: Vector3 = at*Vector3(to.x, 0, to.y*way)
+				if sat: continue
+				# With the cars that stand there.
+				on.movers = ex.campus.cars.round_her(ex.campus._frame*p, ex.campus._frame)
+				if not on.standable(p): continue
+				ex.motion.stand(p, PI)
+				await seconds(.1)
+				if ex.near().get("id") != "sit" or ex.near().bench.origin.distance_to(at.origin) > 1.7: continue
+				sat = true
+				tap("foot_use")
+				await fade()
+				var eye: Vector3 = ex.she.eyes().origin
+				var up: float = eye.y-on.height(p.x, p.z)
+				check("she sits on a %s" % kind, ex.at == Expedition.At.REST and up > 1.0 and up < 1.36 and Vector2(eye.x-p.x, eye.z-p.z).length() < 1.2, "%s for %s" % [eye, p])
+				var faces := (ex.seat as Expedition.Passenger).frame.basis.z.dot(at.basis.z*way)
+				check("looking the way it faces", (faces if row[2] != 0 and Expedition.SITS[kind].size() == 1 else absf(faces)) > .99, "%.2f on a %s" % [faces, kind])
+				if kind == "bench":
+					var held := ex.capture()
+					check("which a save keeps as standing by it", Expedition.error(held) == "", Expedition.error(held))
+				tap("foot_use")
+				await fade()
+				check("and gets up clear of it", ex.at == Expedition.At.FOOT and on.standable(ex.motion.pos), str(ex.motion.pos))
+		if not sat: check("there is a %s she can reach" % kind, false)
+
+func up_the_mountain() -> void:
+	ex.motion.stand(spot("cable").at, 0.0)
+	await seconds(.5)
+	check("she walks into the cabin", await along([Gondola.CAB+Vector3(5.5, 0, 0), Gondola.CAB+Vector3(.5, 0, 0)]), str(ex.motion.pos))
+	await seconds(.4)
+	check("which offers the ride", ex.in_cab() and "observatory" in ex.offer().get("say", ""), str(ex.offer()))
+	await seconds(1.0)
+	var stood := ex.motion.pos
+	tap("foot_use")
+	await seconds(12.0)
+	var view := main.pipe.model_cam.position as Vector3-Gondola.CAB
+	check("up it goes, with her in it", ex.place == "cable" and ex.trip != null and ex.trip.lifted() and ex.motion.pos.distance_to(stood) < .01 and ex.trip.speed() > 2.0, "%s %s" % [ex.motion.pos-stood, ex.trip.board()])
+	check("and the cabin round her is drawn", ex.campus.cab != null and ex.campus.cab.is_visible_in_tree())
+	check("the view stays inside the cabin", absf(view.x) < Gondola.LONG and absf(view.z) < Gondola.WIDE, str(view))
+	await kept_and_loaded("in the cable car")
+	tap("foot_wait")
+	await fade()
+	check("T is at the top at once", ex.place == "summit" and ex.trip == null and apart(here(), Crescent.frame("summit")) < 1e-2, ex.place)
+	check("eighteen hundred metres up", here().origin.y > 1700.0, "%.0f m" % here().origin.y)
+	await seconds(1.0)
+	check("she walks out on the terrace", await along([Gondola.CAB+Vector3(-5.5, 0, 0), Vector3(-60, 0, 212), Vector3(-74, 0, 206), SummitPark.DOME+Vector3(6, 0, 0)]), str(ex.motion.pos))
+	await shot("13-summit")
+	await seat_taken()
 
 func forecourt() -> void:
 	var park: LaunchPark = ex.ground
@@ -411,21 +563,25 @@ func turned_down() -> void:
 	var launch := ex.capture()
 	check("a good state passes", Expedition.error(launch) == "", Expedition.error(launch))
 	var train := launch.duplicate(true)
-	train.merge({"place": "train", "at": [154.0, 212.0], "ride": {"to": "launch", "clock": 50.0}}, true)
+	train.merge({"place": "train", "at": [154.0, 212.0], "ride": {"from": "terrace", "to": "launch", "bound": "make", "clock": 50.0}}, true)
 	check("so does a ride", Expedition.error(train) == "", Expedition.error(train))
 	var pad := launch.duplicate(true)
 	pad.merge({"place": "pad-b", "at": [0.0, -60.0]}, true)
 	check("and a pad", Expedition.error(pad) == "", Expedition.error(pad))
 	var bad := [
-		["no ride on the train", train, {"ride": {}}], ["a ride with no train", launch, {"ride": {"to": "launch", "clock": 2.0}}],
-		["a ride to nowhere", train, {"ride": {"to": "moon", "clock": 2.0}}], ["a ride that is over", train, {"ride": {"to": "launch", "clock": 900.0}}],
-		["a ride before it began", train, {"ride": {"to": "launch", "clock": -1.0}}], ["a ride with no clock", train, {"ride": {"to": "launch", "clock": "now"}}],
-		["a ride with more to it", train, {"ride": {"to": "launch", "clock": 2.0, "speed": 9.0}}], ["a ride that is a list", train, {"ride": []}],
+		["no ride on the train", train, {"ride": {}}], ["a ride with no train", launch, {"ride": {"from": "terrace", "to": "launch", "bound": "launch", "clock": 2.0}}],
+		["a ride to nowhere", train, {"ride": {"from": "terrace", "to": "moon", "bound": "moon", "clock": 2.0}}], ["a ride that is over", train, {"ride": {"from": "terrace", "to": "launch", "bound": "launch", "clock": 900.0}}],
+		["a ride before it began", train, {"ride": {"from": "terrace", "to": "launch", "bound": "launch", "clock": -1.0}}], ["a ride with no clock", train, {"ride": {"from": "terrace", "to": "launch", "bound": "launch", "clock": "now"}}],
+		["a ride with more to it", train, {"ride": {"from": "terrace", "to": "launch", "bound": "launch", "clock": 2.0, "speed": 9.0}}], ["a ride between stops that are not neighbours", train, {"ride": {"from": "terrace", "to": "trade", "bound": "trade", "clock": 2.0}}],
+		["a train up the mountain", train, {"ride": {"from": "research", "to": "summit", "bound": "summit", "clock": 2.0}}], ["a ride that is a list", train, {"ride": []}],
 		["a place outside the car", train, {"at": [150.0, 212.0]}], ["a place in a seat", train, {"at": [152.9, 214.2]}],
 		["a place under the van", launch, {"at": [67.0, 184.0]}], ["a place in a raised bed", launch, {"at": [106.0, 194.0]}],
 		["a place under the rocket", pad, {"at": [0.0, 0.0]}], ["the shuttle's seat at Launch", launch, {"seat": Expedition.SEAT}],
 		["a window seat off the train", launch, {"seat": Expedition.WINDOW}], ["a pad that is not there", launch, {"place": "pad-d"}],
-		["Launch on the Moon", launch, {"body": "Moon"}]]
+		["Launch on the Moon", launch, {"body": "Moon"}],
+		["a sky with no such weather", launch, {"sky": {"kind": "frogs", "shift": 0.0}}], ["an hour past midnight", launch, {"sky": {"kind": "", "shift": 24.0}}],
+		["an hour that is no number", launch, {"sky": {"kind": "", "shift": NAN}}], ["a sky that is a list", launch, {"sky": []}],
+		["a sky with more to it", launch, {"sky": {"kind": "rain", "shift": 0.0, "moons": 2}}]]
 	for row: Array in bad:
 		var s: Dictionary = row[1].duplicate(true)
 		s.merge(row[2], true)
@@ -433,15 +589,254 @@ func turned_down() -> void:
 	var old := launch.duplicate(true)
 	old.version = 2
 	old.erase("ride")
+	for key in ["sky", "cars"]: old.erase(key)
 	old.merge({"place": "terrace", "at": [1.6, -3.1]}, true)
 	check("a save from before the train still loads", Expedition.error(old) == "" and Expedition.upgraded(old).ride == {} and Expedition.error(Expedition.upgraded(old)) == "", Expedition.error(old))
+
+# How far she is from where her car is, m.
+func from_car() -> float:
+	return (ex.campus._frame*ex.motion.pos).distance_to(ex.campus.cars.driven.at)
+
+# Keep to the right of the road for `seconds_`, as one who looks 14 m ahead would. The most it strayed, m.
+func along_road(seconds_: float, way: int, fast: float) -> float:
+	var car := ex.campus.cars.driven
+	var worst := 0.0
+	for i in roundi(seconds_/DT):
+		var s := Roads.held().nearest(Vector2(car.at.x, car.at.z))
+		var to := Roads.held().pose(s+way*(9.0+car.pace()*.55), 1.8*way).origin
+		var there: Vector3 = Basis(Vector3.UP, car.yaw).inverse()*(to-car.at)
+		var off := atan2(-there.x, -there.z)
+		press("foot_left", off > .02)
+		press("foot_right", off < -.02)
+		press("foot_forward", car.pace() < fast)
+		press("foot_back", car.pace() > fast+2.0)
+		await frames(1)
+		var now := Roads.held().near(Vector2(car.at.x, car.at.z))
+		worst = maxf(worst, absf(now.get("off", 99.0)-1.8*way))
+	for key in ["foot_left", "foot_right", "foot_forward", "foot_back"]: press(key, false)
+	return worst
+
+func halt() -> void:
+	for i in 1200:
+		press("foot_back", ex.campus.cars.driven.pace() > .4)
+		await frames(1)
+		if ex.campus.cars.driven.still(): break
+	press("foot_back", false)
+	await seconds(.4)
+
+# From Manufacturing's car park out onto the island road.
+func drives() -> void:
+	ex._build_around("make")
+	ex.campus.need("make")
+	ex.campus.need(Campus.LEGS+"make")
+	ex.campus.need(Campus.LEGS+"launch")
+	ex.campus.need(Campus.ROADS)
+	ex.campus.need(Campus.CARS)
+	ex._go_to("make")
+	ex.motion.move_to(ex.ground)
+	ex.motion.stand(Vector3(100, 0, 212), 0.0)
+	await frames(3)
+	var cars := ex.campus.cars
+	var mine: Array = cars.cars.values().filter(func(c): return c.id.begins_with("make:") and c.kind == "motor")
+	check("cars stand in the car park", mine.size() > 5, str(mine.size()))
+	for car: Motorcar in cars.cars.values(): check("%s stands level on its bay" % car.id, absf(car.pitch)+absf(car.roll) < .02 and Vector2(car.at.x, car.at.z).is_finite(), "%.3f, %.3f" % [car.pitch, car.roll])
+	var car: Motorcar = mine[1]
+	var into := Crescent.frame("make").affine_inverse()
+	var door: Vector3 = into*Motorpool.door(car)
+	ex.motion.stand(door+(into.basis*Basis(Vector3.UP, car.yaw))*Vector3(-1.2, 0, -.4), 0.0)
+	await frames(4)
+	check("she is offered the car she is beside", ex.near().get("id", "") == "wheel" and ex.near().car == car.id and ex.offer().say == "Drive the runabout", str(ex.near()))
+	# She cannot walk through it.
+	ex.motion.stand(door, 0.0)
+	await frames(2)
+	await go(into*car.at, false, .3)
+	check("it stops her", not Rect2(-.8, -1.8, 1.6, 3.6).has_point(at_car(car)), str(at_car(car)))
+	ex.motion.stand(door+(into.basis*Basis(Vector3.UP, car.yaw))*Vector3(-1.0, 0, -.2), 0.0)
+	await frames(2)
+	ex.stranded = false
+	tap("foot_use")
+	var widest := 0.0
+	for i in 20:
+		await seconds(.05)
+		if cars.rig(car.id) != null: widest = maxf(widest, cars.rig(car.id).door)
+	check("its door opens for her", widest > .7, "%.2f" % widest)
+	for i in 60:
+		if ex.at == Expedition.At.DRIVE: break
+		await seconds(.1)
+	await fade()
+	check("E puts her at the wheel", ex.at == Expedition.At.DRIVE and cars.driven == car and not ex.stranded, str(ex.at))
+	check("and it stays where it is", car.velocity.length() < .05, "%.2f m/s" % car.velocity.length())
+	var hands := ex.seat.palm.map(func(p): return ex.seat.frame*p)
+	var hub: Vector3 = into*car.pose()*Motorpool.Driver.SEATS.motor.wheel
+	check("her hands are on the wheel", hands.all(func(p): return p.distance_to(hub) > .10 and p.distance_to(hub) < .32), str(hands.map(func(p): return "%.2f" % p.distance_to(hub))))
+	tap("foot_view")
+	await frames(3)
+	check("V looks through her eyes", not ex.outside and main.pipe.model_cam.position.distance_to(into*car.pose()*Vector3(-.37, 1.22, .02)) < .25, str((into*car.pose()).affine_inverse()*main.pipe.model_cam.position))
+	tap("foot_view")
+	await frames(3)
+	check("and from behind the car again", ex.outside and main.pipe.model_cam.position.distance_to(into*car.at) > 3.0)
+	# Out of the bay, to the road.
+	press("foot_forward", true)
+	await seconds(1.2)
+	press("foot_forward", false)
+	check("W drives it off", car.pace() > 2.0 and from_car() < .1, "%.1f m/s, she is %.2f m from it" % [car.pace(), from_car()])
+	await halt()
+	check("S stops it", car.still())
+	tap("foot_wait")
+	await fade()
+	var on := Roads.held().near(Vector2(car.at.x, car.at.z))
+	check("T puts it on the road", absf(absf(on.off)-1.8) < .3 and absf(car.at.y-on.y) < .1, str(on))
+	var began := Time.get_ticks_usec()
+	var strayed: float = await along_road(30.0, 1, 19.0)
+	var cost := (Time.get_ticks_usec()-began)/1000.0/(30.0/DT)
+	check("the keys can hold it to its side of the road at 70", strayed < 1.9, "%.2f m off" % strayed)
+	print("     a driven frame takes %.2f ms here" % cost)
+	check("its wheels are on the road", absf(car.at.y-ex.campus.ground_at(car.at)) < .10, "%.2f m" % (car.at.y-ex.campus.ground_at(car.at)))
+	# The rest of the way out of the area is more of the same.
+	for i in 12:
+		if ex.place == Expedition.ROAD: break
+		var s := Roads.held().nearest(Vector2(car.at.x, car.at.z))+120.0
+		car.at = Roads.held().pose(s, 1.8).origin
+		car.yaw = Roads.held().pose(s).basis.get_euler().y
+		car.settle(ex.campus.ground_at)
+		await frames(2)
+	await along_road(12.0, 1, 24.0)
+	check("and stays with the car", from_car() < .1 and ex.place == Expedition.ROAD, "%.2f m, %s" % [from_car(), ex.place])
+
+func at_car(car: Motorcar) -> Vector2:
+	var p: Vector3 = (Transform3D(Basis(Vector3.UP, car.yaw), car.at).affine_inverse()*ex.campus._frame)*ex.motion.pos
+	return Vector2(p.x, p.z)
+
+# Out on the road: what is saved at the wheel, and beside it.
+func gets_out() -> void:
+	var car := ex.campus.cars.driven
+	var before := ex.capture()
+	check("at the wheel it can be saved", Expedition.error(before) == "" and before.seat == Expedition.WHEEL and before.cars.driving == car.id, Expedition.error(before))
+	var was := car.at
+	var pace := car.pace()
+	ex.restore(before)
+	await fade()
+	car = ex.campus.cars.driven
+	check("and is loaded where it was, going as it went", car != null and car.at.distance_to(was) < 30.0 and car.pace() > pace*.6 and ex.at == Expedition.At.DRIVE, "%.1f m" % car.at.distance_to(was))
+	tap("foot_use")
+	await frames(2)
+	check("she does not step out of a moving car", ex.at == Expedition.At.DRIVE and ex.fading == 0.0)
+	await halt()
+	tap("foot_use")
+	await fade()
+	check("she gets out beside it", ex.at == Expedition.At.FOOT and ex.campus.cars.driven == null and ex.place == Expedition.ROAD and at_car(car).length() < 2.2 and at_car(car).x < 0.0, str(at_car(car)))
+	await go(ex.motion.pos+Vector3(6, 0, 4), true, 1.0)
+	check("and can walk about out there", ex.motion.speed >= 0.0 and absf(ex.motion.pos.y-ex.ground.height(ex.motion.pos.x, ex.motion.pos.z)) < .05)
+	var out := ex.capture()
+	check("that is saved too", Expedition.error(out) == "" and out.place == Expedition.ROAD and out.cars.moved.size() == 1, Expedition.error(out))
+	ex.restore(out)
+	await fade()
+	print("     ", out.at, " ", ex.campus._frame*ex.motion.pos, " car ", ex.campus.cars.cars[car.id].at, " ", car.at)
+	check("and loaded", ex.place == Expedition.ROAD and (ex.campus._frame*ex.motion.pos).distance_to(Vector3(out.at[0], (ex.campus._frame*ex.motion.pos).y, out.at[1])) < .6 and ex.campus.cars.cars[car.id].at.distance_to(car.at) < .05)
+	var bad := out.duplicate(true)
+	bad.at = [0.0, -5000.0]
+	check("but not out at sea", Expedition.error(bad) != "")
+	bad = before.duplicate(true)
+	bad.cars.driving = "make:99"
+	check("nor at the wheel of a car that is not there", Expedition.error(bad) != "")
+	bad = before.duplicate(true)
+	bad.seat = ""
+	check("nor driven by nobody", Expedition.error(bad) != "")
+
+func buses() -> void:
+	ex._go_to("make")
+	ex.motion.move_to(ex.ground)
+	ex.motion.stand(Vector3(100, 0, 212), 0.0)
+	var found: Array = ex.campus.cars.cars.values().filter(func(c): return c.id.begins_with("make:") and c.kind == "coach")
+	check("a minibus stands at the stop", found.size() == 1)
+	if found.is_empty(): return
+	ex._take_wheel(found[0].id)
+	await frames(2)
+	var bus := ex.campus.cars.driven
+	check("she can drive that too", ex.offer().say == "Get out" and bus.kind == "coach")
+	press("foot_forward", true)
+	await seconds(5.0)
+	press("foot_forward", false)
+	check("it pulls away along the street", bus.pace() > 5.0 and bus.blow < 1.0, "%.1f m/s, blow %.1f" % [bus.pace(), bus.blow])
+	await halt()
+	ex._leave_wheel()
+	await frames(3)
+	check("and she gets out of it", ex.at == Expedition.At.FOOT and ex.place == "make")
+
+# What weather the clock brings by itself.
+func spells() -> void:
+	var first := range(0, 400).map(func(i): return Skies.due(i*Skies.SPELL+1.0))
+	check("an expedition begins in fair weather", first[0] == "fair")
+	check("and the clock alone says what follows", first == range(0, 400).map(func(i): return Skies.due((i+1)*Skies.SPELL-1.0)))
+	for kind in Skies.ROUND: check("%s comes by itself" % kind, kind in first)
+	check("it never snows by itself", "snow" not in first)
+
+# The hour and the weather, and what each does to the place.
+func skies() -> void:
+	var sky := ex.campus.skies
+	check("the day begins where the terrace was painted", sky.sun_way.angle_to(Campus.SUN) < .002 and absf(sky.hour()-Skies.START) < .02, "%.4f rad" % sky.sun_way.angle_to(Campus.SUN))
+	check("and with nothing asked", ex.capture().sky == {"kind": "", "shift": 0.0})
+	var heights := {}
+	for id: String in Skies.HOURS:
+		sky.ask("fair", id)
+		heights[id] = rad_to_deg(sky.high)
+		check("%s is when it says" % id, absf(sky.hour()-Skies.HOURS[id][1]) < .01, "%.2f h" % sky.hour())
+		check("%s has a light from above" % id, ex.campus.sun_way.y > -.1 and ex.campus.sun.light_energy >= 0.0 and is_finite(ex.campus.sun.light_energy))
+		check("%s is lit somehow" % id, ex.campus.sun.light_energy+ex.campus.env.ambient_light_energy > .5)
+	check("the sun climbs and goes", heights.dawn < heights.morning and heights.morning < heights.noon and heights.evening < heights.noon and heights.dusk < 6.0 and heights.night < -20.0, str(heights))
+	ex.motion.stand(ex.campus.ground.posts[0]*Vector3(1, 0, 1)+Vector3(1.2, 0, 0), 0.0)
+	await frames(3)
+	check("a lamp shines on her at night", sky.lamplight > .5 and sky._lamps.any(func(l): return l.visible and l.light_energy > .5), "%.2f" % sky.lamplight)
+	sky.ask("fair", "noon")
+	await frames(3)
+	check("and none does at noon", sky._lamps.all(func(l): return not l.visible) and sky.lamplight == 0.0)
+	for id: String in Skies.KINDS:
+		sky.ask(id, "noon")
+		await frames(2)
+		var kept: Dictionary = ex.capture().sky
+		check("%s is what is saved" % id, kept.kind == id and Skies.error(kept) == "" and ex.campus.screens.now.sky.kind == id, str(kept))
+		check("%s falls when it should" % id, sky._fall.visible == (id in ["rain", "storm", "snow"]) and sky._splash.visible == (id in ["rain", "storm"]))
+	sky.ask("rain", "noon")
+	check("rain wets the ground at once when it is asked for", sky.wet == 1.0 and sky.puddles > .7)
+	sky.asked = "clear"
+	for i in 400: sky.advance(1.0, ex.motion.pos, ex.motion.pos)
+	check("it dries by itself", sky.wet < .2 and sky.puddles < .2 and sky.now.rain < .01, "wet %.2f, puddles %.2f" % [sky.wet, sky.puddles])
+	sky.asked = "storm"
+	var struck := 0
+	var most := 0.0
+	for i in 3600:
+		sky.advance(DT*4.0, ex.motion.pos, ex.motion.pos)
+		if sky.flash == 1.0: struck += 1
+		most = maxf(most, sky.wind.length())
+	check("a storm comes on, with lightning and gusts", struck > 1 and most > 18.0 and most < 40.0 and sky.wet == 1.0, "%d strokes, %.0f m/s" % [struck, most])
+	# Over the ground, over the station's floor and under its roof.
+	var map: Array = ex.campus._covers.terrace
+	var image: Image = (map[0] as ImageTexture).get_image()
+	var over := func(x: float, z: float) -> float:
+		return image.get_pixel(int((x-map[1].x)*2.0), int((z-map[1].y)*2.0)).r
+	check("the terrace is open to the sky", over.call(1.6, -3.1) < -1000.0)
+	check("the station keeps the rain off", over.call(DOCK.x-8.0, DOCK.z) > Crescent.LEVEL+3.0, "%.1f m" % over.call(DOCK.x-8.0, DOCK.z))
+	check("and so does the train", over.call(DOCK.x, DOCK.z) > Crescent.LEVEL+2.0, "%.1f m" % over.call(DOCK.x, DOCK.z))
+
+# Saved in the rain at night, and loaded in the rain at night.
+func drawn_again() -> void:
+	ex.campus.skies.ask("rain", "night")
+	await frames(4)
+	var before := ex.capture()
+	ex.campus.skies.ask("clear", "noon")
+	ex.restore(before)
+	for i in 30: await frames(1)
+	var after := ex.capture()
+	check("the sky is loaded as it was saved", after.sky == before.sky and ex.campus.skies.wet == 1.0 and ex.campus.skies.dark == 1.0, "%s, then %s" % [before.sky, after.sky])
+	ex.campus.skies.ask("", "natural")
+	check("and it can be left to itself again", ex.capture().sky == {"kind": "", "shift": 0.0})
 
 # Run at everything from many places for a while each: she never ends inside a wall.
 func everywhere() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 7
 	var walls := 0
-	for row: Array in [["terrace", Rect2(-44, 17, 200, 245), 40], ["launch", Rect2(60, 148, 96, 114), 60], ["train", Rect2(152, 199, 4, 26), 24], ["pad-a", Rect2(-34, -96, 68, 56), 16]]:
+	for row: Array in [["terrace", Rect2(-44, 17, 200, 245), 40], ["launch", Rect2(30, 62, 126, 200), 160], ["train", Rect2(152, 199, 4, 26), 24], ["make", Rect2(-300, 60, 420, 290), 50], ["trade", Rect2(-160, 60, 290, 270), 50], ["research", Rect2(-40, 96, 160, 230), 50], ["summit", Rect2(-112, 170, 90, 96), 20], ["pad-a", Rect2(-34, -96, 68, 56), 16]]:
 		var ground := Expedition._make(row[0])
 		var area: Rect2 = row[1]
 		var bad := ""
@@ -461,18 +856,30 @@ func everywhere() -> void:
 			if m.speed < 1.0: stopped += 1
 		check("%d runs into what stands at %s never put her through it" % [runs, row[0]], bad == "", bad)
 		walls += stopped
-	check("and many were stopped by something", walls > 25, "%d of 140" % walls)
+	check("and many were stopped by something", walls > 30, str(walls))
 
 # Every finish and model a place names is there, and each model fills the boxes that stop her.
 func made_of() -> void:
 	var table := Finishes.table()
+	table.merge(MotorFinishes.OWN)
 	var lost := []
-	for path in Finishes.files():
-		if not ResourceLoader.exists(path): lost.append(path)
+	for area: String in [""]+Finishes.AREAS:
+		table.merge(Finishes.table(area))
+		for path in Finishes.files(area):
+			if not ResourceLoader.exists(path): lost.append(path)
+	for area in Finishes.AREAS:
+		ex.campus.raise(area, Expedition._make(area))
+		ex.campus.need(area)
 	check("every file of the campus's looks is there", lost.is_empty(), str(lost))
+	var there := Crescent.frame("launch")
+	var sunk := []
+	for x in range(-355, 55, 10):
+		var off: float = ex.campus.ground_at(there*Vector3(x, 0, 184))-there.origin.y-Crescent.LEVEL
+		if absf(off) > .02: sunk.append("%d m: %.2f" % [x, off])
+	check("wheels find the pads' road where it is drawn, end to end", sunk.is_empty() and ex.campus.fields.has("launch"), str(sunk))
 	var twice := []
 	var known := Finishes.SHARED.keys()
-	for area: Dictionary in Finishes.areas():
+	for area: Dictionary in Finishes.sets()+Finishes.AREAS.map(Finishes.table)+[MotorFinishes.OWN]:
 		for id: String in area:
 			if known.has(id): twice.append(id)
 			known.append(id)
@@ -485,14 +892,15 @@ func made_of() -> void:
 			tris += mesh.surface_get_array_index_len(i)/3
 			var mat := mesh.surface_get_material(i)
 			if mat == null or not table.has(mat.resource_name): lost.append(id)
-		if tris > 12000: heavy.append("%s %d" % [id, tris])
+		# A cabin is drawn only for the car she is at, and from inside it.
+		if tris > (40000 if id.ends_with("_cabin") else 12000): heavy.append("%s %d" % [id, tris])
 	check("and every surface of every model is a finish", lost.is_empty(), str(lost))
 	check("no model is over its triangles", heavy.is_empty(), str(heavy))
 	var strange := {}
 	var bare := {}
 	var ghost := {}
 	var count := 0
-	for place: String in ["terrace", "launch", "train", "pad-a", "pad-b", "pad-c"]:
+	for place: String in Expedition.PLACES:
 		var ground := Expedition._make(place)
 		for b in ground.blocks:
 			if b.mat != "" and not table.has(b.mat): strange[b.mat] = place

@@ -4,6 +4,7 @@ render_mode cull_disabled, world_vertex_coords, alpha_to_coverage;
 // the green_far tile. Instance custom data: which of the sixteen pictures, and how near (m) the model takes over.
 uniform sampler2D skin : filter_linear_mipmap, repeat_disable;
 uniform sampler2D weave : filter_linear_mipmap, repeat_disable;
+global uniform vec4 crescent_rain;
 varying vec3 east;
 varying vec3 upward;
 varying vec3 hither;
@@ -38,6 +39,7 @@ void fragment(){
 	vec3 k = textureLod(weave,u,lod).rgb;
 	vec2 n = k.rg*2.-1.;
 	ALBEDO = COLOR.rgb*c.rgb*2.;
+	ALBEDO = mix(ALBEDO*(1.-.22*crescent_rain.x),vec3(.70,.74,.80),crescent_rain.w*(.35+.4*k.b));
 	NORMAL = normalize(east*n.x+upward*n.y+hither*sqrt(max(1.-dot(n,n),.04)));
 	ROUGHNESS = .8;
 	// With any at all, the low sun behind it whitens every edge.

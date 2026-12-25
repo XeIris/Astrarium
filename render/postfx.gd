@@ -13,6 +13,8 @@ var exposure := 1.0
 var flight_exposure := 1.0
 var threshold := 1.0
 var knee := 0.7
+## The most the bloom takes from one pixel, or 0 for all of it.
+var cap := 0.0
 var radius := 1.0
 var vignette := 0.35
 var grain := 0.02
@@ -188,7 +190,7 @@ func render_rt(inputs: Dictionary) -> void:
 
 	# 2. bright pass into mip 0 (half resolution)
 	RDU.dispatch(k_bright, [RDU.u_sampled(0, _sampler, src), RDU.u_image(1, _down[0])],
-		_dsz[0].x, _dsz[0].y, RDU.pack([1.0 / _rw, 1.0 / _rh, threshold, knee]))
+		_dsz[0].x, _dsz[0].y, RDU.pack([1.0 / _rw, 1.0 / _rh, threshold, knee, cap, 0.0, 0.0, 0.0]))
 
 	# 3. progressive downsample
 	for i in range(1, MIPS):

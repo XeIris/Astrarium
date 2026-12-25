@@ -1,5 +1,5 @@
 shader_type spatial;
-// What a screen in the Launch area shows, drawn from its middle in the model's own metres. `kind`
+// What an instrument's own small screen shows, moving, drawn from its middle in the model's own metres. `kind`
 // below 0 lets each instance pick one of the first five, so a row of consoles is not one picture.
 uniform vec2 size = vec2(.528,.298);
 uniform int kind = -1;

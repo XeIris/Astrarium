@@ -291,24 +291,25 @@ aging and a life simulation are outside the initial plan.
 ## The campus
 
 Agreed on 24 December 2026: five separate areas, far apart, joined by a maglev,
-on **the Crescent**, one island round a bay with a launch island across it.
-[Academic's grounds, Launch and the train between them](#what-is-built) are in the
-game. What the other three areas hold is a first draft to correct.
+on **the Crescent**, one island round a bay with a launch island across it. All five
+are [in the game](#what-is-built), with the observatory above them.
 
 Positions are kilometres east and north of Pad A.
 
-| Area | Station | What she does there | Build first | Later |
-| --- | --- | --- | --- | --- |
-| Academic | −1.2 E, 6.1 N | Set out, take a lesson | Station, quad, lecture hall and planetarium, beside the terrace and small dome | Library and atlas, her room |
-| Launch | −2.2 E, −1.5 N | Suit up, plan the route, go | Station, suit-up building, launch control, forecourt, crew van | Rocket garden |
-| Manufacturing | −6.2 E, −1.9 N | Choose a craft and what it carries | Station, assembly hall, payload hall, yard | Hangar, machine shop |
-| Research | −8.2 E, 10.2 N | Compare readings with the prediction | Station, field lab, cable car, pine court | Instrument shop, ground station |
-| Trade & Recreation | −15.6 E, −5.0 N | Arrive, unwind, show what came home | Station, exhibition hall, harbour walk | Market hall, beach, ferry pier |
+| Area | Station | To the next | What is there |
+| --- | --- | --- | --- |
+| Academic | −1.2 E, 6.1 N | 7.9 km, 2:27 | The terrace and planning room, the green, library, lecture hall, planetarium, her own room |
+| Launch | −2.2 E, −1.5 N | 4.3 km, 1:53 | Suit-up building, launch control, forecourt, rocket garden, three pads |
+| Manufacturing | −6.2 E, −1.9 N | 11.1 km, 3:06 | Assembly hall, payload hall, machine shop, canteen, hangar, yard, runway |
+| Trade & Recreation | −15.6 E, −4.8 N | 18.5 km, 3:52 | Square, market, exhibition hall, café, harbour, lighthouse, beach |
+| Research | −7.7 E, 10.3 N | 9.9 km, 3:05 | Field lab, instrument shop, ground station, pine court, cable car |
+| The observatory | −12.3 E, 10.4 N, 1,800 m up | | The dome and its telescope, a refuge with a stove, a lookout, by cable car from Research |
 
-The loop runs in the order Academic, Research, Trade, Manufacturing, Launch and
-back across the bay. At 1.5 m/s², 505 km/h and the curve limits of a real maglev
-the first four legs would take 2:31, 3:37, 3:06 and 1:44. The last, as built, is
-7.9 km in 2:27.
+The loop runs in that order and back to Academic, at 1.5 m/s², up to 505 km/h and the
+curve limits of a real maglev.
+
+These are places for people: every room has somewhere to sit, a view, a way to find
+one's way, and something that shows it was in use this morning.
 
 Rules any change should keep:
 
@@ -318,7 +319,9 @@ Rules any change should keep:
 - The terrace is 5.5 km or more from the nearest pad, and the near tower does
   not hide one.
 - The observatory is 15 km or more from Trade, the brightest area.
-- Everything built first is within three minutes' walk of its station.
+- Everything is within some three minutes' walk of its station.
+- Manufacturing lies on the bay side of the track, where the assembly hall's doors open
+  on the rocket road.
 - Rockets reach the pad on their own slow road. The maglev climbs 4% at most, so
   a cable car goes to the summit.
 
@@ -329,12 +332,17 @@ Saturn V on Pad A, 6.1 km away, stands about 1° tall in her view.
 ### What is built
 
 The planning room has a back door. Behind it a green with an armillary sphere runs
-260 m to the Academic station, where a train always waits.
+260 m to the Academic station, where a train always waits. From there it goes to any of
+the other four.
 
 | Where | Key | Effect |
 | --- | --- | --- |
-| In the docked car | E / T | Leave for the other station, or go straight there |
+| In the docked car | V, then E or T | Pick another stop. Leave for it, or go straight there |
 | Under way | E, V, T | Sit by the window, look from outside, skip the rest |
+| Research: the cable car | E, V, T | Up to the observatory or down, as in the train |
+| A bench, a chair, a picnic table | E | Sit down, and get up |
+| A car or a minibus | E | [Get in and drive](#cars) |
+| Anywhere outside | N | Choose [the hour and the weather](#the-hour-and-the-weather) |
 | Launch: suit-up | E | Pressure suit and helmet on, or off |
 | Launch: control | E, then V | The camera at each pad in turn |
 | Launch: the van | V, E | Choose a pad, ride out to it. **E** beside the van there rides back |
@@ -344,12 +352,23 @@ The planning room has a back door. Behind it a green with an armillary sphere ru
 | The map, the coast, the pads and the line | [crescent.gd](../sim/expedition/crescent.gd) |
 | What any place she can walk in has: blocks, doors, floors, spots | [precinct.gd](../sim/expedition/precinct.gd) |
 | The Launch area, and a pad's deck | [launch_park.gd](../sim/expedition/launch_park.gd), [pad_deck.gd](../sim/expedition/pad_deck.gd) |
-| The car, and one ride in it | [carriage.gd](../sim/expedition/carriage.gd), [trip.gd](../sim/expedition/trip.gd) |
+| Any other area: its station, its street, its ground, and its long halls | [district.gd](../sim/expedition/district.gd), [shed.gd](../sim/expedition/shed.gd), [hall.gd](../sim/expedition/hall.gd) |
+| Academic's halls | [academy.gd](../sim/expedition/academy.gd), `academy_dress`, `academy_shows` |
+| Manufacturing | [works_park.gd](../sim/expedition/works_park.gd), `works_dress`, `works_boards` |
+| Trade & Recreation | [harbour_park.gd](../sim/expedition/harbour_park.gd), `harbour_dress`, `harbour_boards` |
+| Research and the observatory | [research_park.gd](../sim/expedition/research_park.gd), [summit_park.gd](../sim/expedition/summit_park.gd), `research_dress`, `research_sky` |
+| The train's car, the cable car, and one ride in either | [carriage.gd](../sim/expedition/carriage.gd), [gondola.gd](../sim/expedition/gondola.gd), [trip.gd](../sim/expedition/trip.gd) |
+| Every clock, board and display | [screens.gd](../sim/expedition/screens.gd), [sheet.gd](../sim/expedition/sheet.gd) |
 | Sea, coast, summit and guideway, seen from everywhere | [island.gd](../sim/expedition/island.gd) |
 
 - Each place has its own metres, and `Crescent.frame` puts them on the map. Both
   stations put the docked car at the same metres, and so does the car under way.
   Changing place swaps the floor under her and moves the island, never her.
+- A screen is a `Sheet`, drawn again only when what it tells has changed and only while she is
+  near. What it says is worked out from what is true: the train that is due, the wind and the hour, the stage
+  that is lifted that day, where the dish points. An area's own shows are its `tell` and `paint`.
+- What she can sit on is a row in `Expedition.SITS`. She gets up where she can stand, or where she
+  sat down from.
 - A ride is where it goes and how long ago its doors began to shut. The line gives
   the rest, so a save on the train holds nothing else.
 - The pads are the complexes and rockets flights use: a Saturn V, a Falcon 9 and a
@@ -401,11 +420,60 @@ oak desk and an oak floor are one material.
 steady to some 0.03 ms, by drawing without presenting: macOS holds a presented window
 to the display's rate whatever vsync says.
 
-Not built yet: the station's clock and departure board are printed, and always say the
-same. The van and the suit change are fades. The rockets on the pads cannot
-be boarded, which is [the first trip](#implementation-order-and-acceptance-tests).
-The lecture hall, the path to the small dome and the people are missing. The assembly
-hall across the bay is an outline, and the island's other three areas are bare country.
+Not built yet: the van to the pads and the suit change are fades. The rockets on the pads cannot
+be boarded, which is [the first trip](#implementation-order-and-acceptance-tests). Nobody else is
+on the island. The swings, the boats and the shops' goods are to look at. Research's
+wall for a light sensor's record waits for stage 3, which brings one home.
+
+### The hour and the weather
+
+**N** opens a panel of hours and weathers. Left alone it is dawn when an expedition begins, the day
+goes on from there at its own rate, and a new spell comes every twenty minutes, which the clock alone
+decides (`Skies.due`). Fair weather comes first.
+
+| Part | Where |
+| --- | --- |
+| The hours, the weathers and all that follows from them | [skies.gd](../sim/expedition/skies.gd) |
+| The sky's colours by day, dusk and night, and under cloud | [dawn.gdshaderinc](../shaders/expedition/dawn.gdshaderinc) |
+| What rain, puddles and snow do to a surface | `soak()` in [rain.gdshaderinc](../shaders/expedition/rain.gdshaderinc) |
+| How plants and cloth move | `lean()` in [wind.gdshaderinc](../shaders/expedition/wind.gdshaderinc) |
+
+- A finish needs nothing of its own to get wet: its shader calls `soak()`. Water gathers where the
+  surface's slow pattern is low and the ground is level, joints first.
+- What keeps the rain off is a map of roofs, half a metre to a texel, made from the blocks over head
+  height, the rooms and `Precinct.shelters`. A roof that is only a model has to be put in `shelters`,
+  or it rains through it.
+- At dawn in fair weather nothing is added to any shader's result, so the place looks as it was painted.
+- The nearest seven lamp posts (`Precinct.posts`) give light after dark. The rest only glow.
+- After dark half the ambient light is a colour of its own, since the engine scales no light that it
+  takes from the sky. The bloom takes at most `Expedition.GLINT` from a pixel: a lamp mirrored in wet
+  stone is brighter than the picture's format can hold, and spread as a white disc or a black square.
+- The sun is not an ephemeris. It turns about the pole of the island's latitude, from where it stood
+  when the terrace was painted.
+
+### Cars
+
+The car parks have a small electric car in most bays, and a minibus waits at each stop. **E** at the
+driver's door gets in, and out again once it stands still. W, A, S and D drive, C is the handbrake, V
+changes the view, and T puts it back on the road.
+
+| Part | Where |
+| --- | --- |
+| How they drive | [motorcar.gd](../sim/expedition/motorcar.gd) |
+| Which stand where, what stops them, what they are saved as | [motorpool.gd](../sim/expedition/motorpool.gd) |
+| The open country she can get out into | [wayside.gd](../sim/expedition/wayside.gd) |
+| Her at the wheel, and how one is drawn | [driver.gd](../sim/expedition/driver.gd), [motor_rig.gd](../sim/expedition/motor_rig.gd) |
+
+- The body stands on four springs, so braking loads the front tyres and a bend the outer ones. Each
+  tyre has its load times its grip to spend on driving, braking and cornering together. Wet, grass and
+  snow take grip away.
+- A key asks for no more lock than the tyres can use at that speed. The handbrake locks the rear
+  wheels, which is how to slide it.
+- It is stopped by what stops her (`Precinct.shove`), and by trunks, the line's piers, bridge
+  parapets, other cars and the sea. Nothing may be driven onto the track.
+- She is in an area while the car is on that area's ground, and in open country between them, whose
+  metres are begun again every 600 m. The next area is made when the car is nearer to it than to the last.
+- A save holds only the cars that have been moved.
 
 ## Stage 1: the lead and the walk
 

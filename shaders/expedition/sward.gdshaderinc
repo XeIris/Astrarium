@@ -7,14 +7,21 @@ uniform sampler2D weave : filter_linear_mipmap_anisotropic, repeat_enable;
 // From, to; and half as wide as each. None when the widths are 0.
 uniform vec4 walks[3];
 uniform vec3 halves = vec3(0.);
+// Floors laid on it: their corners, and how many there are.
+uniform vec4 laid[10];
+uniform int floors = 0;
 
-// How far outside the walks, m; negative on one.
+// How far outside the walks and floors, m; negative on one.
 float beside(vec2 q){
 	float best = 99.;
 	for(int i = 0; i<3; i++){
 		if(halves[i]<=0.) continue;
 		vec2 a = walks[i].xy, b = walks[i].zw-a;
 		best = min(best,distance(q,a+b*clamp(dot(q-a,b)/dot(b,b),0.,1.))-halves[i]);
+	}
+	for(int i = 0; i<floors; i++){
+		vec2 d = max(laid[i].xy-q,q-laid[i].zw);
+		best = min(best,length(max(d,vec2(0.)))+min(max(d.x,d.y),0.));
 	}
 	return best;
 }

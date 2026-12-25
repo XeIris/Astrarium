@@ -2,6 +2,7 @@ shader_type spatial;
 // A finish laid as slabs or boards in the place's own metres, so that one block's joints meet
 // the next one's. `slab` is a slab's width and length; its grain runs along the longer.
 #include "finish.gdshaderinc"
+#include "rain.gdshaderinc"
 uniform vec2 slab = vec2(1.2,1.2);
 uniform float joint = .006;
 // How far each course is set over from the last, in slabs.
@@ -64,7 +65,12 @@ void fragment(){
 		albedo = mix(albedo,vec3(.72,.22,.04)*(.9+.3*slow),line_*along*left*(1.-cut));
 	}
 	float worn = corner_()*bare.a;
-	ALBEDO = mix(albedo,bare.rgb,worn);
+	albedo = mix(albedo,bare.rgb,worn);
+	if(crescent_rain.x+crescent_rain.w>.001){
+		vec3 w = (INV_VIEW_MATRIX*vec4(VERTEX,1.)).xyz;
+		soak(w,normalize((INV_VIEW_MATRIX*vec4(NORMAL,0.)).xyz),.5+2.4*slow+.10*(mine-.5)-.14*cut,smoothstep(.25,.80,gloss)*(1.-metal),VIEW_MATRIX,albedo,rough,normal);
+	}
+	ALBEDO = albedo;
 	ROUGHNESS = clamp(rough,.03,1.);
 	METALLIC = metal;
 	SPECULAR = spec;

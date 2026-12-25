@@ -10,6 +10,8 @@ uniform vec3 through : source_color = vec3(.45,.55,.12);
 uniform float sway = .02;
 // A card seen from its edge is a streak, so it goes before it gets there: at this much of facing.
 uniform float edge_on = .34;
+#include "rain.gdshaderinc"
+#include "wind.gdshaderinc"
 varying vec3 lot;
 
 void vertex(){
@@ -17,7 +19,8 @@ void vertex(){
 	vec3 root = MODEL_MATRIX[3].xyz;
 	float t = TIME*1.1+COLOR.g*6.;
 	// The tip of a card moves, its foot is on the branch.
-	VERTEX += vec3(sin(t+root.x),.5*sin(t*1.7),cos(t*.9+root.z))*sway*(1.+UV.x);
+	VERTEX += vec3(sin(t+root.x),.5*sin(t*1.7),cos(t*.9+root.z))*sway*(1.+UV.x)*min(crescent_air.w,5.);
+	VERTEX += inverse(mat3(MODEL_MATRIX))*lean(root,max((MODEL_MATRIX*vec4(VERTEX,1.)).y-root.y,0.));
 }
 
 void fragment(){
@@ -35,7 +38,9 @@ void fragment(){
 	// Both faces are lit as the crown is there; the engine has turned the back one round.
 	vec3 crown = FRONT_FACING ? NORMAL : -NORMAL;
 	NORMAL = normalize(crown+(TANGENT*(k.r*2.-1.)-BINORMAL*(k.g*2.-1.))*.8);
-	ROUGHNESS = .62;
+	ROUGHNESS = mix(.62,.34,crescent_rain.x);
+	ALBEDO *= 1.-.22*crescent_rain.x;
+	ALBEDO = mix(ALBEDO,vec3(.78,.81,.86),crescent_rain.w*smoothstep(.15,.75,(INV_VIEW_MATRIX*vec4(crown,0.)).y)*open*.85);
 	// More, and the low sun behind a crown whitens its edge.
 	SPECULAR = .10*open;
 	BACKLIGHT = through*k.b*open;

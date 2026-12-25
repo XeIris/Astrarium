@@ -2,8 +2,8 @@ class_name Carriage
 extends Node3D
 
 # The maglev: three cars round a guideway, the middle one walkable. Metres from the middle
-# of its floor, -z toward Launch, its doors on the -x side, which is the platform's at both
-# stations. lay() puts the same walls and seats into whatever place she is walking in; what
+# of its floor, -z the way the line runs, its doors on the -x side, which is the platform's at every
+# station. lay() puts the same walls and seats into whatever place she is walking in; what
 # is drawn is model_sources/campus/train_props.py's, in the same metres.
 
 const Plot := preload("res://sim/expedition/plot.gd")
@@ -15,7 +15,7 @@ const WIDE := .8
 const HIGH := 2.12
 const WALL := 1.56
 const ROWS := [2.2,3.3,4.4,8.7,9.8,10.9]
-## The window seats, facing the way of travel: toward Launch, and back.
+## The window seats, facing the way of travel: along the line, and back.
 const SEAT := Vector3(-1.27,0.,2.2)
 ## Poles stand against the seats either side of the doors, inside what stops her there: x, z.
 const POLES := [Vector2(.585,4.775),Vector2(.585,8.47)]
@@ -80,7 +80,6 @@ var _gear: Array[Node3D] = []
 var _shades: Array[Node3D] = []
 var _sides: Array[Label3D] = []
 var _docked := true
-var _was := 0.
 
 ## The middle car's blocks. `p` faces the platform: its w is the car's -x and its u the car's z.
 static func lay(p: Plot) -> void:
@@ -150,8 +149,7 @@ func _init(finish_: Callable) -> void:
 		# Behind the glass left of each door, which leans in at this height.
 		_sides.append(_board(outside,Transform3D(Basis(Vector3.UP,-PI*.5)*Basis(Vector3.RIGHT,-SIDE.z),Vector3(-SIDE.x-.004,SIDE.y,side*DOOR-1.2))))
 	for board in _sides: board.pixel_size = .0011
-	# Until the first ride names a stop: the line's two ends, true at either.
-	say(" – ".join(Expedition.Trip.NAMES.values()))
+	say("Crescent line")
 
 func _board(into: Node3D, at: Transform3D) -> Label3D:
 	var board := Label3D.new()
@@ -250,15 +248,19 @@ func say(text: String) -> void:
 	for board in boards: board.text = text
 	for board in _sides: board.text = text.get_slice("   ",0)
 
-## Put the end cars on the line for a middle car this far along it.
-func trail_to(s: float) -> void:
-	var at := Expedition.Trip.trail(s)
+## Put the end cars where they are on a ride, or in line at a platform when there is none.
+func follow(trip: Expedition.Trip) -> void:
+	var s: float = 0. if trip==null else trip.along()
+	var line: Crescent.Line = Crescent.leg(home) if trip==null else trip.line()
+	var at := Expedition.Trip.trail(line,s)
 	for i in 2: ends[i].transform = at[i]
-	if absf(s-_was)>.01: _lead(signf(_was-s))
+	if trip!=null: _lead(-1. if trip.ahead() else 1.)
 	# A platform hides what runs below its edge.
-	_docked = s<=0. or s>=Crescent.line().length
+	_docked = trip==null or s<=0. or s>=line.length
 	for node in _gear: node.visible = not _docked
-	_was = s
+
+## The station it stands at.
+var home := "terrace"
 
 # White lamps ahead and red behind. `way` is -1 toward Launch.
 func _lead(way: float) -> void:

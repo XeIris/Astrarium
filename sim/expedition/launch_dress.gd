@@ -14,17 +14,20 @@ const ROUND := Rect2(-370.,-268.,960.,960.)
 static func height(p: Vector2, noise: FastNoiseLite) -> float:
 	var g := Rect2(58.,144.,101.,122.)
 	var out := p.distance_to(p.clamp(g.position,g.end))
+	for r in LaunchYard.HARD: out = minf(out,p.distance_to(p.clamp(r.position,r.end)))
 	var y := lerpf(LEVEL-.016,Crescent.COUNTRY,smoothstep(3.,46.,out))
 	y += 2.4*maxf(0.,noise.get_noise_2d(p.x*1.1+400.,p.y*1.1))*smoothstep(40.,130.,out)*smoothstep(8.,40.,_track(p))*smoothstep(12.,40.,absf(p.y-LaunchPark.VAN.z))
 	var gap := _track(p)
 	if gap<8.: y = minf(y,lerpf(-1.35,y,smoothstep(3.6,8.,gap)))
+	# Just under the island road and its verges.
+	if p.y<LaunchPark.VAN.z-3.4: y = minf(y,lerpf(LEVEL-.075,y,smoothstep(4.5,6.5,absf(p.x-Crescent.ROAD_FROM.x))))
 	var rim := minf(minf(p.x-ROUND.position.x,ROUND.end.x-p.x),minf(p.y-ROUND.position.y,ROUND.end.y-p.y))
 	return y-.7*(1.-smoothstep(0.,60.,rim))
 
 # From the guideway's middle, in this area's metres.
 static func _track(p: Vector2) -> float:
 	if p.y<=Crescent.DOCK.z: return absf(p.x-Crescent.DOCK.x)
-	var line := Crescent.line()
+	var line := Crescent.leg("terrace")
 	var into := Crescent.frame("launch").affine_inverse()
 	var s := line.length-(p.y-Crescent.DOCK.z)
 	for k in 2:
@@ -39,7 +42,8 @@ static func ground(campus: Campus, node: Node3D) -> void:
 		# Clear of the way to the pads, which is what the forecourt looks at.
 		var g := Rect2(50.,130.,120.,140.)
 		var bare := p.x<60. and p.y>40. or p.y>262. and p.x<230.
-		return not g.has_point(p) and _track(p)>14. and not bare and p.distance_to(p.clamp(g.position,g.end))>14.,520)
+		if LaunchYard.HARD.any(func(r: Rect2) -> bool: return r.grow(12.).has_point(p)): return false
+		return not g.has_point(p) and _track(p)>14. and not bare and p.distance_to(p.clamp(g.position,g.end))>14.,520,Rect2i(),campus.parks.launch)
 
 static func dress(campus: Campus, on: LaunchPark, node: Node3D) -> void:
 	var out := Masonry.new()
@@ -54,8 +58,10 @@ static func dress(campus: Campus, on: LaunchPark, node: Node3D) -> void:
 			# So wide a light would be mirrored in the floor as one bright sheet.
 			light.light_specular = .2
 	_suits(on,out)
-	_control(campus,on,node,out)
+	_glass(campus,on,node)
+	_control(on,out)
 	for bed: Rect2 in LaunchPark.BEDS: _bed(out,bed)
+	LaunchYard.dress(on,node,out)
 	_rose(campus,node,out)
 	var from := node.get_child_count()
 	out.build(node,campus._finish)
@@ -135,7 +141,8 @@ static func _bay(out: Masonry) -> void:
 		var y := LEVEL+.0065
 		out.batch("court_line").quad(Vector3(x,y,bay.z+3.3),Vector3(x+.14,y,bay.z+3.3),Vector3(x+1.29,y,bay.z+1.75),Vector3(x+1.15,y,bay.z+1.75),Vector3.UP)
 	# Edge lines and dashes down the road.
-	for z: float in [bay.z-3.15,bay.z+3.03]: _strip(out,Vector2(-160.,c.position.x-1.),Vector2(z,z+.12),-.0025,"court_line")
+	_strip(out,Vector2(-160.,c.position.x-1.),Vector2(bay.z+3.03,bay.z+3.15),-.0025,"court_line")
+	for x: Vector2 in [Vector2(-160.,16.3),Vector2(33.7,38.2),Vector2(47.8,c.position.x-1.)]: _strip(out,x,Vector2(bay.z-3.15,bay.z-3.03),-.0025,"court_line")
 	for i in 14: _strip(out,Vector2(c.position.x-6.-9.*i,c.position.x-3.-9.*i),Vector2(bay.z-.06,bay.z+.06),-.0025,"court_line")
 	# Where tyres and a sump have been.
 	for z: float in [bay.z-.92,bay.z+.80]: _strip(out,Vector2(x0-3.,x1-.4),Vector2(z-.13,z+.13),.0055,"pad_tyre")
@@ -166,8 +173,18 @@ static func _suits(on: LaunchPark, out: Masonry) -> void:
 		out.tube(PackedVector3Array([p.at(u,2.89,8.9),p.at(u,2.72,8.82),p.at(u,1.95,8.80)]),.016,"suit_hose",8)
 		out.rod(p.at(u,1.95,8.80),p.at(u,1.84,8.80),.024,"suit_ring",.020,12)
 
-# Inside launch control: acoustic cloth and oak on the walls, and what the wall of displays shows.
-static func _control(campus: Campus, on: LaunchPark, node: Node3D, out: Masonry) -> void:
+const Glass := preload("res://sim/expedition/looking_glass.gd")
+
+# The mirror she dresses at.
+static func _glass(campus: Campus, on: LaunchPark, node: Node3D) -> void:
+	for row in on.props:
+		if row.id!="suit_mirror": continue
+		var glass := Glass.new(Vector2(1.284,2.124),(campus._finish("suit_silver") as ShaderMaterial).shader)
+		glass.transform = row.at.translated_local(Vector3(0.,1.17,-.0035))
+		node.add_child(glass)
+
+# Inside launch control: acoustic cloth and oak on the walls.
+static func _control(on: LaunchPark, out: Masonry) -> void:
 	var p := on.control
 	var high := LaunchPark.HIGH+.6
 	var y := high-LaunchPark.Hall.DROP
@@ -183,17 +200,8 @@ static func _control(campus: Campus, on: LaunchPark, node: Node3D, out: Masonry)
 			_lay(out,p,Vector2(u-.034,u+.034),Vector2(.11,y),Vector2(18.745,18.79),"court_oak",.003)
 	# Over the way to the rooms behind.
 	_lay(out,p,Vector2(6.38,7.62),Vector2(2.17,y),Vector2(18.775,18.8),"ctrl_fabric",.002)
-	# The three displays: the counts, the planets as the planning table has them, and the way up.
+	# The seams between the panels that each display is made of.
 	for i in 3:
-		var screen := MeshInstance3D.new()
-		var quad := QuadMesh.new()
-		quad.size = Vector2(5.2,2.28)
-		screen.mesh = quad
-		screen.transform = p.frame()*Transform3D(Basis(Vector3.UP,PI),Vector3(-9.6+5.5*i,2.24,18.606))
-		screen.material_override = [campus._finish("ctrl_track"),campus.table,campus._finish("ctrl_board")][i]
-		screen.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		node.add_child(screen)
-		# The seams between the panels it is made of.
 		var c := -9.6+5.5*i
 		for k: float in [-.8667,.8667]: _lay(out,p,Vector2(c+k-.0015,c+k+.0015),Vector2(1.10,3.38),Vector2(18.6040,18.6055),"court_gasket",0.)
 		_lay(out,p,Vector2(c-2.6,c+2.6),Vector2(2.2385,2.2415),Vector2(18.6040,18.6055),"court_gasket",0.)
@@ -302,6 +310,42 @@ static func _rose(campus: Campus, node: Node3D, out: Masonry) -> void:
 			text.shaded = true
 			node.add_child(text)
 
+## The flights' materials on a pad, by their names, and the campus's finishes that stand in for them here.
+const PADWORK := {"concrete": "site_concrete", "darkcon": "site_dark", "scorch": "site_burnt", "grey": "site_plate", "ml-grey": "site_plate", "steel": "site_steel", "fac-steel": "site_steel", "weld": "site_steel",
+	"white": "site_white", "tank-white": "site_white", "cladding": "site_white", "lut-red": "site_red", "paint": "site_red", "red": "site_red", "fss-grey": "site_grey", "roof": "site_grey",
+	"dark-clad": "site_clad", "black": "site_clad", "stainless": "site_bright", "alu": "site_bright", "safety-yellow": "site_yellow", "crane-yellow": "site_yellow", "oxidized-copper": "site_pipe", "gravel": "site_gravel"}
+
+## Dress a pad and its rocket for being looked at from their feet. Both share their meshes and materials with
+## the flights, so only these instances are told what to wear.
+static func weather(campus: Campus, site: Node3D, craft: Node3D) -> void:
+	for node: GeometryInstance3D in site.find_children("*","GeometryInstance3D",true,false):
+		var one := node as MeshInstance3D
+		var mesh: Mesh = one.mesh if one!=null else (node as MultiMeshInstance3D).multimesh.mesh if node is MultiMeshInstance3D else null
+		if mesh==null: continue
+		for i in mesh.get_surface_count():
+			var worn := node.material_override
+			if worn==null and one!=null: worn = one.get_surface_override_material(i)
+			if worn==null: worn = mesh.surface_get_material(i)
+			var id := _padwork(worn,mesh)
+			if id=="hidden": node.visible = false
+			elif id=="": continue
+			elif one==null or node.material_override!=null: node.material_override = campus._finish(id)
+			else: one.set_surface_override_material(i,campus._finish(id))
+	for node: MeshInstance3D in craft.find_children("*","MeshInstance3D",true,false):
+		if node.mesh!=null and node.mesh.get_aabb().get_longest_axis_size()>3.: node.material_overlay = campus._finish("site_worn")
+
+static func _padwork(worn: Material, mesh: Mesh) -> String:
+	var mark := worn as ShaderMaterial
+	if mark!=null:
+		var path := mark.shader.resource_path.get_file()
+		# The deck's own slabs have joints.
+		if path=="ground_mark.gdshader" and mark.get_shader_parameter("uMode")==0: return "hidden"
+		return "site_gravel" if path=="decal.gdshader" and mark.get_shader_parameter("uColor")==LaunchSite.GRAVEL().albedo_color else ""
+	var id: String = PADWORK.get(worn.resource_name if worn!=null else "","")
+	# The top of the mound goes on from the deck she walks on.
+	if id=="site_concrete" and mesh.get_aabb().size.y<.01 and mesh.get_aabb().size.x>100.: return "pad_deck"
+	return id
+
 ## A pad's deck where she walks: what is painted, laid and left on it. PadDeck.VAN is `to`'s place.
 static func pad(out: Masonry, to: Transform3D) -> void:
 	var r := PadDeck.ROOM
@@ -326,3 +370,57 @@ static func pad(out: Masonry, to: Transform3D) -> void:
 	# Tyres: the van's, and something wider that went straight through.
 	for z: float in [bay.z-.92,bay.z+.80]: strip.call(Vector2(bay.x-9.,bay.x+16.),Vector2(z-.13,z+.13),.0095,"pad_tyre")
 	for x: float in [4.6,7.1]: strip.call(Vector2(x-.32,x+.32),Vector2(r.position.y+.5,r.end.y-.5),.0095,"pad_tyre")
+	# The lead to the telephone at the far barrier, and from where.
+	out.tube(PackedVector3Array([Vector3(-33.6,.03,-61.4),Vector3(-30.,.03,-61.8),Vector3(-24.,.03,-62.3),Vector3(-18.6,.03,-62.)]),.022,"ctrl_black",6)
+	out.tube(PackedVector3Array([Vector3(-12.3,.03,-62.),Vector3(-6.,.03,-61.5),Vector3(1.,.03,-57.),Vector3(7.,.03,-49.),Vector3(11.6,.03,-41.4),Vector3(11.9,.03,-40.6)]),.022,"ctrl_black",6)
+
+# How high the flights' launch mount is, where its stair stands (its foot, and which way round) and how many
+# storeys it has.
+const STAIRS := {"pad-a": [14.3,Vector3(-25.,0.,-22.1),5], "pad-b": [9.6,Vector3(4.6,0.,-7.2),3], "pad-c": [23.5,Vector3(6.4,0.,-17.),8]}
+
+## What stands between a pad's barrier and its rocket, where nobody goes while one is there: the stair up to
+## the mount, the pipes that come to it, floodlights; and the board that names the pad.
+static func apparatus(campus: Campus, id: String, node: Node3D, out: Masonry) -> void:
+	var rows: Array[Dictionary] = []
+	var high: float = STAIRS[id][0]
+	var foot: Vector3 = STAIRS[id][1]
+	var n: int = STAIRS[id][2]
+	for k in n: rows.append({"id": "pad_stair", "at": Transform3D(Basis.from_scale(Vector3(1.,high/(2.9*n),1.)),foot+Vector3.UP*high*k/n)})
+	# In from the farms either side, short of the way a rocket is brought in by.
+	for side: float in [-1.,1.]:
+		for k in 8: rows.append({"id": "pad_rack", "at": Transform3D(Basis(Vector3.UP,0. if side<0. else PI),Vector3(side*(25.+6.*k),0.,-31.))})
+		rows.append({"id": "pad_valves", "at": Transform3D(Basis(Vector3.UP,PI),Vector3(side*29.5,0.,-33.6))})
+		for z: float in [-54.,50.]:
+			var at := Vector3(side*56.,0.,z)
+			rows.append({"id": "pad_light", "at": Transform3D(Basis.looking_at(Vector3(at.x,0.,at.z).normalized()),at)})
+		# There they go down into a covered trench that runs in under the mount.
+		for row: Array in [[-.55,.235,"pad_jacket"],[.05,.13,"site_yellow"],[.42,.07,"court_steel"],[.66,.07,"pad_blue"]]:
+			var z: float = -31.-side*row[0]
+			var y: float = .41+row[1]
+			out.tube(PackedVector3Array([Vector3(side*22.,y,z),Vector3(side*21.2,y,z),Vector3(side*20.7,y-.3,z),Vector3(side*20.7,-.2,z)]),row[1],row[2],16 if row[1]>.1 else 10)
+		out.box(AABB(Vector3(minf(side*19.9,side*21.4),0.,-32.1),Vector3(1.5,.14,2.2)),"site_concrete",.02)
+		var x := Vector2(minf(side*19.9,side*15.),maxf(side*19.9,side*15.))
+		_lid(out,x,Vector2(-31.6,-30.4))
+		_lid(out,Vector2(side*15.6-.6,side*15.6+.6),Vector2(-30.4,-9.8 if id!="pad-a" else -20.))
+	campus.stand(rows,node)
+	_name(id,node)
+
+# Gratings over a trench in a pad's deck, in lengths between two angles.
+static func _lid(out: Masonry, x: Vector2, z: Vector2) -> void:
+	var y := .014
+	out.batch("court_grating").quad(Vector3(x.x,y,z.x),Vector3(x.y,y,z.x),Vector3(x.y,y,z.y),Vector3(x.x,y,z.y),Vector3.UP)
+	for side: float in [x.x,x.y]: out.box(AABB(Vector3(side-.04,-.02,z.x),Vector3(.08,.045,z.y-z.x)),"court_steel",0.)
+	for side: float in [z.x,z.y]: out.box(AABB(Vector3(x.x,-.02,side-.04),Vector3(x.y-x.x,.045,.08)),"court_steel",0.)
+
+# Its name and what stands on it, from the vehicle's own data.
+static func _name(id: String, node: Node3D) -> void:
+	var pad: Dictionary = Crescent.PADS[id]
+	var on := Precinct.quarter(PadDeck.BOARD,2)
+	var y := 2.0
+	for row: Array in [[pad.name,120,.0026,-1.16,.27],[LaunchShows.short(pad.vehicle),90,.0022,-1.16,.215]]+LaunchShows.summary(pad.vehicle).map(func(t: String) -> Array: return [t,60,.0021,-1.16,.16]):
+		var line := sign_(row[0],row[1],row[2])
+		line.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		line.shaded = true
+		line.transform = on*Transform3D(Basis.IDENTITY,Vector3(row[3],y,.032))
+		node.add_child(line)
+		y -= row[4]

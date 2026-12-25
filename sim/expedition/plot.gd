@@ -32,6 +32,11 @@ func aabb(u: Vector2, y: Vector2, w: Vector2) -> AABB:
 	var a := at(u.x,y.x,w.x)
 	return AABB(a,Vector3.ZERO).expand(at(u.y,y.y,w.y))
 
+## The ground it takes up between u and w.
+func area(u: Vector2, w: Vector2) -> Rect2:
+	var b := aabb(u,Vector2(0.,1.),w)
+	return Rect2(b.position.x,b.position.z,b.size.x,b.size.z)
+
 func block(u: Vector2, y: Vector2, w: Vector2, mat: String, solid := true, sight := true) -> void:
 	on.blocks.append({"box": aabb(u,y,w), "mat": mat, "solid": solid, "sight": sight})
 
@@ -49,8 +54,7 @@ func gate(u: float, w: float, half: float, high := 2.36, along_w := false) -> Pr
 	return out
 
 func floor_(u: Vector2, w: Vector2) -> void:
-	var b := aabb(u,Vector2(0.,1.),w)
-	on.floors.append(Rect2(b.position.x,b.position.z,b.size.x,b.size.z))
+	on.floors.append(area(u,w))
 
 func room(u: Vector2, high: float, w: Vector2) -> void:
 	on.rooms.append(aabb(u,Vector2(-.2,high),w))

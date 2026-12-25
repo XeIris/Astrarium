@@ -3,6 +3,7 @@ shader_type spatial;
 render_mode cull_disabled, shadows_disabled, specular_disabled;
 // What grows in the terrace's planters. COLOR.r is a die roll for each blade; COLOR.g its kind: 0 grass,
 // .5 lavender, whose heads flower, 1 a low leaf.
+#include "wind.gdshaderinc"
 varying float tall;
 varying vec2 die;
 
@@ -11,7 +12,7 @@ void vertex(){
 	tall = UV.y;
 	die = vec2(fract(sin(dot(root.xz,vec2(12.9898,78.233)))*43758.5),COLOR.r);
 	float gust = sin(TIME*1.6+root.x*1.3+root.z*.7)+.5*sin(TIME*3.7+root.x*3.1+die.y*6.);
-	float give = tall*tall*(COLOR.g>.75 ? .25 : 1.);
+	float give = tall*tall*(COLOR.g>.75 ? .25 : 1.)*min(crescent_air.w,4.);
 	VERTEX.x += gust*.020*give;
 	VERTEX.z += gust*.012*give;
 }

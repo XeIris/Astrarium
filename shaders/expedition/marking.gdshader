@@ -1,4 +1,5 @@
 shader_type spatial;
+#include "rain.gdshaderinc"
 // Paint on paving, worn through where feet and tyres go, in the place's metres.
 uniform vec3 tint : source_color = vec3(.8);
 uniform float wear = .3;
@@ -33,4 +34,10 @@ void fragment(){
 	ALBEDO = tint*(.86+.20*broad);
 	ROUGHNESS = gloss+.2*(1.-left);
 	SPECULAR = .4;
+	if(crescent_rain.x+crescent_rain.w>.001){
+		float open = under_sky((INV_VIEW_MATRIX*vec4(VERTEX,1.)).xyz);
+		ALBEDO *= 1.-.25*crescent_rain.x*open;
+		ROUGHNESS = mix(ROUGHNESS,.34,crescent_rain.x*open*.85);
+		ALPHA *= 1.-crescent_rain.w*open;
+	}
 }

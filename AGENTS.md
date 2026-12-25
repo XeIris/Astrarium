@@ -147,13 +147,22 @@ built by `tools/build_planet_relief.py`); the map's coast still decides land or 
 
 `sim/expedition/` is the explorer's own mode, in local metres in `pipe.model_root`; the orrery holds still
 behind it and nothing of it exists until the title or the mode asks. Each place she walks in is a `Precinct`
-(`Terrace`, `LaunchPark`, `PadDeck`, the train's car): one list of blocks that both `Campus` draws and `Footing`
+(`Terrace`, `LaunchPark`, `PadDeck`, a `District` for each other area, the train's car, `Wayside` for open country): one list of blocks that both `Campus` draws and `Footing`
 collides with, so never add a wall to one alone. `Crescent` is the island's map, and a place's metres go on it by
 `Crescent.frame`; the docked car has the same metres (`DOCK`) in every place that holds it, so a ride moves the island
 and never her. A model goes down only through `put()`, with the boxes that stop her. Materials are rows in `Finishes`, tiles and models come
 from `model_sources/campus/` (its [AGENTS.md](model_sources/campus/AGENTS.md)), and `Finishes.files()` must reach every file,
 since a worker thread may load none. What `Campus` makes on a worker thread shares its materials with the flights' craft: `finish()` comes
-before anything else builds one. See [the campus](docs/expedition.md#what-is-built). She is `sim/character/`, whose mesh
+before anything else builds one. See [the campus](docs/expedition.md#what-is-built).
+
+A board, clock or display there is a live `Sheet` that `Screens` draws from what is true now (`SHOWS`, `_tell_X` and
+`_paint_X`): never print one. Weather and the hour are `Skies`, and only what the clock and a request say decides them. An
+outdoor shader calls `soak()` and, if it can bend, `lean()`; a roof made only of a model goes in `Precinct.shelters`. A
+car is `Motorcar` (SI, no scene access), stopped by `Precinct.shove` and so by what stops her; keep a paved way at
+least 6 m wide between a car park and the road. See [the weather](docs/expedition.md#the-hour-and-the-weather) and
+[cars](docs/expedition.md#cars).
+
+She is `sim/character/`, whose mesh
 and folds are built by `tools/portrait/source/` and `tools/wardrobe/source/` (foundation before wardrobe: the
 suits borrow its weights). An outfit, colour or shape is an id in `Appearance`, which a save stores: add ids,
 never rename one. The pilot seats, sticks and pedals are `interior.seat` in `vehicles.gd`, read by Blender, the
@@ -309,7 +318,7 @@ frozen numeric reference must be explained, never hidden by wider tolerances.
 - saved games, their slots, the save card, the title menus or Planetary exploration's
   world map: `tools/gamesavecheck.tscn` (`-- settings=default`)
 - the Expedition, its place, locker, seat or save: `tools/expeditioncheck.tscn` (`-- settings=default title=0`);
-  the campus beyond the terrace, its map, train, Launch area and pads: `tools/campuscheck.tscn` (the same, with `part=ride` or `part=places`); how it looks and what a frame of it costs: `tools/campusshots.tscn` (`shots=/abs/dir perf=1`, in a window);
+  the campus beyond the terrace, its map, train, Launch area and pads: `tools/campuscheck.tscn` (the same, with `part=ride`, `round`, `places`, `sky` or `drive`); how the car and the minibus drive: `tools/motorcheck.gd`; how it looks and what a frame of it costs: `tools/campusshots.tscn` (`shots=/abs/dir perf=1`, in a window);
   its lander on the Moon, her walk, what she sets down, and what survives a look elsewhere: `tools/mooncheck.tscn` (the same);
   the explorer's mesh, outfits, motion or head: `tools/portraitcheck.gd`, `tools/wardrobecheck.gd` and
   `tools/fieldcheck.gd`; her fit in the shuttle's seat: `tools/seatcheck.gd`, with and without `assets=0`

@@ -1,6 +1,7 @@
 shader_type spatial;
 // Concrete out of doors: rain has run down it, and in the sea there is a band of weed with salt above it.
 #include "finish.gdshaderinc"
+#include "rain.gdshaderinc"
 uniform float streak = .4;
 // 1 where each instance says how high the water stands on it, in its own metres (custom.x).
 uniform float tide = 0.;
@@ -33,6 +34,7 @@ void fragment(){
 		albedo = mix(albedo,mix(vec3(.018,.024,.014),vec3(.075,.085,.035),smoothstep(-.1,.9,h)),weed*.92);
 		rough = mix(rough,.35,1.-smoothstep(.1,.7,h));
 	}
+	if(crescent_rain.x+crescent_rain.w>.001) soak((INV_VIEW_MATRIX*vec4(VERTEX,1.)).xyz,normalize((INV_VIEW_MATRIX*vec4(NORMAL,0.)).xyz),.6+.4*slow,.8,VIEW_MATRIX,albedo,rough,normal);
 	ALBEDO = albedo;
 	ROUGHNESS = clamp(rough-.08*wet,.05,1.);
 	SPECULAR = spec;

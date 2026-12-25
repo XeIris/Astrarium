@@ -4,6 +4,7 @@ render_mode cull_disabled, world_vertex_coords;
 // the camera is always in it and each stands still on the ground. A mesh here has its x and z in UV and
 // its height, 0 to 1, in UV2.x; COLOR is a blade's tone, or with a at 0 a flower's own colour.
 #include "sward.gdshaderinc"
+#include "wind.gdshaderinc"
 uniform float side = 13.;
 uniform vec4 lawn = vec4(0.);
 uniform vec4 plinth = vec4(0.);
@@ -34,7 +35,9 @@ void vertex(){
 	vec3 p = vec3(UV.x,UV2.x,UV.y);
 	p.xz = mat2(vec2(cos(a),sin(a)),vec2(-sin(a),cos(a)))*p.xz;
 	float up = flower ? p.y*tall : p.y*high;
-	p.xz += p.y*p.y*(vec2(-LANE.y,LANE.x)*mown(root)*.35+.22*vec2(sin(TIME*1.3+root.x*2.+lot.w*3.),cos(TIME*1.1+root.y*2.)))*high;
+	vec2 stir = .22*min(crescent_air.w,3.5)*vec2(sin(TIME*1.3+root.x*2.+lot.w*3.),cos(TIME*1.1+root.y*2.));
+	stir += normalize(crescent_air.xy+1e-5)*.12*max(crescent_air.w-1.,0.)*(.7+.3*sin(crescent_air.z*2.+dot(root,vec2(.7,.5))));
+	p.xz += p.y*p.y*(vec2(-LANE.y,LANE.x)*mown(root)*.35+stir)*high;
 	VERTEX = vec3(root.x+p.x*min(show*2.,1.),level+up*show,root.y+p.z*min(show*2.,1.));
 	NORMAL = normalize(vec3(p.x*6.,1.,p.z*6.));
 	vec3 c = grass(spot,mown(root),CAMERA_POSITION_WORLD-VERTEX);

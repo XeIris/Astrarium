@@ -34,7 +34,7 @@ class Shell:
 
 ## `half` its half-width, `deep` and `high` its size inside, `door` where its door is, `rows` its
 ## lights and `bright` how much each metre of them gives. `clear` names the walls that are glass too:
-## "left" at -u, "right" at +u.
+## "left" at -u, "right" at +u, "back" behind.
 static func lay(p: Plot, half: float, deep: float, high: float, door: float, rows: Array, clear: Array = [], bright := 2.) -> Shell:
 	var out := Shell.new()
 	out.plot = p
@@ -51,7 +51,8 @@ static func lay(p: Plot, half: float, deep: float, high: float, door: float, row
 	for w: float in rows+[deep-.2+SLOT*.5]:
 		p.block(u,Vector2(high-DROP,high-DROP+.03),Vector2(from,w-SLOT*.5),"suit_ceiling",false)
 		from = w+SLOT*.5
-	p.block(u,Vector2(0.,high),Vector2(deep-.2,deep),"wall")
+	if "back" in clear: _glaze(p,u,high,deep-.07,false,[])
+	else: p.block(u,Vector2(0.,high),Vector2(deep-.2,deep),"wall")
 	for side: float in [-1.,1.]:
 		var x := Vector2(minf(side*half,side*(half-.2)),maxf(side*half,side*(half-.2)))
 		if ("left" if side<0. else "right") in clear:
@@ -123,6 +124,7 @@ static func dress(s: Shell, out: Masonry) -> void:
 	# The doors' gear, and the light over them.
 	put.call(Vector2(door-1.05,door+1.05),Vector2(2.37,2.55),Vector2(-.03,.20),"court_frame",.006)
 	for side: String in s.clear:
+		if side=="back": continue
 		var x := -h if side=="left" else h
 		var way := -1. if side=="left" else 1.
 		for a in _mullions(Vector2(0.,d-.2)):

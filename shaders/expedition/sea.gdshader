@@ -17,6 +17,20 @@ uniform vec4 strand_at = vec4(0.,0.,1.,1.);
 uniform sampler2D head : filter_linear, repeat_disable;
 uniform vec4 head_at = vec4(0.,0.,1.,1.);
 uniform float level = -5.2;
+// The sun's or the moon's light on it, the daylight there is for the water itself, and how high the wind has it.
+uniform vec3 ray = vec3(2.1,1.24,.62);
+uniform vec3 daylight = vec3(1.);
+uniform float chop = 1.;
+// The same for the area she is in or nearest to, in that area's own metres, and how the map's become those;
+// and the island's whole country, which knows only where the shallows are.
+uniform sampler2D near_bed : filter_linear, repeat_disable;
+uniform vec4 near_at = vec4(0.,0.,1.,1.);
+uniform vec3 near_x = vec3(0.,0.,-9.);
+uniform vec3 near_z = vec3(0.,0.,-9.);
+uniform float near_level = -5.2;
+uniform sampler2D tall : filter_linear, repeat_disable;
+uniform vec3 country_x = vec3(0.,0.,-9.);
+uniform vec3 country_z = vec3(0.,0.,-9.);
 varying vec3 at;
 varying vec2 p;
 
@@ -32,7 +46,20 @@ float depth_(vec2 q){
 	if(clamp(w,.01,.99)==w) best = textureLod(strand,w,0.).r;
 	else if(clamp(u,0.,1.)==u) best = textureLod(bed,u,0.).r;
 	if(clamp(v,0.,1.)==v) best = max(best,textureLod(head,v,0.).r);
-	return level-best;
+	if(best>-40.) return level-best;
+	vec2 n = (vec2(dot(q,near_x.xy)+near_x.z,dot(q,near_z.xy)+near_z.z)-near_at.xy)/near_at.zw;
+	if(clamp(n,.02,.98)==n) return near_level-textureLod(near_bed,n,0.).r;
+	vec2 c = vec2(dot(q,country_x.xy)+country_x.z,dot(q,country_z.xy)+country_z.z);
+	if(clamp(c,0.,1.)!=c) return 40.;
+	// In the triangles that country.gd draws, so that the water knows where it meets them.
+	vec2 g = c*vec2(textureSize(tall,0))-.5;
+	ivec2 i = clamp(ivec2(floor(g)),ivec2(0),textureSize(tall,0)-2);
+	vec2 f = g-vec2(i);
+	float ne = texelFetch(tall,i+ivec2(1,0),0).r, sw = texelFetch(tall,i+ivec2(0,1),0).r;
+	bool near = f.x+f.y<=1.;
+	float own = texelFetch(tall,near ? i : i+1,0).r;
+	if(!near) f = 1.-f.yx;
+	return level-(own+f.x*(ne-own)+f.y*(sw-own));
 }
 
 const float PIERS[8] = {-8.2,-3.,2.4,7.8,14.,20.,26.,32.};
@@ -60,7 +87,7 @@ void fragment(){
 	vec3 big = texture(weave,p1/73.+vec2(-.022,.004)*t).rgb, some = texture(weave,p2/21.7+vec2(-.050,.011)*t).rgb, fine = texture(weave,p1.yx/6.1+vec2(.030,-.085)*t).rgb;
 	float k2 = exp(-far*.0030), k3 = exp(-far*.020);
 	vec2 slope = ((big.rg*2.-1.)*a*.11+(some.rg*2.-1.)*b*.15*k2+(fine.gr*2.-1.)*a*.13*k3)*vec2(1.,-1.);
-	slope *= .25+.75*exp(-far*.0011);
+	slope *= (.25+.75*exp(-far*.0011))*min(chop,1.9);
 	float rough = .035+.115*(1.-k2)+.03*(1.-k3);
 	vec3 n = normalize(vec3(-slope.x,1.,-slope.y));
 	vec3 r = reflect(-v,n);
@@ -74,13 +101,13 @@ void fragment(){
 	float shoal = exp(-max(deep,0.)*.42);
 	body = mix(body,vec3(.060,.170,.140),shoal*.85);
 	body = mix(body,vec3(.150,.125,.090),exp(-max(deep,0.)*1.9)*.8);
-	vec3 water = mix(body,dawn(r)*.88,fresnel);
+	vec3 water = mix(body*daylight,dawn(r)*.88,fresnel);
 	// The sun's own light, off whatever share of the facets lies at the right slope to send it here.
 	vec3 s = normalize(sun_dir), h = normalize(v+s);
 	vec2 want = -h.xz/h.y, off = want-(-vec2(n.x,n.z)/n.y)*-1.;
 	float width = rough*rough*1.4+.0007;
 	float glint = exp(-dot(off,off)/(2.*width))/(6.283*width)*(.02+.98*pow(1.-max(dot(h,v),0.),5.));
-	water += vec3(2.1,1.24,.62)*min(glint*.30,9.);
+	water += ray*min(glint*.30,9.);
 	// Foam: at the land's edge and in the lines that run in to it, round the piers, and on a few crests.
 	vec2 old = texture(skin,p2/5.3+vec2(.012,.02)*t).gb;
 	float lace = old.x*.75+.55*texture(skin,p1/13.1-vec2(.01,.016)*t).g;
@@ -90,9 +117,9 @@ void fragment(){
 		wash = smoothstep(.62,1.,line)*exp(-max(deep-.2,0.)*.75)*.8+smoothstep(.42,.02,deep+.6*rise);
 	}
 	if(p.x>-12. && p.x<36. && p.y>-16. && p.y<4.) wash = max(wash,smoothstep(.75,.0,pier(p)+.5*rise+.12*sin(t*.9+p.x))*.9);
-	wash += smoothstep(.5,.95,some.b)*smoothstep(.60,.80,rise+.5)*.7*k2;
+	wash += smoothstep(.5,.95,some.b)*smoothstep(.60-.10*max(chop-1.,0.),.80-.14*max(chop-1.,0.),rise+.5)*.7*max(k2,.35*max(chop-1.,0.));
 	wash = min(wash,1.);
 	float foam = wash*smoothstep(1.02-wash*.74,1.40-wash*.74,lace+.18);
-	water = mix(water,vec3(.60,.50,.50),foam*.9);
+	water = mix(water,vec3(.60,.50,.50)*daylight,foam*.9);
 	ALBEDO = mix(water,dawn(normalize(vec3(-v.x,.012,-v.z))),1.-exp(-far*.00042));
 }

@@ -605,7 +605,7 @@ func _soak_check() -> void:
 			stage.load_preset("solar"),
 		"expedition": func():
 			# On foot, through every outfit at the locker, seated in both views, by train to Launch and on
-			# to a pad, and out with the last pad still being built on its worker.
+			# to a pad, and out with another area still being built on its worker.
 			stage._start("expedition", true)
 			var ex: Expedition = stage.expedition
 			for i in 900:
@@ -622,18 +622,25 @@ func _soak_check() -> void:
 			ex.restore(held)
 			for i in 60: stage.animate(1.0 / 60.0)
 			await _drawn_frame()
-			held.merge({"place": Expedition.TRAIN, "seat": Expedition.WINDOW, "at": [Crescent.DOCK.x, Crescent.DOCK.z], "ride": {"to": Expedition.LAUNCH, "clock": 60.0}}, true)
+			held.merge({"place": Expedition.TRAIN, "seat": Expedition.WINDOW, "at": [Crescent.DOCK.x, Crescent.DOCK.z], "ride": {"from": Expedition.PLACE, "to": Expedition.LAUNCH, "bound": Expedition.LAUNCH, "clock": 60.0}}, true)
 			ex.restore(held)
 			for i in 60: stage.animate(1.0 / 60.0)
 			await _drawn_frame()
-			ex._arrive_by_train()
+			ex._skip()
 			for id in ["pad-a", "pad-b"]:
 				ex.campus.need(id)
 				ex._by_van(id)
 				stage.animate(1.0 / 60.0)
 				await _drawn_frame()
-			if ex.place != "pad-b" or ex.campus.areas.size() != 4: failures.append("expedition: Launch and its pads were not there")
-			ex.campus.attend()
+			if ex.place != "pad-b" or not ["launch", "pad-a", "pad-b"].all(ex.campus.has): failures.append("expedition: Launch and its pads were not there")
+			# In every round the mode closes on the same thing being built: what a pad keeps for the flights counts.
+			while not ex.campus._due.is_empty() or ex.campus._raising != null: ex.campus.attend(true)
+			ex.campus.raise("research", Expedition._make("research"))
+			for i in 600:
+				if ex.campus._raising != null: break
+				ex.campus.attend()
+				await stage.get_tree().process_frame
+			if ex.campus._raising == null: failures.append("expedition: nothing was being built as it closed")
 			stage.set_app_mode("sandbox")
 			for i in 5: stage.animate(1.0 / 60.0),
 		"start_screen": func():
@@ -753,7 +760,12 @@ func _fill_glyph_caches() -> void:
 	chars += _GLYPH_WARMUP_EXTRA
 	# Shaping gives the glyphs actually drawn: tabular-figure alternates, fallbacks.
 	var glyphs := {}
-	for f in HudTheme._fonts.values():
+	for f: Font in HudTheme._fonts.values():
+		# A font also keeps the last 128 strings it measured or drew, each an object, of one line and of several. The
+		# Expedition's screens draw new ones by the clock.
+		for i in 128:
+			f.get_string_size("line %d" % i)
+			f.get_multiline_string_size("line %d" % i)
 		var line := TextLine.new()
 		line.add_string(chars, f, 16)
 		for g in ts.shaped_text_get_glyphs(line.get_rid()):

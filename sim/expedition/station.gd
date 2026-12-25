@@ -46,18 +46,18 @@ const FINISHES := {
 	"hall_roof": {"shader": "glazing", "hold": .16, "tilt": .02},
 	"hall_sedge": {"shader": "sedge"},
 	"hall_void": {"light": Color(.004,.005,.008)},
-	"hall_map": {"shader": "sign", "sheet": "hall_signs", "on": Vector4(-.4,.59,.8,1.3), "cut": Vector4(0.,0.,600.,976.)},
-	"hall_next_launch": {"shader": "sign", "sheet": "hall_signs", "on": Vector4(-.95,2.8595,1.9,.401), "cut": Vector4(620.,0.,900.,190.), "glow": 1.3, "gloss": .12},
-	"hall_next_academic": {"shader": "sign", "sheet": "hall_signs", "on": Vector4(-.95,2.8595,1.9,.401), "cut": Vector4(620.,200.,900.,190.), "glow": 1.3, "gloss": .12},
-	"hall_ways": {"shader": "sign", "sheet": "hall_signs", "on": Vector4(-.75,2.7715,1.5,.497), "cut": Vector4(620.,400.,900.,298.), "glow": .6},
-	"hall_clock": {"shader": "sign", "sheet": "hall_signs", "on": Vector4(-.29,2.83,.58,.58), "cut": Vector4(1540.,0.,400.,400.), "glow": .25},
-	"hall_number_1": {"shader": "sign", "sheet": "hall_signs", "on": Vector4(-.86,2.36,1.72,.3), "cut": Vector4(620.,830.,516.,90.), "glow": .9},
-	"hall_number_2": {"shader": "sign", "sheet": "hall_signs", "on": Vector4(-.86,2.36,1.72,.3), "cut": Vector4(620.,926.,516.,90.), "glow": .9},
-	"hall_help": {"shader": "sign", "sheet": "hall_signs", "on": Vector4(-.088,1.07,.176,.4), "cut": Vector4(1820.,410.,176.,400.)},
-	"hall_labels": {"shader": "sign", "sheet": "hall_signs", "on": Vector4(-.463,.78,.926,.11), "cut": Vector4(620.,710.,926.,110.)},
+	"hall_map": {"shader": "screen", "live": "map", "px": Vector2(600.,976.), "on": Vector4(-.4,.59,.8,1.3), "glow": .55},
+	"hall_next_launch": {"shader": "screen", "live": "next", "px": Vector2(900.,190.), "on": Vector4(-.95,2.8595,1.9,.401), "glow": 1.3},
+	"hall_ways": {"shader": "sign", "sheet": "hall_signs", "on": Vector4(-.75,2.7715,1.5,.497), "cut": Vector4(0.,0.,900.,298.), "glow": .6},
+	"hall_here": {"shader": "screen", "live": "here", "px": Vector2(900.,298.), "on": Vector4(-.75,2.7715,1.5,.497), "glow": .6},
+	"hall_clock": {"shader": "screen", "live": "clock", "px": Vector2(400.,400.), "on": Vector4(-.29,2.83,.58,.58), "glow": .25, "paper": .7},
+	"hall_number_1": {"shader": "sign", "sheet": "hall_signs", "on": Vector4(-.86,2.36,1.72,.3), "cut": Vector4(0.,430.,516.,90.), "glow": .9},
+	"hall_number_2": {"shader": "sign", "sheet": "hall_signs", "on": Vector4(-.86,2.36,1.72,.3), "cut": Vector4(0.,530.,516.,90.), "glow": .9},
+	"hall_help": {"shader": "sign", "sheet": "hall_signs", "on": Vector4(-.088,1.07,.176,.4), "cut": Vector4(1000.,0.,176.,400.)},
+	"hall_labels": {"shader": "sign", "sheet": "hall_signs", "on": Vector4(-.463,.78,.926,.11), "cut": Vector4(0.,310.,926.,110.)},
 }
 const PROPS: Array[String] = ["hall_rib","hall_bay","hall_verge","hall_planter","hall_sedge","hall_door_1","hall_door_2","hall_map","hall_help","hall_bins",
-	"hall_next_launch","hall_next_academic","hall_ways","hall_clock","hall_girder","hall_girder_far","hall_pier","hall_bed","hall_mouth"]
+	"hall_next_launch","hall_ways","hall_clock","hall_girder","hall_girder_far","hall_pier","hall_bed","hall_mouth"]
 
 static func lay(p: Plot) -> void:
 	var u := Vector2(-HALF,HALF)
@@ -89,7 +89,7 @@ static func lay(p: Plot) -> void:
 		p.put("hall_bins",side*13.3,0.,FRONT-.36,2,[AABB(Vector3(-.5,0.,-.21),Vector3(1.,1.,.42))])
 		p.put("hall_ways",side*1.5*RIB,0.,LANE,2-int(side),[])
 		p.put("hall_clock",side*3.*RIB,0.,LANE,1,[])
-	p.put("hall_next_academic" if p.on.title=="Launch" else "hall_next_launch",0.,0.,LANE,0,[])
+	p.put("hall_next_launch",0.,0.,LANE,0,[])
 	p.floor_(Vector2(-HALF+.3,HALF-.3),Vector2(SCREEN,FRONT+.6))
 	p.room(Vector2(-HALF,HALF),5.,Vector2(SCREEN,FRONT))
 	for at: float in [-Carriage.DOOR,Carriage.DOOR]: p.floor_(Vector2(at-Carriage.WIDE,at+Carriage.WIDE),Vector2(Carriage.WALL-.1,SCREEN+.1))
