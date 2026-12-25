@@ -4,6 +4,7 @@
 #   model_sources/campus/build.sh surfaces [name ...]     tileable maps, from surfaces.py
 #   model_sources/campus/build.sh maps train [name ...]   an area's own maps, from train.py
 #   model_sources/campus/build.sh props train [name ...]  an area's models, from train_props.py
+#   model_sources/campus/build.sh island                  the country's heights and woods, from island.py
 #
 # Blender supplies numpy and the modelling; python3 needs Pillow for the WebP.
 set -euo pipefail
@@ -17,11 +18,17 @@ if [ -z "$BLENDER" ]; then
 fi
 [ -n "$BLENDER" ] || { echo "Blender not found; set BLENDER=" >&2; exit 1; }
 kind="$1"; shift
+if [ "$kind" = island ]; then
+  tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+  python3 tools/check.py --timeout 60 --stall 30 --run --headless --path . -s res://model_sources/campus/island_plan.gd -- out="$tmp/plan.json" >/dev/null
+  "$BLENDER" -b --factory-startup --python-exit-code 1 --python model_sources/campus/island.py -- "$tmp/plan.json" assets/campus/island.elev "$@" | grep -E "^SURFACE|Error|error|line [0-9]"
+  exit
+fi
 case "$kind" in
   surfaces) script=model_sources/campus/surfaces.py ;;
   maps) script="model_sources/campus/$1.py"; shift ;;
   props) script="model_sources/campus/$1_props.py"; shift ;;
-  *) echo "surfaces, maps or props" >&2; exit 1 ;;
+  *) echo "surfaces, maps, props or island" >&2; exit 1 ;;
 esac
 if [ "$kind" = props ]; then
   "$BLENDER" -b --factory-startup --python-exit-code 1 --python "$script" -- assets/campus/props "$@" | grep -E "^PROP|Error|error|line [0-9]" || true

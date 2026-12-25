@@ -9,6 +9,11 @@ downloaded assets, and nothing taken from another game.
     python3 model_sources/campus/station_signs.py         the station's lettering and its map of the island
     python3 tools/check.py --timeout 100 --stall 50 --run --headless --path . --import   then import them
 
+Areas and their builders: `academy`, `launch` (with `launch_pads` and `launch_yard`), `works` (Manufacturing),
+`harbour` (Trade & Recreation), `research` (with the observatory), `room`, `station`, `train`, `scenery`, `motor`
+(the car and the minibus). Run `build.sh island` after moving an area, a road or the line in `Crescent`: it shapes
+the country's heights and woods to them.
+
 ## A finish
 
 A finish is a row of data with a name: `Finishes.SHARED` in `sim/expedition/finishes.gd`, or an area's own
@@ -38,7 +43,7 @@ made from, how is it joined, what did a hand or a boot wear? Then model that, at
 
 - Put it down with `Precinct.put()` or `Plot.put()`, giving the boxes that stop her. Those boxes are the only
   solid thing there, so they must cover the model: `campuscheck` compares the two.
-- Keep a repeated prop under about 3000 triangles and a unique one under 12000. Import makes coarser
+- Keep a repeated prop under about 3000 triangles, a unique one under 12000 and a cabin she sits in under 40000. Import makes coarser
   levels. A round part needs 12 sides at 3 cm, 24 at 20 cm. Put triangles where the outline is.
 - Bake: `export()` shades each corner by what is near it (COLOR.r). A long part has corners only at its ends, so
   `refine()` those that another part stands on.

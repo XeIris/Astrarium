@@ -1,7 +1,7 @@
 """What stands in the Launch area: the suit-up building, launch control, the forecourt, the van and the pads.
 
 In a hall's plot +z here is turned toward whoever uses the thing, so a bay, a bench or a console
-faces +z. A screen's middle is its model's origin, which display.gdshader measures from.
+faces +z. A screen's middle is its model's origin; what it shows is hung there (Precinct.screen).
 """
 import sys, pathlib; sys.path.insert(0, str(pathlib.Path(__file__).parent))
 from kit import *
@@ -366,7 +366,7 @@ def suit_mirror():
 @prop
 def suit_checklist():
     """A screen on an arm from a floor post, for the steps of getting dressed. Its middle is the origin."""
-    out = [quad(.52, .305, (0, 0, .0135), "ctrl_screen"), slab(rounded(.545, .330, .010, 2), .026, "ctrl_black", .003, 1, "xy"), b((.12, .12, .03), (0, 0, -.026), "metal", .008), b((.05, .05, .10), (0, 0, -.07), "metal", .006)]
+    out = [slab(rounded(.545, .330, .010, 2), .026, "ctrl_black", .003, 1, "xy"), b((.12, .12, .03), (0, 0, -.026), "metal", .008), b((.05, .05, .10), (0, 0, -.07), "metal", .006)]
     out += [bar((0, .06, -.13), (0, -1.36, -.13), .020, "court_steel", 12), cyl((0, -1.385, -.13), (0, -1.355, -.13), .20, "metal", sides=28, bevel=.008), b((.16, .14, .05), (0, -.42, -.10), "suit_case", .012), hose([(0, -.10, -.10), (.03, -.24, -.09), (.0, -.36, -.10)], .006, "ctrl_black", .02, 6)]
     return out, {"floor": False}
 
@@ -419,8 +419,7 @@ def ctrl_console():
 @prop
 def ctrl_monitor():
     """A 24 inch monitor and the arm from a console's rail. The screen's middle is the origin; the rail is .17 m below and .1 m behind."""
-    out = [quad(.528, .298, (0, 0, .0132), "ctrl_screen")]
-    out += [slab(rounded(.548, .322, .008, 2), .024, "ctrl_black", .003, 1, "xy"), b((.548, .012, .003), (0, -.1555, .0128), "ctrl_black", .001)]
+    out = [slab(rounded(.548, .322, .008, 2), .024, "ctrl_black", .003, 1, "xy"), b((.548, .012, .003), (0, -.1555, .0128), "ctrl_black", .001)]
     out += [b((.34, .20, .030), (0, -.01, -.022), "ctrl_black", .012), b((.10, .10, .018), (0, 0, -.044), "court_steel", .004)]
     for k in range(5): out.append(b((.24, .004, .004), (0, .045+.008*k, -.0375), "ctrl_black", 0))
     out += [b((.036, .15, .022), (0, -.075, -.058), "court_steel", .005), b((.030, .030, .05), (0, -.145, -.078), "court_steel", 0), ring((0, -.17, -.10), (1, 0, 0), .028, .045, .010, "court_steel", 10)]
@@ -518,7 +517,7 @@ def ctrl_wall():
 @prop
 def ctrl_clock():
     """The countdown over the wall of displays. The middle of its glass is the origin."""
-    return [quad(1.90, .34, (0, 0, .001), "ctrl_count"), b((1.98, .42, .08), (0, 0, -.045), "ctrl_black", .006), b((2.0, .035, .10), (0, .20, -.035), "ctrl_case", .005), b((2.0, .035, .10), (0, -.20, -.035), "ctrl_case", .005),
+    return [b((1.98, .42, .08), (0, 0, -.045), "ctrl_black", .006), b((2.0, .035, .10), (0, .20, -.035), "ctrl_case", .005), b((2.0, .035, .10), (0, -.20, -.035), "ctrl_case", .005),
             b((.035, .42, .10), (-.985, 0, -.035), "ctrl_case", .005), b((.035, .42, .10), (.985, 0, -.035), "ctrl_case", .005)], {"floor": False}
 
 @prop
@@ -650,13 +649,11 @@ def court_scope():
 
 @prop
 def court_board():
-    """A lectern with a printed plan of the island and its pads, its face raked toward the reader."""
+    """A lectern for the plan of the island and its pads, its face raked toward the reader. The plan is a screen."""
     out = []
     for s in (-1, 1):
         out += [b((.012, .80, .09), (s*.52, .41, -.02), "court_paint", .003), b((.13, .010, .16), (s*.52, .005, -.02), "court_paint", .003), slab([(-.30, 1.075), (.26, .777), (.25, .757), (.02, .80), (-.06, .80), (-.30, 1.05)], .012, "court_paint", .002, 1, "zy").move(x=s*.52)]
     face = [b((1.50, .026, .80), (0, 0, 0), "court_paint", .006, X), b((1.52, .034, .018), (0, .002, .400), "court_steel", .003), b((1.52, .034, .018), (0, .002, -.400), "court_steel", .003), b((.018, .034, .80), (-.752, .002, 0), "court_steel", .003), b((.018, .034, .80), (.752, .002, 0), "court_steel", .003)]
-    # Its print is laid from the middle, a tile to 1.6 m.
-    plan = quad(1.48, .78, (0, .0142, 0), "court_plan", "y"); plan.piece = 0.; face.append(plan)
     return out+[p.turn(28, X).move(0, .955, .02) for p in face]
 
 @prop

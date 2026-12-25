@@ -273,12 +273,11 @@ def board(name):
 def hall_next_launch(): return board("hall_next_launch")
 
 @prop
-def hall_next_academic(): return board("hall_next_academic")
 
 @prop
 def hall_ways():
-    """Where the trains and the way out are, for someone coming along the platform."""
-    return [box((1.58, .56, .07), (0, 3.02, 0), "hall_case", .012, 2), box((1.50, .497, .004), (0, 3.02, .036), "hall_ways", 0., 1)]+hangers((-.6, .6), 0, HOOK, 3.30)
+    """Where the trains and the way out are, for someone coming along the platform, and on its back the station's name."""
+    return [box((1.58, .56, .07), (0, 3.02, 0), "hall_case", .012, 2), box((1.50, .497, .004), (0, 3.02, .036), "hall_ways", 0., 1), box((1.50, .497, .004), (0, 3.02, -.036), "hall_here", 0., 1)]+hangers((-.6, .6), 0, HOOK, 3.30)
 
 @prop
 def hall_clock():
