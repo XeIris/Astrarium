@@ -53,11 +53,15 @@ void fragment(){
 	vec3 c = meadow;
 	float gloss = .92;
 	if(grown<.99){
-		// A face is seen square on, whichever way it looks; the beds stay level round the corner.
+		// A face is seen square on, whichever way it looks; the beds stay level round the corner, but for a slow sway. With
+		// anything finer in it a bank's beds would rise and fall faster than the bank does, and fold: from far off that
+		// breaks up the rows of a mountainside, and near by it smears.
+		float sway = 1.6*(textureLod(sward_weave,q.yx*.029+.2,6.).b-.5)+3.*(textureLod(sward_weave,q*.0047,5.).b-.5);
+		sway = mix(sway,1.6*(mid-.5),smoothstep(35.,110.,far));
 		bool east = abs(n.x)>abs(n.z)+.35*(small-.5);
 		bool lying = n.y>.82;
 		vec3 t = lying || !east ? vec3(1.,0.,0.) : vec3(0.,0.,1.), b = lying ? vec3(0.,0.,1.) : vec3(0.,-1.,0.);
-		vec2 u = lying ? p.xz : vec2(east ? p.z : p.x,-p.y+1.6*(mid-.5)), ux, uy;
+		vec2 u = lying ? p.xz : vec2(east ? p.z : p.x,-p.y+sway), ux, uy;
 		ux = lying ? dx : vec2(east ? dx.y : dx.x,-dFdx(p.y));
 		uy = lying ? dy : vec2(east ? dy.y : dy.x,-dFdy(p.y));
 		vec4 bed = textureGrad(skin,u*.23,ux*.23,uy*.23), mass = textureGrad(skin,u*vec2(.031,.064)+.4,ux*vec2(.031,.064),uy*vec2(.031,.064));
@@ -74,7 +78,7 @@ void fragment(){
 		vec3 rock = mix(vec3(.205,.194,.158),vec3(.178,.176,.172),smoothstep(250.,1100.,high))*bed.rgb*2.*mix(vec3(1.),mass.rgb*2.,.8)*(.84+.32*broad);
 		// Moss and salt-burnt grass hold on along the ledges.
 		rock = mix(rock,meadow*.9,smoothstep(.50,.66,mass.a+.22*(n.y-.5)+.3*(small-.5))*smoothstep(2.,5.,high)*.75);
-		float beach = lying ? smoothstep(3.6,1.8,high+1.6*rough) : 0.;
+		float beach = smoothstep(.70,.86,n.y+.30*rough)*smoothstep(3.6,1.8,high+1.6*rough);
 		if(beach>.01){
 			vec4 stones = textureGrad(shingle,q*.21,dx*.21,dy*.21);
 			rock = mix(rock,vec3(.27,.245,.215)*stones.rgb*2.*(.62+.76*stones.a),beach);
