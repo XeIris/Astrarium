@@ -62,6 +62,8 @@ var steer := 0.
 var press := 0.
 var brake := 0.
 var reversing := false
+## Somebody is in its way: it brakes by itself and will not set off toward them, whatever the pedals say.
+var wary := false
 var lamps := false
 ## Each wheel: front left, front right, rear left, rear right. How far it stands up from where it rests, m, how
 ## far round it has turned, the load on it, N, and how much of its grip is used, 0 to 1 and over.
@@ -228,6 +230,9 @@ func _controls(dt: float) -> void:
 	if wants!=0. and not stopping: reversing = wants<0.
 	press = move_toward(press,0. if stopping else absf(wants),dt*(2.6 if absf(wants)>press else 6.))
 	brake = move_toward(brake,absf(wants) if stopping else 0.,dt*(3.6 if stopping else 7.))
+	if wary:
+		press = 0.
+		brake = maxf(brake,minf(1.,brake+dt*12.+.3))
 	var base: float = 2.*spec.axle
 	var most: float = minf(spec.lock,atan(base*spec.grip*WEIGHT*EASE/maxf(v*v,.01)))
 	var goal := left*most

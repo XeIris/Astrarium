@@ -150,6 +150,10 @@ func walls(p: Vector3, r: float, foot: float, high: float) -> Vector2:
 	for other: Motorcar in cars.values():
 		if other==driven or other.at.distance_squared_to(p)>90. or absf(other.at.y-foot)>2.5: continue
 		out += _apart(other,p,r)
+	for who in people:
+		var d := Vector2(p.x-who.x,p.z-who.z)
+		var near := d.length()
+		if near<r+PERSON and near>1e-4 and absf(who.y-foot)<2.: out += d/near*(r+PERSON-near)
 	# The sea shoves back up the beach.
 	var y := campus.ground_at(p)
 	if y<Crescent.WATER+.2:
@@ -177,7 +181,33 @@ func soil(p: Vector3) -> Dictionary:
 	return {"grip": grip, "drag": (.012 if hard else .05)+.03*sky.lying+.01*sky.puddles}
 
 func tick(dt: float) -> void:
-	if driven!=null: driven.step(dt,campus.ground_at,soil,walls)
+	if driven==null: return
+	driven.wary = _wary(driven)
+	driven.step(dt,campus.ground_at,soil,walls)
+
+## People near the car she drives, in the terrace's metres (Crowd).
+var people := PackedVector3Array()
+## How far from the middle of somebody a car's side must stay, m.
+const PERSON := .30
+
+# Whether somebody stands so near ahead of a car, or behind one that backs, that it must brake now to stop short of them.
+func _wary(car: Motorcar) -> bool:
+	if people.is_empty(): return false
+	var v := car.pace()
+	var way := signf(v) if absf(v)>.25 else signf(car.ahead)
+	if way==0.: return false
+	var box: Vector3 = car.spec.box
+	var into := Transform3D(Basis(Vector3.UP,car.yaw),car.middle()).affine_inverse()
+	var needs := v*v/(2.*5.5)+absf(v)*.12+.7
+	# The way it is steered bends its path to a circle.
+	var bend: float = tan(car.steer)/(2.*car.spec.axle)
+	for p in people:
+		var q := into*p
+		var far := -q.z*way-box.y
+		if absf(q.y)>2. or far<-.4 or far>needs: continue
+		var along := far+box.y
+		if absf(q.x+.5*bend*along*along)<box.x+PERSON+.12: return true
+	return false
 
 func take(id: String) -> void:
 	driven = cars[id]

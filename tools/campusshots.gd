@@ -148,6 +148,18 @@ const VIEWS := {
 	},
 	"trade": {
 		"above": ["trade", Vector3(-210.0, 90.0, 330.0), Vector3(30.0, 0.0, 200.0), 52.0, {}],
+		"folk": ["trade", Vector3(-41.0, 1.7, 158.0), Vector3(-47.0, 1.2, 200.0), 60.0, {"her": Vector3(-30.0, 0.0, 150.0)}],
+		"folk_square": ["trade", Vector3(80.0, 1.8, 216.6), Vector3(56.0, 1.1, 210.0), 58.0, {"her": Vector3(82.0, 0.0, 218.6)}],
+		"folk_tables": ["trade", Vector3(53.6, 1.9, 190.0), Vector3(34.0, 1.0, 184.0), 58.0, {"her": Vector3(58.0, 0.0, 192.0)}],
+		"folk_rail": ["trade", Vector3(-45.6, 1.7, 122.0), Vector3(-52.0, 1.0, 138.0), 56.0, {"her": Vector3(-40.0, 0.0, 118.0)}],
+		"folk_leans": ["trade", Vector3(1.9, 1.5, 1.2), Vector3(0.0, 1.05, 0.1), 50.0, {"folk": "rail"}],
+		"folk_talks": ["trade", Vector3(1.6, 1.6, 2.3), Vector3(0.0, 1.1, 0.3), 50.0, {"folk": "hear"}],
+		"folk_sits": ["trade", Vector3(1.0, 1.2, 1.9), Vector3(0.0, 0.8, 0.0), 50.0, {"folk": "sit"}],
+		"folk_phones": ["trade", Vector3(-1.2, 1.4, 1.8), Vector3(0.0, 0.85, 0.0), 50.0, {"folk": "sit_phone"}],
+		"folk_walks": ["trade", Vector3(1.5, 1.5, 2.4), Vector3(0.0, 0.95, 0.0), 50.0, {"folk": "stroll"}],
+		"folk_face": ["trade", Vector3(0.35, 1.62, 1.25), Vector3(0.0, 1.42, 0.0), 40.0, {"folk": "stroll"}],
+		"folk_her": ["trade", Vector3(0.5, 1.45, 2.5), Vector3(0.45, 1.0, 0.0), 50.0, {"folk": "stroll", "beside": Vector3(1.0, 0.0, 0.0), "seen": true}],
+		"folk_over": ["trade", Vector3(-20.0, 26.0, 150.0), Vector3(-30.0, 0.0, 205.0), 62.0, {"her": Vector3(-30.0, 0.0, 150.0)}],
 		"square": ["trade", Vector3(114.0, 2.6, 236.0), Vector3(20.0, 2.0, 200.0), 62.0, {}],
 		"walk": ["trade", Vector3(-30.0, 2.1, 300.0), Vector3(-50.0, 1.2, 212.0), 60.0, {}],
 		"beach": ["trade", Vector3(6.0, 2.6, 52.0), Vector3(-60.0, -4.0, -40.0), 62.0, {"her": Vector3(8.0, 0.0, 54.0)}],
@@ -383,6 +395,14 @@ const VIEWS := {
 		"apron": ["air", Vector3(-70.0, 2.1, 246.0), Vector3(20.0, 9.0, 216.0), 74.0, {}],
 		"terminal": ["air", Vector3(112.0, 2.2, 226.0), Vector3(62.0, 6.0, 206.0), 74.0, {}],
 		"hall": ["air", Vector3(56.0, 2.1, 214.0), Vector3(20.0, 3.6, 205.0), 74.0, {"her": Vector3(52.0, 0.0, 212.0)}],
+		"gate": ["air", Vector3(23.4, 2.2, 256.4), Vector3(8.0, 2.0, 261.4), 62.0, {"her": Vector3(20.6, 0.0, 259.0)}],
+		"gate_out": ["air", Vector3(-8.0, 3.4, 246.5), Vector3(2.0, 2.0, 260.5), 68.0, {"her": Vector3(-9.0, 0.0, 251.0)}],
+		"air_ramp": ["air", Vector3(1.6, 3.0, 259.4), Vector3(-14.0, 4.2, 259.6), 66.0, {"her": Vector3(-1.6, 0.0, 259.7)}],
+		"air_cab": ["air", Vector3(-15.6, 5.1, 259.9), Vector3(-20.0, 4.6, 260.4), 74.0, {"her": Vector3(-18.0, 3.3, 259.2)}],
+		"air_stair": ["air", Vector3(-9.0, 2.0, 249.0), Vector3(-17.5, 3.0, 260.0), 66.0, {"her": Vector3(-11.0, 0.0, 255.0)}],
+		"splash": ["air", Vector3(-30.0, 1.9, 236.0), Vector3(-34.0, 0.3, 236.6), 52.0, {"her": Vector3(-33.0, 0.0, 236.0)}],
+		"engine": ["air", Vector3(-21.6, 2.1, 254.6), Vector3(-25.8, 2.1, 258.4), 52.0, {"her": Vector3(-23.4, 0.0, 257.4)}],
+		"engine_back": ["air", Vector3(-36.4, 2.0, 273.0), Vector3(-29.0, 1.9, 269.7), 52.0, {"her": Vector3(-34.0, 0.0, 271.8)}],
 		"taxiway": ["air", Vector3(-440.0, 30.0, 180.0), Vector3(-1200.0, 0.0, 420.0), 60.0, {}],
 		"stop": ["tram", ["city", 2, 1], [Vector3(6.0, 1.9, 13.0), Vector3(-2.0, 1.4, -3.0)], 66.0, {}],
 		"street": ["tram", ["city", 4, 1], [Vector3(1.6, 1.6, 26.0), Vector3(-2.0, 1.6, -8.0)], 66.0, {}],
@@ -395,14 +415,6 @@ const VIEWS := {
 		"bend_joint": ["bend", ["lake", 6752, 1], [Vector3(7.0, 2.6, 2.0), Vector3(0.0, 1.5, -7.0)], 56.0, {}],
 		"bend_in": ["bend", ["lake", 6752, 1], [Vector3(0.0, 2.0, 3.5), Vector3(0.0, 1.5, -9.0)], 72.0, {}],
 		"ride_sit": ["bend", ["lake", 6500, 1], [Vector3(0.0, 2.0, 3.5), Vector3(0.0, 1.5, -9.0)], 72.0, {"tram": {"z": -.4, "turn": 1.2, "sits": true}}],
-		"gate": ["air", Vector3(23.4, 2.2, 256.4), Vector3(8.0, 2.0, 261.4), 62.0, {"her": Vector3(20.6, 0.0, 259.0)}],
-		"gate_out": ["air", Vector3(-8.0, 3.4, 246.5), Vector3(2.0, 2.0, 260.5), 68.0, {"her": Vector3(-9.0, 0.0, 251.0)}],
-		"air_ramp": ["air", Vector3(1.6, 3.0, 259.4), Vector3(-14.0, 4.2, 259.6), 66.0, {"her": Vector3(-1.6, 0.0, 259.7)}],
-		"air_cab": ["air", Vector3(-15.6, 5.1, 259.9), Vector3(-20.0, 4.6, 260.4), 74.0, {"her": Vector3(-18.0, 3.3, 259.2)}],
-		"air_stair": ["air", Vector3(-9.0, 2.0, 249.0), Vector3(-17.5, 3.0, 260.0), 66.0, {"her": Vector3(-11.0, 0.0, 255.0)}],
-		"splash": ["air", Vector3(-30.0, 1.9, 236.0), Vector3(-34.0, 0.3, 236.6), 52.0, {"her": Vector3(-33.0, 0.0, 236.0)}],
-		"engine": ["air", Vector3(-21.6, 2.1, 254.6), Vector3(-25.8, 2.1, 258.4), 52.0, {"her": Vector3(-23.4, 0.0, 257.4)}],
-		"engine_back": ["air", Vector3(-36.4, 2.0, 273.0), Vector3(-29.0, 1.9, 269.7), 52.0, {"her": Vector3(-34.0, 0.0, 271.8)}],
 		"ride_sit_end": ["bend", ["lake", 6752, 1], [Vector3(0.0, 2.0, 3.5), Vector3(0.0, 1.5, -9.0)], 72.0, {"tram": {"z": 10.4, "turn": -1.2, "sits": true}}],
 		"ride_out": ["bend", ["lake", 6752, 1], [Vector3(0.0, 2.0, 3.5), Vector3(0.0, 1.5, -9.0)], 72.0, {"tram": {"z": 0.0, "out": true}}],
 		"ride_out_city": ["bend", ["city", 3240, 1], [Vector3(0.0, 2.0, 3.5), Vector3(0.0, 1.5, -9.0)], 72.0, {"tram": {"z": 0.0, "sits": true, "out": true}}],
@@ -581,6 +593,22 @@ func take_row(area: String, view: String, row: Array, sky: String) -> void:
 		while not ex.campus._due.is_empty() or ex.campus._raising != null: ex.campus.attend(true)
 	await take_laid(area, view, row, sky)
 
+# The camera beside somebody who does what is asked for: its place and what it looks at are in their metres, facing +z.
+func _find(row: Array) -> Array:
+	var n := int(args.get("nth", "0"))
+	for p in ex.campus.crowds[0].parties.values():
+		for b in p.bodies:
+			if not b.shown or b.clip != row[4].folk: continue
+			if n > 0:
+				n -= 1
+				continue
+			var on := Transform3D(Basis(Vector3.UP, b.yaw), Vector3(b.at.x, Crescent.LEVEL, b.at.y))
+			if row[4].has("beside"):
+				ex.motion.stand(on*(row[4].beside as Vector3), b.yaw)
+				ex.she.sample(ex.motion)
+			return [row[0], on*(row[1] as Vector3), on*(row[2] as Vector3), row[3], row[4]]
+	return row
+
 func take_laid(area: String, view: String, row: Array, sky: String) -> void:
 	var place: String = row[0]
 	var options: Dictionary = row[4]
@@ -617,6 +645,10 @@ func take_laid(area: String, view: String, row: Array, sky: String) -> void:
 		main.animate(0.0 if i > 2 else 1.0/60.0)
 		# What a camera took is on its screen a look later.
 		if i in [5, 9]: ex.campus.screens.advance(1.0, ex.motion.pos)
+		for crowd in ex.campus.crowds:
+			crowd.open = args.get("people", "1") == "1"
+			if i in [4, 6]: crowd.settle()
+		if i==8 and options.has("folk"): row = _find(row)
 		if not options.has("drive") and not options.has("tram"):
 			ex.she.visible = options.has("seen")
 			aim(cam, row)

@@ -76,6 +76,8 @@ var bays: Array[Dictionary] = []
 ## What stops her that was not built here and may be gone the next moment, the cars round her: each [its metres in
 ## the place's, on the level, and the ground it covers in its own].
 var movers: Array[Array] = []
+## Who else is about, whom its doors open for as they do for her.
+var callers := PackedVector3Array()
 var _cells := {}
 ## The island round it, once there is one, and whether its own ground is there, to be asked what lies beyond its floors.
 var campus: Campus = null
@@ -318,7 +320,9 @@ func attend(p: Vector3, dt: float) -> bool:
 	var moved := false
 	for gate in gates:
 		var was := gate.open
-		gate.open = move_toward(gate.open,1. if gate.called(p) else 0.,dt*2.4)
+		var called := gate.called(p)
+		for other in callers: called = called or gate.called(other)
+		gate.open = move_toward(gate.open,1. if called else 0.,dt*2.4)
 		moved = moved or gate.open!=was
 	return moved
 

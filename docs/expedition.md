@@ -586,6 +586,40 @@ speed and on the train. **M** opens the whole island, north up: drag to move it,
 It shows and does not move her. Its ground is shaded from the heights she walks on, its buildings are the
 roofs that keep the rain off and the towns' own plots, and its trams are where they are now, so none is drawn a second time by hand. Only the names (`IslandMap.NAMES`) are.
 
+### The people
+
+Trade is the first place with people: some fifty about the promenade, the square, the market and the pier at midday, more
+than half of them in twos and threes, a third as many in the rain and hardly anybody at night. They walk, sit, lean on the
+rail, talk by turns, look at their phones and drink at the tables, and come and go by the station, the boat, the halls'
+doors and the path north. They are adults of every age, and nobody has a name or a line to say yet.
+
+| Part | Where |
+| --- | --- |
+| Heads, hair and clothes, made by script | [model_sources/people](../model_sources/people/build.py) into `assets/people/people.glb` |
+| What they do, frame by frame, as one picture | [moves.gd](../sim/expedition/people/moves.gd), drawn by [bake.gd](../tools/people/bake.gd) with the explorer's own walk and joints |
+| Who somebody is, and their one mesh | [folk.gd](../sim/expedition/people/folk.gd) |
+| Where one can sit, lean and talk at a place, and the ways between | [haunts.gd](../sim/expedition/people/haunts.gd), and [harbour_folk.gd](../sim/expedition/people/harbour_folk.gd) for what is Trade's own |
+| A day: who comes when, and what they do at any second of it | [rounds.gd](../sim/expedition/people/rounds.gd) |
+| Their bodies, and what she and her car have to do with them | [crowd.gd](../sim/expedition/people/crowd.gd) |
+
+- A day follows from its number, the weather and the place alone. `Rounds.at` says where somebody is at a second without
+  the seconds before it, so nothing of them is saved and a jump of the clock costs nothing. Whatever is booked is booked
+  once: no two ever want one seat.
+- Only what she causes is decided as it happens: a look, a step aside, a wait of four seconds before they give up and go
+  home, and the way back from a car. It fades again, and they are where their day has them. When it begins to rain
+  those of the dry day go home and those of the wet one, who keep under roofs, come in.
+- The seats, tables, rails and walls are read off the place's own `props`, `solids` and `shelters`. A bench that is moved
+  takes its sitters with it. `HarbourFolk` adds only what cannot be read: where one may walk, stand talking and come from.
+- They are in `Precinct.movers` for her and in `Motorpool.people` for the car she drives, which brakes for them by itself
+  (`Motorcar.wary`). Doors open for them (`Precinct.callers`), and a seat somebody has is not offered to her.
+- Nobody is seen to appear or vanish: who is due waits until she looks elsewhere, and so does who is gone.
+- There is no skeleton for each. `folk.gdshaderinc` reads the joints from the picture, two rows of it for a change from
+  one thing to another, so a person costs a mesh, some thirty numbers and 7 µs of script. Fifty of them take under a quarter of
+  a millisecond to draw at medium detail on an M5.
+- `peoplecheck` walks a dry day and a wet one through (`part=day`), stands in their way and sits beside them
+  (`part=meet`), and drives at them and has it rain (`part=wheel`).
+- For another place: a plan like `HarbourFolk.plan()` and a row in `Crowd.PLACES`.
+
 ### Cars
 
 The car parks have a small electric car in most bays, and a minibus waits at each stop. The hatchbacks, vans and town cars

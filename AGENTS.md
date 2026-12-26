@@ -165,6 +165,10 @@ car is `Motorcar` (SI, no scene access), stopped by `Precinct.shove` and so by w
 least 6 m wide between a car park and the road. See [the weather](docs/expedition.md#the-hour-and-the-weather) and
 [cars](docs/expedition.md#cars).
 
+The people (`sim/expedition/people/`) follow from the day, the clock and the weather: `Rounds.at` must give the same for a second whether
+or not the ones before it were asked for, so nothing of them is saved. What only she causes (a look, a step aside) stays in `Crowd` and fades.
+Their seats, rails and ways are read off the place's own `props` and `solids`. See [the people](docs/expedition.md#the-people).
+
 She is `sim/character/`, whose mesh
 and folds are built by `tools/portrait/source/` and `tools/wardrobe/source/` (foundation before wardrobe: the
 suits borrow its weights). An outfit, colour or shape is an id in `Appearance`, which a save stores: add ids,
@@ -321,7 +325,7 @@ frozen numeric reference must be explained, never hidden by wider tolerances.
 - saved games, their slots, the save card, the title menus or Planetary exploration's
   world map: `tools/gamesavecheck.tscn` (`-- settings=default`)
 - the Expedition, its place, locker, seat or save: `tools/expeditioncheck.tscn` (`-- settings=default title=0`);
-  the campus beyond the terrace, its map, train, Launch area and pads: `tools/campuscheck.tscn` (the same, with `part=ride`, `round`, `places`, `sky`, `drive`, `ground`, `town`, `near` (a town's near models alone) or `tram`); how the cars and the minibus drive: `tools/motorcheck.gd`; a model one can see through from behind: `tools/seethrough.gd`; how it looks and what a frame of it costs: `tools/campusshots.tscn` (`shots=/abs/dir perf=1`, in a window);
+  the campus beyond the terrace, its map, train, Launch area and pads: `tools/campuscheck.tscn` (the same, with `part=ride`, `round`, `places`, `sky`, `drive`, `ground`, `town`, `near` (a town's near models alone) or `tram`); how the cars and the minibus drive: `tools/motorcheck.gd`; the people: `tools/peoplecheck.tscn` (`part=day`, `meet` or `wheel`), and `tools/people/studio.tscn` to look them over; a model one can see through from behind: `tools/seethrough.gd`; how it looks and what a frame of it costs: `tools/campusshots.tscn` (`shots=/abs/dir perf=1`, in a window);
   its lander on the Moon, her walk, what she sets down, and what survives a look elsewhere: `tools/mooncheck.tscn` (the same);
   the explorer's mesh, outfits, motion or head: `tools/portraitcheck.gd`, `tools/wardrobecheck.gd` and
   `tools/fieldcheck.gd`; her fit in the shuttle's seat: `tools/seatcheck.gd`, with and without `assets=0`

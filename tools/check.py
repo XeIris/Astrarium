@@ -61,6 +61,8 @@ CHANGED_RULES = (
     (("sim/expedition/*", "shaders/expedition/*", "assets/campus/*", "ui/expedition_panel.gd", "ui/island_map.gd", "shaders/ui/island_map*", "sim/titlereel.gd", "tools/expeditioncheck.*", "tools/campuscheck.*", "tools/motorcheck.gd"),
      ("expeditioncheck", "campuscheck-*", "motorcheck", "gamesavecheck", "hud*", "_soak_check-expedition", "_soak_check-start_screen", "mooncheck")),
     (("assets/campus/*", "sim/expedition/*finishes.gd", "tools/seethrough.gd*"), ("seethrough",)),
+    (("sim/expedition/people/*", "assets/people/*", "shaders/expedition/folk*", "sim/expedition/precinct.gd", "sim/expedition/harbour_park.gd", "sim/expedition/skies.gd", "sim/expedition/motorcar.gd", "sim/expedition/motorpool.gd",
+      "sim/expedition/campus.gd", "sim/expedition/expedition.gd", "assets/campus/props/quay_*", "tools/peoplecheck.*", "tools/campuscheck.gd", "tools/expeditioncheck.gd"), ("peoplecheck-*",)),
     # The complexes and rockets at the campus's pads are the flights' own.
     (("sim/flight/launchsite.gd", "sim/flight/craftmodel.gd", "sim/flight/craftassets.gd", "sim/character/motion.gd", "sim/character/footing.gd", "sim/character/step.gd",
       "sim/character/sitting.gd", "sim/character/passenger.gd", "sim/save_game.gd"), ("campuscheck-*",)),
@@ -402,10 +404,10 @@ def checks(suite, godot, output, repeat, export_preset):
         yield script("portraitcheck", r"^PORTRAITCHECK DONE checks=[1-9]\d* failures=0$")
         yield script("wardrobecheck", r"^WARDROBECHECK DONE checks=[1-9]\d* failures=0$")
         yield script("fieldcheck", r"^FIELDCHECK DONE checks=[1-9]\d* failures=0$")
-        # Scenario files: the built-ins against the builds they replaced, every refusal, and upload through the stage.
-        yield headless_scene("scenariofilecheck", r"^SCENARIOFILE DONE [1-9]\d* checks, 0 failures$")
         # The campus's models from every side: nowhere is one seen by a back that is not drawn.
         yield script("seethrough", r"^SEETHROUGH DONE models=[1-9]\d* failures=0$")
+        # Scenario files: the built-ins against the builds they replaced, every refusal, and upload through the stage.
+        yield headless_scene("scenariofilecheck", r"^SCENARIOFILE DONE [1-9]\d* checks, 0 failures$")
         yield headless_scene("voyagercheck", r"^VOYAGER DONE failures=0$", "title=0")
         yield script("cameracheck", r"^CAMERACHECK DONE checks=[1-9]\d* failures=0$")
         yield script("invariantcheck", r"^INVARIANTCHECK DONE checks=[1-9]\d* failures=0 native=(?:true|false)$")
@@ -574,6 +576,10 @@ def checks(suite, godot, output, repeat, export_preset):
         for part in ("ride", "round", "places", "sky", "drive", "ground", "town", "tram"):
             campus = headless_scene("campuscheck", r"^CAMPUSCHECK DONE checks=[1-9]\d* failures=0$", "settings=default", "title=0", f"part={part}")
             yield (f"campuscheck-{part}", *campus[1:])
+        # The people at Trade: their day on its own, then with her on foot among them, and at the wheel and in the rain.
+        for part in ("day", "meet", "wheel"):
+            people = headless_scene("peoplecheck", r"^PEOPLECHECK DONE checks=[1-9]\d* failures=0$", "settings=default", "title=0", f"part={part}")
+            yield (f"peoplecheck-{part}", *people[1:])
         # The Expedition on the Moon: a landed lander kept through a walk, a save, a preview of another world and a
         # half day of readings. title=0 as above.
         yield headless_scene("mooncheck", r"^MOONCHECK DONE checks=[1-9]\d* failures=0$", "settings=default", "title=0")

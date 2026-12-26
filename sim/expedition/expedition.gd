@@ -856,6 +856,19 @@ const SITS := {"bench": [[.7,.02,0]], "room_chair": [[0.,.08,-1]], "room_seat": 
 	"pine_chair": [[0.,.10,1]], "pine_boots": [[.5,.12,1]],
 	"quay_picnic": [[.6,-.66,1],[.6,-.66,-1]], "quay_chess": [[0.,-.74,1],[0.,-.74,-1]], "yard_table": [[.6,-.66,1],[.6,-.66,-1]]}
 
+# Where along a seat she sits down, who would like to at `x`: beside whoever is there already, or INF if there is no room.
+func _beside(seat_: Transform3D, side: float, half: float, x: float) -> float:
+	const WIDE := .64
+	for crowd in campus.crowds:
+		var there := crowd.sitters(campus._frame*seat_,side)
+		for other in there:
+			if absf(x-other)>=WIDE: continue
+			var to := [other+WIDE,other-WIDE].filter(func(q: float) -> bool: return absf(q)<=half and not Array(there).any(func(o: float) -> bool: return absf(o-q)<WIDE-.01))
+			if to.is_empty(): return INF
+			to.sort_custom(func(a: float, b: float) -> bool: return absf(a-x)<absf(b-x))
+			return to[0]
+	return x
+
 # A seat beside her: facing the side she is on, where it has no back.
 func _bench() -> Dictionary:
 	var best := {}
@@ -869,6 +882,8 @@ func _bench() -> Dictionary:
 			var ahead: float = there.z*side-row[1]
 			if absf(there.x)>row[0]+.70 or ahead>.95 or ahead<-.80: continue
 			var spot := Vector3(clampf(there.x,-row[0],row[0]),0.,row[1]*side)
+			spot.x = _beside(prop.at,side,row[0],spot.x)
+			if spot.x==INF: continue
 			var gap := Vector2(there.x-spot.x,there.z-spot.z).length()
 			if gap>=least: continue
 			least = gap
@@ -1350,7 +1365,7 @@ func _leave_wheel() -> void:
 	she.show_head(true)
 	outside = false
 	var into := campus._frame.affine_inverse()
-	ground.movers = campus.cars.round_her(car.at,campus._frame)
+	ground.movers = campus.movers(car.at)
 	var spots: Array[Vector3] = []
 	for other: bool in [false,true]: spots.append(into*Motorpool.door(car,other))
 	for end: float in [-1.,1.]: spots.append(into*car.middle(end*(car.spec.box.y+.6)))
@@ -1606,7 +1621,7 @@ func advance(dt: float) -> void:
 		_walk_on()
 		campus._near_her = motion.pos
 		if tram.is_empty(): campus.cars.lend(campus._frame*motion.pos)
-		if tram.is_empty(): ground.movers = campus.cars.round_her(campus._frame*motion.pos,campus._frame)+campus.trams.round_her(campus._frame*motion.pos,campus._frame,clock)
+		if tram.is_empty(): ground.movers = campus.movers(campus._frame*motion.pos)
 	var eye_: Vector3 = campus._frame*main.pipe.model_cam.position
 	campus.trams.attend(dt,clock,eye_)
 	if ground is Wayside: campus.shelter(campus._frame*motion.pos)
@@ -1615,6 +1630,8 @@ func advance(dt: float) -> void:
 		town.advance(dt,campus.skies.wind.length())
 		town.tend(eye_,dt)
 	campus.cars.attend(dt,campus._frame*main.pipe.model_cam.position)
+	var meets := at not in [At.SEAT,At.DRIVE] and tram.is_empty() and trip==null
+	for crowd in campus.crowds: crowd.attend(dt,campus._frame*main.pipe.model_cam.transform,campus._frame*motion.pos if meets else Vector3.INF)
 	if ground.attend(motion.pos if at!=At.SEAT else Vector3.INF,dt):
 		campus.slide()
 		_doors_of_train()

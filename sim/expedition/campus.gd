@@ -10,6 +10,7 @@ const Masonry := preload("res://sim/expedition/masonry.gd")
 const Garden := preload("res://sim/expedition/garden.gd")
 const Island := preload("res://sim/expedition/island.gd")
 const Station := preload("res://sim/expedition/station.gd")
+const Crowd := preload("res://sim/expedition/people/crowd.gd")
 const SUN := Vector3(-.89,.27,-.37)
 const WATER := Crescent.WATER
 ## How bright the light that bounces round a room is, against the lamps and the sun.
@@ -199,6 +200,8 @@ const TOWN := "town-"
 const TRAMS := "tram-"
 var cars: Motorpool
 var trams: TramView
+## The people of the places that have any.
+var crowds: Array[Crowd] = []
 var towns: Array[TownView] = []
 var _raising: Raising = null
 var _due: Array[String] = []
@@ -241,6 +244,7 @@ func _wants(id: String) -> PackedStringArray:
 	var out := PackedStringArray()
 	if id==STREETS and not _stocked.has(id): out.append_array(TownKit.files())
 	if Crescent.PADS.has(id): out.append_array(LaunchSite.files(Vehicles.get_vehicle(Crescent.PADS[id].vehicle)))
+	if Crowd.PLACES.has(id) and not areas.has(id): out.append_array(Crowd.Folk.files())
 	id = _stock_of(id)
 	if Finishes.has(id) and not _stocked.has(id): out.append_array(Finishes.files(id))
 	return out
@@ -317,6 +321,11 @@ func _settle_in(id: String, node: Node3D) -> void:
 	if node is TownView: towns.append(node)
 	if id not in [ROADS,LIFT,CARS,STREETS] and not id.begins_with(LEGS) and not id.begins_with(TOWN) and not id.begins_with(TRAMS):
 		_join(id,node)
+		if node.has_meta("haunts"):
+			var crowd := Crowd.new(self,id,parks[id],node.get_meta("haunts"))
+			node.remove_meta("haunts")
+			node.add_child(crowd)
+			crowds.append(crowd)
 		if node.has_meta("hump"): _hump = node.get_meta("hump")
 		if node.has_meta("field"):
 			fields[id] = node.get_meta("field")
@@ -370,6 +379,12 @@ func finish() -> void:
 		if _files[path]==null and _threaded(path): ResourceLoader.load_threaded_get(path)
 	_files.clear()
 
+## What stops her round `home` that was not built here: cars, trams and people, for the place she is in (Precinct.movers).
+func movers(home: Vector3) -> Array[Array]:
+	var out := cars.round_her(home,_frame)+trams.round_her(home,_frame,skies.clock)
+	for crowd in crowds: out.append_array(crowd.round_her(home,_frame))
+	return out
+
 func masonry() -> Masonry:
 	return Masonry.new()
 
@@ -377,6 +392,7 @@ func _place(id: String) -> Node3D:
 	var on: Precinct = parks[id]
 	var node := _compose(id,on)
 	on.dress(self,node)
+	if Crowd.PLACES.has(id): node.set_meta("haunts",Crowd.prepare(id,on))
 	return node
 
 # What each area is from far off, until it is near and built.
@@ -643,6 +659,15 @@ func land_under(p: Vector3) -> float:
 	var home := _frame*p
 	return ground_at(home)-home.y+p.dot(island.transform.basis.y)
 
+## Where a drop that falls at p lands, in the metres of the place she is in.
+func lands_at(p: Vector3) -> float:
+	var on: Precinct = ground if place=="terrace" else parks.get(place)
+	if on!=null and on.built(Vector2(p.x,p.z)): return on.height(p.x,p.z)
+	# A tram on a hill tilts its metres with it.
+	var home := _frame*p
+	home.y = ground_at(home)
+	return (_frame.affine_inverse()*home).y
+
 ## The same, in the terrace's metres throughout.
 func ground_at(home: Vector3) -> float:
 	var q := Vector2(home.x,home.z)
@@ -659,15 +684,6 @@ func ground_at(home: Vector3) -> float:
 	return Roads.held().over(q,y)
 
 ## All the ground that is drawn round the terrace, as coarse as a map needs.
-## Where a drop that falls at p lands, in the metres of the place she is in.
-func lands_at(p: Vector3) -> float:
-	var on: Precinct = ground if place=="terrace" else parks.get(place)
-	if on!=null and on.built(Vector2(p.x,p.z)): return on.height(p.x,p.z)
-	# A tram on a hill tilts its metres with it.
-	var home := _frame*p
-	home.y = ground_at(home)
-	return (_frame.affine_inverse()*home).y
-
 func around() -> Field:
 	const EVERY := 5.
 	var grid := Vector2i((HILLS.size/EVERY).ceil())+Vector2i.ONE
