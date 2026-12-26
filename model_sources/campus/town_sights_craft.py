@@ -12,13 +12,21 @@ CLEAR, SOOT = "glass", "enamel#33302c"
 def stood(which, extra, title, rows, table=None):
     """A rocket by its rows, with what `extra` makes in its own metres, over its slab."""
     row = CRAFT[which]; half, lift = row["half"], row["lift"]; z = -1.2-half; wide = max(r[1] for r in row["hull"]); sides = 40 if wide > 2 else 32
-    out = hull(row["hull"], sides, 16 if wide > 4 else 12)+hull(row.get("tower", []) if which == "ariane" else [], 12, 6)
+    out = hull(row["hull"], sides, 16 if wide > 4 or any("by" in p for r in row["hull"] for p in r[4:]) else 12)+hull(row.get("tower", []) if which == "ariane" else [], 12, 6)
     for n, turn, far, lean, rows_ in row.get("round", []):
         one = hull(rows_, 24, 8)
         for k in range(n): out += leaned([p.copy() for p in one], far, lean, turn+360*k/n-90)
-    for n, turn, thick, paints, poly in row.get("fins", []): out += [fin(poly, thick, "enamel#"+paints[k % len(paints)]).turn(turn+360*k/n-90) for k in range(n)]
+    out += fins(row)
     out = moved(out+flat(extra(row)), 0, lift, z)
     return out+plinth(half, z=z)+lectern(title, rows, [r for r in row["hull"]+row.get("tower", [])])
+
+def fins(row):
+    out = []
+    for n, turn, thick, paints, poly, *bands in row.get("fins", []):
+        for k in range(n):
+            one = fin(poly, thick, "enamel#"+paints[k % len(paints)])
+            out += [p.turn(turn+360*k/n-90) for p in (banded(one, [(y, "enamel#"+some[k % len(some)]) for y, *some in bands[0]]) if bands else [one])]
+    return out
 
 def table(r, lift, legs=4, mat="enamel#4d5a4c", foot=.45):
     """The steel ring a rocket stands on, with a cone under it that turns the fire aside. `foot` is the slab's top."""
@@ -39,8 +47,14 @@ def lattice(r0, y0, r1, y1, bays, w, mat, corners=4, turn=45.):
     return out
 
 def flag(r, y, turn, wide, high, fields):
-    """A flag as fields of colour on a hull: [x0, x1, y0, y1, paint] of it."""
-    return wrapped([_part([[(wide*(x0+(x1-x0)*i/3-.5), high*(y0-.5), .012+.006*n), (wide*(x0+(x1-x0)*(i+1)/3-.5), high*(y0-.5), .012+.006*n), (wide*(x0+(x1-x0)*(i+1)/3-.5), high*(y1-.5), .012+.006*n), (wide*(x0+(x1-x0)*i/3-.5), high*(y1-.5), .012+.006*n)] for i in range(3)], m) for n, (x0, x1, y0, y1, m) in enumerate(fields)], r, y, turn)
+    """A flag as fields of colour on a hull: [x0, x1, y0, y1, paint] of it. It has as many folds as keep it clear of the curve."""
+    n = max(3, math.ceil(wide/math.sqrt(.07*r))); out = []
+    for k, (x0, x1, y0, y1, m) in enumerate(fields):
+        w = max(1, math.ceil(n*(x1-x0))); at = lambda i, v: (wide*(x0+(x1-x0)*i/w-.5), high*(v-.5), .012+.006*k)
+        out.append(_part([[at(i, y0), at(i+1, y0), at(i+1, y1), at(i, y1)] for i in range(w)], m))
+    # Thirteen stripes are one pale red from further off.
+    if fields is STRIPES: return wrapped(fine(out), r, y, turn)+coarse(flag(r, y, turn, wide, high, [(0, 1, 0, 1, "enamel#c58f84"), (0, .42, 6/13, 1, BLUE)]))
+    return wrapped(out, r, y, turn)
 STRIPES = [(0, 1, 0, 1, "enamel#dedad0")]+[(0, 1, i/6.5, (i+.5)/6.5, RED) for i in range(7)]+[(0, .42, 6/13, 1, BLUE)]
 def thirds(*mats, upright=True): return [(i/3, (i+1)/3, 0, 1, m) if upright else (0, 1, 1-(i+1)/3, 1-i/3, m) for i, m in enumerate(mats)]
 
@@ -62,19 +76,24 @@ def jets(places, throat, exit_, long, sides=12, mat="enamel#7a4a36", light=6):
 @prop
 def rocket_v2():
     def extra(row):
-        out = table(.72, row["lift"])+bell(.20, .37, .55, "enamel#5c5148", sides=20, light=8, n=5, chamber=False)
-        out += seams(.815, [4.28], GREY, 32)+seams(.8255, [5.6, 7.58], GREY, 32)+seams(.655, [10.58], GREY, 32)+seams(.47, [11.88], GREY, 32)
-        out += hatches(.60, 11.2, [0, 90, 180, 270], .44, .62, PALE)+hatches(.74, 9.9, [45, 225], .30, .40, GREY)
+        out = table(.72, row["lift"], mat="enamel#c9bb8a")+bell(.20, .37, .55, "enamel#5c5148", sides=20, light=8, n=5, chamber=False)
+        out += seams(.819, [4.50], "enamel#a5552f", 32)+seams(.655, [10.58], "enamel#a5552f", 32)+seams(.434, [12.08], GREY, 32, .03)
+        out += fine([box((.02, 1.5, .02), (0, 9.95, .73), GREY, bevel=0).turn(b+45) for b in (0, 90, 180, 270)])
+        # Each fin has its number at the foot, on both of its sides.
+        for k, number in enumerate(("I", "II", "III", "IV")):
+            for s in (0, 180): out += fine([letters(number, .20, "enamel#dcdad4", 0, 0, .078, True, .8).turn(s).move(1.42, .45, 0).turn(90*k-90)])
         # The rudders on the fins' tips, and the vanes of graphite in the flame.
-        for k in range(4): out += [box((.34, .30, .05), (1.52, .02, 0), GREY, bevel=0).turn(45+90*k-90)]+fine([box((.16, .30, .03), (.24, -.06, 0), "enamel#1f1f21", bevel=0).turn(45+90*k-90), strut((.56, .45, .0), (1.05, .06, 0), .03, GREY).turn(90*k)])
+        for k in range(4): out += [box((.34, .30, .05), (1.52, .02, 0), "enamel#8a4a3a", bevel=0).turn(90*k)]+fine([box((.16, .30, .03), (.24, -.06, 0), "enamel#1f1f21", bevel=0).turn(90*k), strut((.56, .45, .0), (1.05, .06, 0), .03, GREY).turn(45+90*k)])
         return out
     return stood("v2", extra, "V-2", ["GERMANY, FIRST FLOWN IN 1942", "14.0 M HIGH, 12.5 TONNES", "BUILT AS A WEAPON BY FORCED LABOUR,", "MANY OF WHOM IT KILLED. IN 1944 IT", "WAS THE FIRST THING PEOPLE MADE TO", "REACH SPACE. ALL THAT STAND ROUND", "YOU BEGAN WITH IT."])
 
 @prop
 def rocket_redstone():
     def extra(row):
-        out = table(.78, row["lift"])+bell(.19, .42, .7, "enamel#5c5148", sides=20, light=8, n=5, chamber=False)+seams(.89, [3.08, 6.9, 10.7, 14.38, 15.08, 17.28], GREY, 32, .045)
-        out += flat([stacked("UNITED STATES", .52, BLACK, .89, 13.7, b, 1.32) for b in (0, 180)])+ducts(.89, 1.2, 14.3, [90], .16, .10)+hatches(.89, 16.2, [40, 130, 220, 310], .50, .50, PALE)
+        out = table(.78, row["lift"])+bell(.19, .42, .7, "enamel#5c5148", sides=20, light=8, n=5, chamber=False)+seams(.89, [3.08], BLACK, 32, .05)+seams(.89, [5.3, 7.4, 11.4, 12.9, 14.38], GREY, 32, .03, .008)
+        # Its country in red down both sides, on either side of the black ring where its two tanks meet.
+        out += flat([stacked(word, .50, "enamel#a8353a", .89, top, b, 1.44, 1.2) for b in (0, 180) for word, top in (("UNITED", 14.1), ("STATES", 9.1))])+ducts(.89, 3.2, 14.3, [90], .16, .10)
+        out += fine([letters(w, .12, WHITE, 0, 0, .0, True, 1.).turn(-20, X).move(0, y, r) for w, y, r in (("UNITED", 19.12, .605), ("STATES", 18.92, .678))])
         # The capsule: shingles of beryllium and nickel alloy, a window, its hatch, and the pack of rockets that slows it.
         out += [fine(q) for q in ribbed(.93, 18.06, .72, 18.70, ["enamel#3b3f45"], 24, .02) if getattr(q, "fine", False)]+[fine(q) for q in ribbed(.72, 18.70, .42, 19.50, ["enamel#3b3f45"], 20, .018) if getattr(q, "fine", False)]
         out += seams(.945, [17.96], "steel#8f959a", 32, .10, .03)+fine([box((.22, .30, .03), (0, 19.0, .66), CLEAR, bevel=0).turn(-22, X, (0, 19.0, .62)), box((.44, .50, .03), (0, 18.55, .80), "enamel#2f3338", bevel=.01, segments=1).turn(-20, X, (0, 18.55, .78)).turn(50)])
@@ -107,21 +126,21 @@ def semyorka(row, dark, pale):
 @prop
 def rocket_vostok():
     def extra(row):
-        out = semyorka(row, "enamel#6f746c", "enamel#a3a69d")+seams(1.28, [28.6, 31.16], "enamel#6f746c", 32, .06, .02)+seams(1.29, [35.36], GREY, 32, .04)
+        out = semyorka(row, "enamel#6d7071", "enamel#959896")+seams(1.28, [28.6, 31.16], "enamel#6d7071", 32, .06, .02)+seams(1.29, [35.36], "enamel#6d7071", 32, .04)
         # The round opening in the shroud, through which the pilot's seat would have flown: the ball inside shows its hatch.
-        out += [cyl((0, 33.3, 1.10), (0, 33.3, 1.315), .74, "enamel#6f746c", sides=28, bevel=0), cyl((0, 33.3, 1.20), (0, 33.3, 1.325), .64, "enamel#2b2e30", sides=28, bevel=0), cyl((0, 33.3, 1.2), (0, 33.3, 1.345), .50, "enamel#b9b2a0", sides=24, bevel=0)]+fine([hoop(.44, .02, 0, STEEL, 20, 4).turn(90, X).move(0, 33.3, 1.35)])
+        out += [cyl((0, 33.3, 1.10), (0, 33.3, 1.315), .74, "enamel#6d7071", sides=28, bevel=0), cyl((0, 33.3, 1.20), (0, 33.3, 1.325), .66, "enamel#2b2e30", sides=28, bevel=0), cyl((0, 33.3, 1.2), (0, 33.3, 1.345), .54, "enamel#d9d6cc", sides=24, bevel=0)]+fine([hoop(.44, .02, 0, STEEL, 20, 4).turn(90, X).move(0, 33.3, 1.35)])
         return out+hatches(1.29, 32.0, [120, 240], .5, .4, PALE)
     return stood("vostok", extra, "VOSTOK", ["SOVIET UNION, 1961", "38.4 M HIGH, 287 TONNES", "ON 12 APRIL 1961 IT TOOK THE FIRST", "HUMAN BEING ROUND THE EARTH, IN 108", "MINUTES. FOUR BOOSTERS LEAN ON ONE", "CORE, WITH TWENTY MOUTHS OF FIRE", "BENEATH. ITS KIND FLIES STILL."])
 
 @prop
 def rocket_soyuz():
     def extra(row):
-        dark, pale = "enamel#6a7068", "enamel#d2d0c7"; out = semyorka(row, dark, pale)+seams(1.33, [28.9, 30.66, 35.56], dark, 32, .06, .02)+seams(1.5, [36.36, 41.56], GREY, 36, .05)
+        dark, pale = "enamel#55564e", "enamel#dedcd6"; out = semyorka(row, dark, "enamel#7f8076")+seams(1.33, [28.9, 30.66, 35.56], dark, 32, .06, .02)+seams(1.5, [36.36, 41.56], GREY, 36, .05)
         # Grid fins folded on the shroud, and the tower with its ring of mouths.
         for k in range(4): out += moved([box((1.15, 1.35, .09), (0, 38.1, 1.60), "steel#7d8285", bevel=0)]+fine([box((1.10, .02, .05), (0, 37.5+.17*i, 1.665), "enamel#3a3d40", bevel=0) for i in range(8)]+[box((.02, 1.3, .05), (-.48+.16*i, 38.1, 1.67), "enamel#3a3d40", bevel=0) for i in range(7)]), turn=90*k+45)
         for k in range(8): out += moved(fine([turned([(.11, 0), (.05, .24), (.04, .40)], STEEL, 8, 5).turn(30, X).move(0, 46.5, .46), turned([(.04, .2), (.10, .0)], SOOT, 8, 5).turn(30, X).move(0, 46.5, .46)]), turn=45*k)
         out += [turned([(.62, 44.18), (.42, 44.3)], pale, 20, 8)]+hatches(1.5, 40.2, [0], .62, .62, GREY)+hatches(1.5, 39.4, [120, 240], .36, .36, PALE)
-        return out+flag(1.5, 41.0, 0, .72, .48, thirds(WHITE, BLUE, RED, upright=False))
+        return out+flat([flag(1.5, 40.9, b, 1.05, .66, thirds(WHITE, BLUE, RED, upright=False)) for b in (12, 192)])+flat([stacked("CO\u042e3 TMA", .48, "enamel#b03a35", 1.5, 40.6, b, 1.22, 1.1) for b in (40, 220)])
     return stood("soyuz", extra, "SOYUZ", ["RUSSIA, 2001 TO 2019", "49.5 M HIGH, 305 TONNES", "NO OTHER ROCKET HAS CARRIED PEOPLE", "FOR SO LONG. UNDER THE SAME FIVE", "ENGINE BLOCKS AS VOSTOK'S IT HAS A", "LARGER THIRD STAGE, AND A SHIP FOR", "THREE INSIDE THE WHITE SHROUD."])
 
 @prop
@@ -130,10 +149,11 @@ def rocket_titan():
         out = table(1.45, row["lift"]-.9, 6, "enamel#5c6468")
         for p in flat(out): p.move(0, .9, 0)
         for x in (-.72, .72): out += [p.move(x, -.35, 0) for p in bell(.20, .56, 1.25, "enamel#6b5f56", sides=20, light=8, n=5, hoops=2)]
-        out += [turned([(1.525, 1.3), (0, 1.32)][::-1], SOOT, 24, 10)]+seams(1.525, [2.08, 6.4, 11.2, 19.56, 21.56, 24.4, 27.36], GREY, 40, .06, .015)
+        out += [turned([(1.525, 1.3), (0, 1.32)][::-1], SOOT, 24, 10)]+seams(1.525, [2.68, 9.18, 12.28, 27.36], GREY, 40, .05, .012)+seams(1.525, [18.2, 24.4, 24.9, 26.2, 26.7], WHITE, 40, .05, .012)
         # Holes that let the second stage's fire out while the first still pushes.
-        out += [q for k in range(10) for q in wrapped([_part([[(.17*math.cos(math.tau*i/12), .42*math.sin(math.tau*i/12), .01) for i in range(12)]], "enamel#232527")], 1.525, 20.6, 36*k)]
-        out += ducts(1.525, 2.4, 19.4, [90, 270], .26, .14, "enamel#b0b2af")+flat([stacked("UNITED STATES", .70, BLACK, 1.525, 17.6, b, 1.3) for b in (0, 180)])+flag(1.525, 25.4, 0, 1.5, .84, STRIPES)+flag(1.525, 25.4, 180, 1.5, .84, STRIPES)
+        out += [q for k in range(16) for q in wrapped([_part([[(.13*math.cos(math.tau*i/12), .13*math.sin(math.tau*i/12), .01) for i in range(12)]], "enamel#232527")], 1.525, 18.70, 22.5*k)]
+        out += ducts(1.525, 11.2, 18.95, [-20, 160], .24, .15, WHITE)+ducts(1.525, 7.4, 10.8, [-20, 160], .24, .15, WHITE)+ducts(1.525, 23.0, 24.2, [-20, 160], .20, .14, WHITE)+flat([stacked("UNITED STATES", .46, BLACK, 1.525, 18.0, b, 1.33, 1.1) for b in (10, 190)])
+        out += hatches(1.525, 25.4, [-20, 160], .66, .66, WHITE)+hatches(1.525, 25.6, [-58, 24, 122, 204], .24, .30, "enamel#33363a")+hatches(1.525, 3.4, [10, 130, 250], .5, .4, PALE)
         # The ship: its white adapter with the lines of the radiator, two windows, two hatches.
         out += fine([turned([(1.525+(y-27.4)*(-.158)+.003, y), (1.525+(y-27.4)*(-.158)+.012, y+.02), (1.525+(y-27.4)*(-.158)+.0, y+.04)], PALE, 32) for y in (27.75, 28.1, 28.45, 28.8, 29.15, 29.5)]+[band(1.145, 29.76, .08, STEEL, .02, 32)])
         tilt = math.degrees(math.atan2(1.145-.49, 2.1)); r = lambda y: 1.145-(y-29.8)*(.655/2.1)
@@ -141,16 +161,23 @@ def rocket_titan():
         return out
     return stood("titan", extra, "GEMINI-TITAN II", ["UNITED STATES, 1964 TO 1966", "33.2 M HIGH, 154 TONNES", "ON IT TWO PEOPLE AT A TIME LEARNT", "WHAT GOING TO THE MOON WOULD ASK:", "TO STEP OUTSIDE, TO FIND ANOTHER", "SHIP AND DOCK WITH IT, AND TO STAY", "UP FOR TWO WEEKS."])
 
+GOLD, GREEN, CROSS = "enamel#d3a53a", "enamel#3f7a5c", lambda field, *arms: [(0, 1, 0, 1, field)]+[q for m, w in arms for q in ((.36-w/2, .36+w/2, 0, 1, m), (0, 1, .5-w*.65, .5+w*.65, m))]
+# The countries that built it, by twos: Austria, Belgium, Denmark, France, Germany, Ireland, then Italy, the Netherlands, Norway, Spain, Sweden, Switzerland.
+TWELVE = [thirds(RED, WHITE, RED, upright=False), thirds("enamel#2b2d30", GOLD, RED), CROSS(RED, (WHITE, .14)), thirds(BLUE, WHITE, RED), thirds("enamel#2b2d30", RED, GOLD, upright=False), thirds(GREEN, WHITE, "enamel#cf7a35"),
+          thirds(GREEN, WHITE, RED), thirds(RED, WHITE, BLUE, upright=False), CROSS(RED, (WHITE, .24), (BLUE, .12)), [(0, 1, 0, 1, RED), (0, 1, .27, .73, GOLD)], CROSS(BLUE, (GOLD, .16)), [(0, 1, 0, 1, RED), (.42, .58, .2, .8, WHITE), (.27, .73, .39, .61, WHITE)]]
+
 @prop
 def rocket_ariane():
     def extra(row):
         out = [p.move(0, .1, 0) for p in bell(.17, 1.05, 2.1, "enamel#6d6258", sides=28, light=10, n=8, hoops=5)]+[turned([(2.10, 2.60), (0, 2.62)][::-1], SOOT, 28, 10)]
-        out += seams(2.7, [3.96, 9.5, 24.56, 30.46, 34.56, 45.56], GREY, 36, .08, .02)+ducts(2.7, 4.4, 30.2, [35, 215], .34, .20)
-        out += fine([box((.04, 11.4, .03), (0, 40.2, 2.705), GREY, bevel=0).turn(b) for b in (0, 180)])+flat([wrapped([letters("ARIANE 5", 1.15, BLUE, 0, 0, .02, True, 1.1).turn(90, Z)], 2.7, 40.0, b) for b in (-38, 142)])
+        out += seams(2.7, [5.16, 25.76, 30.46], GREY, 36, .08, .02)+seams(2.7, [31.56, 34.0, 34.52], "enamel#54585c", 36, .07, .015)+seams(2.7, [45.56], GREY, 36, .04, .01)+ducts(2.7, 5.3, 30.2, [35, 215], .34, .20)
+        # The tank wears its insulation in tiles, whose joints show.
+        out += fine([band(2.7, 5.2+20.6*i/16, .05, "enamel#b4bcc0", .008, 36) for i in range(1, 16)]+[box((.045, 20.6/16, .012), (0, 5.2+20.6*(i+.5)/16, 2.704), "enamel#b4bcc0", bevel=0).turn(30*k+15*(i % 2)) for i in range(16) for k in range(12)]+[box((.045, 2.4, .012), (0, 32.8, 2.704), "enamel#9aa3a8", bevel=0).turn(30*k) for k in range(12)])
+        out += fine([box((.04, 11.4, .03), (0, 40.2, 2.705), GREY, bevel=0).turn(b) for b in (0, 180)])
         far = row["round"][0][2]
         for s in (-1, 1):
-            one = [p.move(0, .05, 0) for p in bell(.55, 1.42, 1.5, "enamel#4a4d50", sides=24, light=10, n=5, chamber=False)]+[turned([(1.72, 1.40), (.5, 1.42)][::-1], SOOT, 24, 10)]+seams(1.525, [3.36, 10.4, 17.4, 26.96], GREY, 32, .10, .02)+ducts(1.525, 3.6, 26.8, [90*s], .24, .14)
-            one += [strut((-s*1.5, y, z), (-s*2.0, y+dy, z*.5), .09, STEEL) for y, z, dy in ((5.0, .6, .0), (5.0, -.6, 0), (26.0, 0, .0))]+[p for k, f in enumerate([thirds(BLUE, WHITE, RED), thirds("enamel#2b2d30", RED, "enamel#d3a53a", upright=False), thirds("enamel#3f7a5c", WHITE, RED), [(0, 1, 0, 1, RED), (0, 1, .27, .73, "enamel#d3a53a")], thirds("enamel#2b2d30", "enamel#d3a53a", RED), [(0, 1, 0, 1, BLUE), (.28, .42, 0, 1, "enamel#d3a53a"), (0, 1, .42, .58, "enamel#d3a53a")]]) for p in flag(1.525, 22.6-k*.95, 0, .95, .62, f)]
+            one = [p.move(0, .05, 0) for p in bell(.55, 1.42, 1.5, "enamel#4a4d50", sides=24, light=10, n=5, chamber=False)]+[turned([(1.72, 1.40), (.5, 1.42)][::-1], SOOT, 24, 10)]+seams(1.525, [3.36, 10.4, 19.6, 26.9], "enamel#6f664e", 32, .10, .02)+ducts(1.525, 3.6, 26.8, [90*s], .24, .14)
+            one += [strut((-s*1.5, y, z), (-s*2.0, y+dy, z*.5), .09, STEEL) for y, z, dy in ((5.0, .6, .0), (5.0, -.6, 0), (26.0, 0, .0))]+[p for k, f in enumerate(TWELVE) for p in flag(1.525, (25.6 if k < 6 else 18.4)-(k % 6)//2*.74, 16 if k % 2 else -16, .80, .62, f)]
             # It stands on its boosters, as it did on the pad.
             one += [box((.5, 2.15, .5), (1.35*math.cos(a), .35, 1.35*math.sin(a)), "enamel#5c6468", bevel=.03, segments=1) for a in (.785, 2.356, 3.927, 5.498)]
             out += [p.move(s*far, 0, 0) for p in flat(one)]
@@ -199,8 +226,15 @@ def saturn_first(level=0):
     for n, turn, far, lean, rows in row["round"]:
         one = hull(rows, 20, 8)
         for k in range(n): out += leaned([p.copy() for p in one], far, lean, turn+360*k/n-90)
-    for n, turn, thick, paints, poly in row["fins"]: out += [fin(poly, thick, "enamel#"+paints[k % len(paints)]).turn(turn+360*k/n-90) for k in range(n)]
-    return out+seams(5.03, [10.66, 15.0], GREY, 36, .10, .025)+seams(5.03, [30.4, 34.7], GREY, 36, .08, .02)+ducts(5.03, 11.0, 38.6, [0, 90, 180, 270], .55, .30)+flat([stacked("USA", 2.3, RED, 5.03, 37.8, b, 1.35, 1.15) for b in (22, 202)])+[p for b in (-22, 158) for p in flag(5.03, 35.6, b, 3.4, 2.0, STRIPES)]
+    out += fins(row)+seams(5.03, [15.9, 30.4, 34.7], PALE, 40, .06, .012)
+    # Its tunnel for cables is black where the panel behind it is. Every white panel has the country's letters, and over each hangs a flag.
+    out += ducts(5.03, 12.6, 19.4, [11.5, 191.5], .50, .28, BLACK)+ducts(5.03, 19.4, 38.8, [11.5, 191.5], .50, .28)
+    return out+flat([stacked("USA", 1.50, "enamel#b8452c", 5.03, 18.7, b, 1.36, 1.25) for b in (-22.5, 67.5, 157.5, 247.5)])+[p for b in (-20, 70, 160, 250) for p in flag(5.03, 32.9, b, 3.6, 2.0, STRIPES)]
+
+def spindle(r, foot, belly, top, rows=((0, 0), (.45, .10), (.92, .24), (1., .40), (.80, .62), (.42, .84), (0, 1))):
+    return turned([(r*w, foot+(top-foot)*t) for w, t in rows], WHITE, 10, 6, thin=[(0, foot), (r, belly), (0, top)])
+
+def country(top): return flat([stacked("UNITED STATES", .80, "enamel#93402f", 5.03, top, b, 1.16, .85) for b in (23.5, 113.5, 203.5, 293.5)])
 
 @prop
 def rocket_saturn():
@@ -209,8 +243,10 @@ def rocket_saturn():
         out = saturn_first(0)
         # Its hold-down arms, between the fins.
         for k in range(4): out += moved([box((1.0, 5.6, 1.3), (0, 1.0, 5.75), "enamel#5c6468", bevel=.05, segments=1), box((1.2, .7, 1.5), (0, 3.85, 5.3), "enamel#5c6468", bevel=.05, segments=1)], turn=90*k)
-        out += seams(5.03, [42.02, 47.56, 52.6, 57.8, 62.86], GREY, 36, .10, .025)+flat([stacked("UNITED STATES", .98, RED, 5.03, 62.4, b, 1.3, 1.1) for b in (22, 202)])+ducts(5.03, 47.8, 62.6, [60, 180, 300], .45, .26)
-        out += seams(3.30, [74.96, 78.2, 81.56, 84.76, 85.66], GREY, 40, .07, .02)+ducts(3.30, 75.2, 81.4, [90], .34, .22)+[box((.8, 1.9, .7), (0, 74.4, 3.5), PALE, bevel=.04, segments=1).turn(b) for b in (0, 180)]
+        out += seams(5.03, [42.75, 47.60], WHITE, 40, .12, .115)+seams(5.03, [62.6], PALE, 40, .06, .012)+country(62.7)+ducts(5.03, 49.7, 65.0, [31.6, 211.6], .40, .24)
+        # Pods over the pipes that bring hydrogen out round the oxygen tank, and under them the small rockets that settle the fuel before the engines light.
+        for k in range(4): out += [spindle(.38, 46.9, 49.2, 53.4).move(0, 0, 5.05).turn(45+90*k), turned([(.27, 42.9), (.27, 45.4), (.12, 46.0), (0, 46.3)], WHITE, 8, 6).move(0, 0, 5.22).turn(49+90*k)]+fine([box((.30, 2.6, .30), (0, 44.3, 5.08), WHITE, bevel=0).turn(49+90*k)])
+        out += seams(3.30, [72.72, 74.96], BLACK, 40, .09, .03)+seams(3.30, [82.86, 85.66], GREY, 40, .04, .02)+ducts(3.30, 75.2, 81.4, [48], .34, .22)+[box((.8, 1.9, .7), (0, 74.0, 3.5), "enamel#34373b", bevel=.04, segments=1).turn(b) for b in (0, 180)]
         tilt = math.degrees(math.atan2(3.3-1.955, 8.5)); out += fine([box((.10, 8.5, .05), (0, 89.95, 2.63), GREY, bevel=0).turn(-tilt, X, (0, 89.95, 2.63)).turn(45+90*k) for k in range(4)])
         # The ship: radiators, the four clusters of small thrusters, and the tower that would have carried the crew away.
         out += [q for k in range(4) for q in wrapped([box((.9, 2.6, .04), (0, 0, .01), WHITE, bevel=0)], 1.955, 96.6, 90*k)]+[p for k in range(4) for p in moved([box((.34, .5, .24), (0, 98.0, 2.05), PALE, bevel=.03, segments=1)]+fine([turned([(.09, 0), (.03, .2)], SOOT, 6, 6).turn(b, Z).move(x, 98.0+y, 2.16) for x, y, b in ((.36, 0, 90), (-.36, 0, -90), (0, .45, 180), (0, -.45, 0))]), turn=45+90*k)]
@@ -219,7 +255,7 @@ def rocket_saturn():
         return out
     # Its fins and fairings come with the first stage.
     half, lift = row["half"], row["lift"]; z = -1.2-half
-    return moved(hull(row["hull"], 36, 12, ribs=40)+flat(extra()), 0, lift, z)+plinth(half, z=z)+lectern("SATURN V", ["UNITED STATES, 1967 TO 1973", "110.6 M HIGH, 2 970 TONNES", "NINE TIMES IT SENT PEOPLE TO THE MOON.", "ITS FIVE ENGINES BURNT THIRTEEN TONNES", "A SECOND, AND OF ALL THIS HEIGHT ONLY", "THE GREY CONE NEAR THE TOP CAME HOME.", "WALK UNDER IT AND LOOK UP."], row["hull"]+row["tower"])
+    return moved(hull(row["hull"], 40, 16, ribs=56, deep=.07)+flat(extra()), 0, lift, z)+plinth(half, z=z)+lectern("SATURN V", ["UNITED STATES, 1967 TO 1973", "110.6 M HIGH, 2 970 TONNES", "NINE TIMES IT SENT PEOPLE TO THE MOON.", "ITS FIVE ENGINES BURNT THIRTEEN TONNES", "A SECOND, AND OF ALL THIS HEIGHT ONLY", "THE GREY CONE NEAR THE TOP CAME HOME.", "WALK UNDER IT AND LOOK UP."], row["hull"]+row["tower"])
 
 # ---- the winged ship, from the stations of model_sources/blender/shuttle.py
 
@@ -285,7 +321,10 @@ def orbiter():
     half = lambda zo, u: (.105*(268.5+(108.47-268.5)*(zo-500)/315.72)/2)*(min(u/.6, 1)**.62 if u < .6 else max((1-u)/.4, 0))
     for s in (-1, 1):
         sheet_ = lambda us, zs, mat: _side([[station(1278+zo-500+u*(268.5+(108.47-268.5)*(zo-500)/315.72), s*half(zo, u), zo) for u in us] for zo in zs], mat, s, 0)
-        out += [sheet_([0, .06], [496, 815.7], CARBON), sheet_([.06, .2, .4, .6], [496, 815.7], QUILT), sheet_([.6, 1.], [496, 815.7], QUILT)]+fine([strut(station(1278+zo-500+.6*(268.5-160*(zo-500)/315.72), s*(half(zo, .6)+.4), zo), station(1278+zp-500+.6*(268.5-160*(zp-500)/315.72), s*(half(zp, .6)+.4), zp), .02, TILES, 4) for zo, zp in ((573, 787),)])
+        out += [sheet_([0, .06], [496, 815.7], CARBON), sheet_([.06, .2, .4, .6], [496, 815.7], QUILT), sheet_([.6, 1.], [496, 815.7], QUILT)]
+        # Black tiles frame the rudder, along its hinge, its ends and its trailing edge.
+        at = lambda u, zo: station(1278+zo-500+u*(268.5+(108.47-268.5)*(zo-500)/315.72), s*(half(zo, u)+.8), zo)
+        out += [_side([[at(a, zo), at(b, zo)] for zo in (y0, y1)], TILES, s, 0) for a, b, y0, y1 in ((.57, .64, 560, 806), (.64, .96, 560, 572), (.64, .96, 798, 806), (.95, 1., 560, 806))]
         for full in (True, False):
             pod = loft([[station(x, s*(100+hw*math.cos(math.radians(a))), zc+hh*math.sin(math.radians(a))) for a in range(-90, 271, 36 if full else 72)] for x, hw, hh, zc in (PODS[1:] if full else PODS[1::4]+PODS[-1:])], QUILT)
             if full: keep = pod
@@ -293,6 +332,8 @@ def orbiter():
         out += [keep]+[p.turn(-16, X).move(*station(1590, s*92, 474)) for p in bell(.09, .55, .95, "enamel#5c5148", sides=16, light=7, n=4, chamber=False)]+[cyl(station(1561, s*100, 481), station(1540, s*100, 481), 1.05, TILES, sides=16, bevel=0)]
     for x, y, z, tilt in ((1445, 0, 443, 16), (1468.17, -53, 342.64, 10), (1468.17, 53, 342.64, 10)): out += [p.move(0, -4.05, 0).turn(-tilt, X).move(*station(x, y, z)) for p in bell(.16, 1.15, 2.95, "enamel#8a8178", sides=18, light=7, n=4, hoops=2)]
     out.append(box((6.6, 2.1, .36), station(1572, 0, 286), TILES, bevel=.05, segments=1))
+    # Its country along both sides, read with the nose to the left on one and to the right on the other.
+    for s in (-1, 1): out += [p.turn(90*s, Z).turn(90*s).move(s*2.605, 21.5, 7.75) for p in [letters("UNITED STATES", .78, SOOT, 0, -.39, 0, True, 1.)]]
     # Windows, the doors of its bay, and its flag. A ship on show has a name, but ours is not one that flew.
     for y, x, z, turn in ((13, 432, 452, 0), (39, 436, 445, 14), (62, 446, 430, 34)):
         for s in (-1, 1): p = box((.58, .50, .05), (0, 0, 0), "glass", bevel=0).turn(-40, X).turn(s*turn); out.append(p.move(*Vector(station(x, s*y, z))+Vector((0, .02, .06))))
@@ -308,10 +349,10 @@ def _side(rings, mat, way, axis=2):
 
 @prop
 def rocket_shuttle():
-    half, lift = 13.5, 1.4; z = -1.2-half; out = hull(told("TANK"), 36, 12, ribs=40, deep=.045)
-    out += seams(4.20, [13.2, 20.0, 27.0], "enamel#8f5530", 36, .10, .02)+[pipe([(-2.3, 16.0, 3.9), (-2.3, 37.0, 3.9), (-2.0, 38.2, 3.6)], .24, "enamel#9a5a30", 10)]+fine([box((.10, 27, .30), (1.9, 26.6, 3.82), "enamel#8f5530", bevel=0)]+[box((.5, .16, .34), (-2.3, y, 3.75), "enamel#6d4025", bevel=0) for y in (18, 22, 26, 30, 34)])
+    half, lift = 13.5, 1.4; z = -1.2-half; out = hull(told("TANK"), 36, 12, ribs=72, deep=.06)
+    out += seams(4.20, [13.2, 20.0, 27.0], "enamel#a8682f", 36, .08, .012)+seams(4.20, [36.75, 43.80], "enamel#cdb48a", 36, .22, .03)+[pipe([(-2.3, 16.0, 3.9), (-2.3, 37.0, 3.9), (-2.0, 38.2, 3.6)], .24, "enamel#c9a162", 10)]+fine([box((.10, 27, .30), (1.9, 26.6, 3.82), "enamel#a0622c", bevel=0)]+[box((.5, .16, .34), (-2.3, y, 3.75), "enamel#7d4a26", bevel=0) for y in (18, 22, 26, 30, 34)])
     out += [strut((s*1.0, 36.8, 4.05), (0, 36.6, 5.35), .11, GREY) for s in (-1, 1)]+[box((.7, .7, 1.2), (s*1.25, 12.9, 4.55), GREY, bevel=.04, segments=1) for s in (-1, 1)]+[strut((-3.0, 13.0, 3.0), (3.0, 13.0, 3.0), .16, GREY)]
-    boost = hull(told("BOOSTER"), 26, 9)+seams(1.855, [8.2, 12.5, 20.6, 28.7, 36.9, 40.2], "enamel#a9a69f", 26, .18, .02)+[turned([(2.69, .8), (0, .82)][::-1], SOOT, 24, 12)]+bell(.75, 1.85, 1.75, "enamel#3b3733", sides=20, light=7, n=4, chamber=False)
+    boost = hull(told("BOOSTER"), 26, 9)+seams(1.855, [8.2, 12.5, 20.6, 28.7], "enamel#4a4b4d", 26, .07, .02)+seams(1.855, [36.9], BLACK, 26, .45, .02)+seams(1.855, [40.2], "enamel#a9a69f", 26, .10, .02)+[turned([(2.69, .8), (0, .82)][::-1], SOOT, 24, 12)]+bell(.75, 1.85, 1.75, "enamel#3b3733", sides=20, light=7, n=4, chamber=False)
     for s in (-1, 1):
         out += [p.copy(s*6.36, 0, 0) for p in boost]+[p.move(s*6.36, 0, 0) for p in ducts(1.855, 4.6, 40.0, [90*s], .32, .16, "enamel#b7b5ae")]
         out += [strut((s*4.2, 40.4, 0), (s*4.6, 40.4, 0), .16, GREY)]+[strut((s*4.0, 12.6, dz), (s*4.7, 12.6, dz*.8), .09, GREY) for dz in (-.9, 0, .9)]

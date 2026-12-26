@@ -75,6 +75,15 @@ gutter in it. `town_kit.py` is what those models are made with, and its head say
 - The house's own colours come from its number: `:wall`, `:accent` for doors and shutters, `:trim` for what is painted pale. A street
   of one model needs them, or it is one house forty times.
 - What is seen only near by, such as a bench, has no plain solids, only `solids`, and stands where `TownStreet.about` says.
+- After dark the street's glow stops a few metres up. `indoors()` marks what a great hall's own lamps reach at any height.
+- `slender()` marks bars thinner than a dot of the shadow map, such as a lattice: the shader thickens their shadow with distance.
+- The museum's rockets are painted after photographs on Wikimedia Commons, by eye and measured against the hull's width. Look at one
+  before changing a band. Saturn V: "Apollo 13 Saturn V on pad 39A after rollout" and "The Apollo 15 Saturn V on Pad 39A". V-2: "A-4 (V-2)
+  rocket replica at the Peenemünde Historical Technical Museum". Redstone: "Mercury-Redstone 4 Launch cropped", "Mercury-Redstone 3
+  Launch S61-01928". Gemini-Titan: "Gemini-Titan-II launch vehicle -1 liftoff (S64-21560)". Soyuz: "Soyuz TMA-04M rocket on the launch
+  pad". Ariane 5: "Ariane 5 with James Webb Space Telescope Prelaunch". Shuttle: "STS-79 rollout", "STS-134 Endeavour Rollout 4". Vostok is the
+  bare grey of the 1961 launch film (russianspaceweb.com/vostok_lv.html); the white one at VDNKh was painted for show. The frost that
+  whitens a fuelled rocket's tanks is left off, and so are makers' marks.
 
 ## Light
 

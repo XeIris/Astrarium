@@ -504,7 +504,7 @@ def lattice(a, b, w, n, r, mat=GALV, taper=1.):
     a, b = Vector(a), Vector(b); d = b-a; u = (Z if abs(d.normalized().y) > .7 else Y); v = d.normalized().cross(u).normalized(); u = v.cross(d.normalized())
     at = lambda t, i: a+d*t+(u*(1 if i in (0, 1) else -1)+v*(1 if i in (0, 3) else -1))*w/2*(1+(taper-1)*t)
     lace = [(at(j/n, i), at((j+1)/n, (i+1) % 4)) if j % 2 else (at(j/n, (i+1) % 4), at((j+1)/n, i)) for j in range(n) for i in range(4)]
-    return [sticks([(at(0, i), at(1, i)) for i in range(4)], r, mat, 4)]+both(sticks(lace, r*.6, mat), sticks([(at(j/4, i), at((j+1)/4, (i+1) % 4)) for j in range(4) for i in (0, 2)], r*.6, mat))
+    return slender([sticks([(at(0, i), at(1, i)) for i in range(4)], r, mat, 4)]+both(sticks(lace, r*.6, mat), sticks([(at(j/4, i), at((j+1)/4, (i+1) % 4)) for j in range(4) for i in (0, 2)], r*.6, mat)))
 
 def switchyard():
     out = [ground(-128, 108, -156, -123, -.023, "@GRAVEL#a09a8e")]

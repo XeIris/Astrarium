@@ -152,7 +152,7 @@ def planet(g):
     for p in out:
         for q in [p]+([p.mid] if hasattr(p, "mid") else []): bmesh.ops.scale(q.bm, verts=q.bm.verts, vec=(r, r, r))
         p.turn({"c9ae7c": 24, "b98f63": 3, "3f6a8c": 23, "4c78a4": 28, "a8583a": 25}.get(tone, 2), Z).turn(12, X).move(x, y, z)
-    return out+[strut((x, y+r*.98, z), (x, top, z), .018, steel, 5), cyl((x, y+r-.02, z), (x, y+r+.06, z), .07, steel, sides=10, bevel=0)]
+    return indoors(out+[strut((x, y+r*.98, z), (x, top, z), .018, steel, 5), cyl((x, y+r-.02, z), (x, y+r+.06, z), .07, steel, sides=10, bevel=0)])
 
 def roof_at(x): return WORLDS_["eaves"]+WORLDS_["rise"]*(1-abs(x-46)/30)
 

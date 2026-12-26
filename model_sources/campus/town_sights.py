@@ -5,4 +5,7 @@ from town_sights_hall import *
 from town_sights_front import *
 from town_sights_yards import *
 
+# What stands in the hall is lit by it.
+for name in ("engine", "capsules", "globe", "lander", "moon_car", "suits", "missions", "hall_cafe", "hall_seat"): PROPS[name] = lambda made=PROPS[name]: indoors(made())
+
 if __name__ == "__main__": main()

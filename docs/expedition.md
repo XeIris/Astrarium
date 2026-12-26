@@ -500,8 +500,9 @@ their windows; she can go into the Airport's terminal, the museum's hall of rock
   museum and the power station lie on ground that `island.py` makes level; the heights are 64 m apart, so no single plot can be.
 - Rain asks what is over her head. In an area that is its roofs, and in a town `Campus.shelter` draws those within 48 m of
   her again as she goes: a shape's `hoods` over 1.9 m and the tram stops' shelters.
-- The museum's rockets are to scale. Some of their paint is from memory: the Saturn V's roll pattern, the colours of Vostok
-  and Ariane 5, and the V-2's chequers.
+- The museum's rockets are to scale and painted after photographs, which
+  [the models' notes](../model_sources/campus/AGENTS.md#a-towns-building) name. The Falcon 9's soot is the one pattern still drawn from
+  general knowledge.
 - What stands about a street (`TownStreet.about`), such as a bench or a parked car, is drawn only near by but stops her always.
 - `campuscheck` with `part=town` holds the streets, plots, solids and heights to each other, and `part=near` the near models
   alone to the plain ones, to what stops her and to their budgets.

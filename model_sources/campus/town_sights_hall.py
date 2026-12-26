@@ -38,7 +38,7 @@ def hall_side():
         if i % 5: out += [box((.07, h-.8, .13), (-50+2.5*i, .44+(h-.8)/2, -.27), FRAME, bevel=0)]
     # Fins of glass that stiffen each length of it against the wind, and the clamps that hold them.
     out += fine([box((.02, 12.1, .30), (-50+2.5*i, 6.5, -.49), "glass", bevel=0) for i in range(41) if i % 5]+[box((.12, .10, .16), (-50+2.5*i, y, -.40), "steel#b9bfc2", bevel=0) for i in range(41) if i % 5 for y in (2.2, 6.2)])
-    return out+dashes(-49.6, 49.6, 1.05, -.24)+dashes(-49.6, 49.6, 1.52, -.24)
+    return indoors(out+dashes(-49.6, 49.6, 1.05, -.24)+dashes(-49.6, 49.6, 1.52, -.24))
 
 @prop
 def hall_end():
@@ -56,7 +56,7 @@ def hall_end():
     # Doors slid back against the glass, a mat to leave the rain on, and lamps in the head of the portal.
     for s in (-1, 1): out += fine(moved(bars(-1.9, 1.9, .06, 4.6, 0, "steel#8f959a", .08, .05, 2, 1), s*6.6, 0, -.62))
     out += [box((7.2, .014, 1.6), (0, GROUND+.016, -1.75), "felt#4a4843", bevel=0)]+fine([box((1.1, .03, .14), (x, 4.955, -.1), "lamp", bevel=0) for x in (-2.6, 0, 2.6)])
-    return out+dashes(-E+.2, E-.2, 1.05, -.24, [(-4.8, 4.8)])+dashes(-E+.2, E-.2, 1.52, -.24, [(-4.8, 4.8)])
+    return indoors(out+dashes(-E+.2, E-.2, 1.05, -.24, [(-4.8, 4.8)])+dashes(-E+.2, E-.2, 1.52, -.24, [(-4.8, 4.8)]))
 
 MIDDLE = -32.8
 @prop
@@ -102,7 +102,9 @@ def hall_roof():
         out += fine([ring_(r-.02, r+.02, 40, -.021, BRASS)]+[p.move(r*math.sin(math.radians(a)), 0, r*math.cos(math.radians(a))) for p in [ring_(.001, .10+.04*r, 14, -.017, BRASS)]])
     out += fine([ring_(.001, .42, 24, -.017, "granite#d9a648")])
     # Where its power comes in, on the way between the halls.
-    return out+[box((2.4, 2.0, .5), (0, .9, -.30), "enamel#5f6b69", bevel=.02, segments=1)]+fine([box((.02, 1.8, .02), (0, .9, -.045), "enamel#2b2f33", bevel=0)]+[box((.8, .3, .02), (s*.6, 1.5, -.045), "enamel#49524f", bevel=0) for s in (-1, 1)]+[box((.03, .20, .04), (s*.08, .9, -.03), "steel#b9bfc2", bevel=0) for s in (-1, 1)])
+    out = out+[box((2.4, 2.0, .5), (0, .9, -.30), "enamel#5f6b69", bevel=.02, segments=1)]+fine([box((.02, 1.8, .02), (0, .9, -.045), "enamel#2b2f33", bevel=0)]+[box((.8, .3, .02), (s*.6, 1.5, -.045), "enamel#49524f", bevel=0) for s in (-1, 1)]+[box((.03, .20, .04), (s*.08, .9, -.03), "steel#b9bfc2", bevel=0) for s in (-1, 1)])
+    # All of it but the sheet and the gutters outside.
+    return [p if p.mat in ("enamel#9da3a5", "enamel#7d8386") else indoors(p) for p in flat(out)]
 
 # ---- the rocket that lies in it
 
@@ -114,7 +116,7 @@ def j2(level=0):
 def lying(which, extra, title, rows, at):
     """A stage on its side: made upright, laid down with its engines toward +z, and held on two saddles."""
     row = LYING[which]; r = row["hull"][0][1]; foot, top = row["hull"][0], row["hull"][-1]; axis = HALL["axis"]
-    up = hull(row["hull"], 44, 16, ribs=52)+flat(extra())
+    up = hull(row["hull"], 40, 16, ribs=80, deep=.07)+flat(extra())
     # The dome of the tank inside of its skirt, painted against corrosion.
     d = 2.6 if r > 4 else 1.6; up += [turned([(r-.03, top[2]), (r-.10, top[2]), (r-.10, top[2]-d)], "enamel#8b8f7a", 36, 12), turned([(r-.10, top[2]-d), (r*.86, top[2]-d*.55), (r*.62, top[2]-d*.24), (r*.32, top[2]-d*.07), (0, top[2]-.05)], "enamel#a4a78f", 36, 12, thin=[(r-.1, top[2]-d), (r*.6, top[2]-d*.24), (0, top[2]-.05)]), cyl((0, top[2]-.10, 0), (0, top[2]+.02, 0), .55, "steel#8f959a", sides=20)]
     out = moved([p.turn(-90, X) for p in up], 0, axis, 0); half = row["half"]; y = axis-math.sqrt(r*r-half*half)
@@ -130,22 +132,22 @@ def stage_one():
     out = lying("one", lambda: saturn_first(0), "FIRST STAGE, S-IC", ["42 M LONG, 10 M ACROSS, 137 TONNES", "EMPTY AND 2 200 FULL OF KEROSENE AND", "OXYGEN. THESE FIVE ENGINES BURNT IT", "ALL IN LESS THAN THREE MINUTES, AND", "LIFTED THE ROCKET 67 KM. THEN IT FELL", "INTO THE SEA. YOU MAY WALK UNDER IT."], (-.98, 0, 2.02))
     # What keeps her off the two fins that come down to her height.
     for s in (-1, 1): out += low_rail([(s*5.5, -2.8), (s*6.7, -2.8), (s*6.7, -6.8), (s*5.5, -6.8)], GROUND, 1.0, every=2.)
-    return out
+    return indoors(out)
 
 @prop
 def stage_two():
     def extra():
         out = [turned([(4.9, 2.9), (0, 2.95)][::-1], "enamel#6b6f62", 36, 12)]+j2()
         for k in range(4): out += [p.move(2.65*math.sin(math.radians(45+90*k)), 0, 2.65*math.cos(math.radians(45+90*k))) for p in flat(j2())]
-        return out+seams(5.03, [5.26, 10.4, 15.6, 20.86], GREY, 40, .10, .025)+flat([stacked("UNITED STATES", .98, RED, 5.03, 20.6, b, 1.18, 1.1) for b in (90, 270)])+ducts(5.03, 5.6, 20.6, [35, 155, 275], .45, .26)
-    return lying("two", extra, "", [], None)
+        return out+seams(5.03, [6.2, 18.6], PALE, 40, .06, .012)+country(20.4)+ducts(5.03, 5.0, 23.0, [31.6, 211.6], .40, .24)+[spindle(.38, 2.9, 5.0, 8.7).move(0, 0, 5.05).turn(45+90*k) for k in range(4)]
+    return indoors(lying("two", extra, "", [], None))
 
 @prop
 def stage_three():
     def extra():
-        out = [turned([(3.2, 2.7), (0, 2.75)][::-1], "enamel#6b6f62", 32, 10)]+j2()+seams(3.30, [4.96, 8.2, 11.56, 14.76, 15.64], GREY, 40, .07, .02)+ducts(3.30, 5.2, 11.4, [90], .34, .22)
-        return out+[box((.8, 1.9, .7), (0, 4.4, 3.5), PALE, bevel=.04, segments=1).turn(b) for b in (0, 180)]+fine([box((.55, .5, .06), (0, 15.2, 3.31), "enamel#7d8386", bevel=.01, segments=1).turn(24*k) for k in range(15)])
-    return lying("three", extra, "", [], None)
+        out = [turned([(3.2, 2.7), (0, 2.75)][::-1], "enamel#6b6f62", 32, 10)]+j2()+seams(3.30, [2.72, 4.96], BLACK, 40, .09, .03)+seams(3.30, [12.86, 15.62], GREY, 40, .04, .02)+ducts(3.30, 5.2, 11.4, [48], .34, .22)
+        return out+[box((.8, 1.9, .7), (0, 4.0, 3.5), "enamel#34373b", bevel=.04, segments=1).turn(b) for b in (0, 180)]+fine([box((.55, .5, .06), (0, 15.2, 3.31), "enamel#7d8386", bevel=.01, segments=1).turn(24*k) for k in range(15)])
+    return indoors(lying("three", extra, "", [], None))
 
 # ---- what stands on the other side
 

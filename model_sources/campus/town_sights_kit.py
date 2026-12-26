@@ -31,16 +31,16 @@ def turned(profile, mat, sides=32, light=None, a0=0., a1=360., smooth=50., thin=
     if light < sides or thin: p.mid = _part(_rings(thin or profile, light, a0, a1), mat, Y, smooth); p.mid.piece = p.piece
     return p
 
-def quarters(profile, mats, sides=32, light=None, turn=0., thin=None):
-    """The same in quarters of two paints, or one."""
+def quarters(profile, mats, sides=32, light=None, turn=0., thin=None, n=4):
+    """The same in `n` sectors that take the paints by turns, or whole in one."""
     if len(mats) == 1: return [turned(profile, mats[0], sides, light, thin=thin)]
-    return [turned(profile, mats[k % len(mats)], sides, light, turn+90*k, turn+90*k+90, thin=thin) for k in range(4)]
+    return [turned(profile, mats[k % len(mats)], sides, light, turn+360/n*k, turn+360/n*(k+1), thin=thin) for k in range(n)]
 
-def ribbed(r0, y0, r1, y1, mats, ribs=72, deep=.05, turn=0., light=16):
+def ribbed(r0, y0, r1, y1, mats, ribs=72, deep=.05, turn=0., light=16, n=4):
     """Sheet with stringers along it, as between two tanks; plain from further off."""
-    out = []; many = len(mats) > 1
-    for k in range(4 if many else 1):
-        a, n = turn+90*k, ribs//4 if many else ribs; faces = []; wide = 90. if many else 360.
+    out = []; parts = n if len(mats) > 1 else 1
+    for k in range(parts):
+        wide = 360./parts; a, n = turn+wide*k, ribs//parts; faces = []
         at = lambda r, y, i: (((r+deep*(i % 2))*math.sin(math.radians(a+wide*i/(2*n)))), y, (r+deep*(i % 2))*math.cos(math.radians(a+wide*i/(2*n))))
         for i in range(2*n): faces.append([at(r0, y0, i), at(r0, y0, i+1), at(r1, y1, i+1), at(r1, y1, i)])
         out += fine(_part(faces, mats[k % len(mats)], Y, 15.))+coarse(turned([(r0+deep*.5, y0), (r1+deep*.5, y1)], mats[k % len(mats)], light, light, a, a+wide))
@@ -63,15 +63,16 @@ def ball(r, mat, at=(0, 0, 0), sides=20, rings=10, light=8, low=0., high=180.):
     return turned(p(rings), mat, sides, light, thin=p(max(3, light//2))).move(*at)
 
 def hull(rows, sides=32, light=12, of="enamel", lift=0., turn=0., ribs=0, deep=.05):
-    """A rocket's skin from its rows [foot, radius, top, radius, paint, another paint for every second quarter, "ribs"]."""
-    out = []; run = []; mats = None
+    """A rocket's skin from its rows [foot, radius, top, radius, paint, more paints that its quarters take by turns, or the sectors of
+    "by45" or "by22", "ribs"]."""
+    out = []; run = []; mats = None; sectors = 4
     def lay():
-        if run: out.extend(quarters([(r, y+lift) for r, y in run], mats, sides, light, turn, thin=[(r, y+lift) for r, y in ([run[0]]+run[1:-1][1::2]+[run[-1]] if len(run) > 5 else run)]))
+        if run: out.extend(quarters([(r, y+lift) for r, y in run], mats, sides, light, turn, thin=[(r, y+lift) for r, y in ([run[0]]+run[1:-1][1::2]+[run[-1]] if len(run) > 5 else run)], n=sectors))
     for row in rows:
-        y0, r0, y1, r1 = row[:4]; paints = [p if ":" in p or "steel" in p else of+"#"+p for p in row[4:] if p != "ribs"]
-        if "ribs" in row[4:]: lay(); run = []; mats = None; out += ribbed(r0, y0+lift, r1, y1+lift, paints, ribs or max(24, int(r0*14)//4*4), deep, turn, light); continue
-        if paints == mats and run and abs(run[-1][0]-r0) < 1e-6 and abs(run[-1][1]-y0) < 1e-6: run.append((r1, y1))
-        else: lay(); run = [(r0, y0), (r1, y1)]; mats = paints
+        y0, r0, y1, r1 = row[:4]; paints = [of+"#"+p for p in row[4:] if p not in ("ribs", "by45", "by22")]; n = 8 if "by45" in row[4:] else 16 if "by22" in row[4:] else 4
+        if "ribs" in row[4:]: lay(); run = []; mats = None; out += ribbed(r0, y0+lift, r1, y1+lift, paints, ribs or max(24, int(r0*14)//8*8), deep, turn, light, n); continue
+        if paints == mats and n == sectors and run and abs(run[-1][0]-r0) < 1e-6 and abs(run[-1][1]-y0) < 1e-6: run.append((r1, y1))
+        else: lay(); run = [(r0, y0), (r1, y1)]; mats = paints; sectors = n
     lay(); return out
 
 def contour(throat, exit_, long, n=10, sharp=.55):
@@ -113,6 +114,18 @@ def fin(poly, thick, mat, edge=.25):
     for i in range(m): j = (i+1) % m; f += [[rim[i], rim[j], core[j]+h, core[i]+h], [rim[j], rim[i], core[i]-h, core[j]-h]]
     return _part([[tuple(p) for p in g] for g in f], mat, None, 8.)
 
+def banded(part, bands):
+    """A part cut across at heights, each piece in its own paint: rows of [how far up it goes, paint]."""
+    out = []; low = -1e3
+    for high, mat in bands:
+        p = _copy_of(part); p.mat = mat; full = [p]+([_copy_of(part.mid)] if hasattr(part, "mid") else [])
+        for q in full:
+            q.mat = mat
+            for y, up in ((low, -1), (high, 1)): bmesh.ops.bisect_plane(q.bm, geom=q.bm.verts[:]+q.bm.edges[:]+q.bm.faces[:], plane_co=(0, y, 0), plane_no=(0, up, 0), clear_outer=True)
+        if len(full) > 1: p.mid = full[1]; p.mid.piece = p.piece
+        out.append(p); low = high
+    return out
+
 def around(parts, n, turn=0., over=360.):
     """Copies of parts that were made on the +x side, set round +y."""
     out = []
@@ -147,7 +160,7 @@ def leaned(parts, out_, lean, turn):
 GLYPHS = {"A": "00 04 26 44 40,02 42", "B": "33 03,00 06 36 45 44 33 42 41 30 00", "C": "45 36 16 05 01 10 30 41", "D": "00 06 26 44 42 20 00", "E": "46 06 00 40,03 33", "F": "46 06 00,03 33",
           "G": "45 36 16 05 01 10 30 41 43 23", "H": "00 06,40 46,03 43", "I": "20 26", "J": "46 41 30 10 01", "K": "00 06,46 03 40", "L": "06 00 40", "M": "00 06 23 46 40", "N": "00 06 40 46",
           "O": "01 05 16 36 45 41 30 10 01", "P": "00 06 36 45 44 33 03", "Q": "01 05 16 36 45 41 30 10 01,22 40", "R": "00 06 36 45 44 33 03,23 40", "S": "45 36 16 05 04 13 33 42 41 30 10 01",
-          "T": "06 46,26 20", "U": "06 01 10 30 41 46", "V": "06 20 46", "W": "06 10 24 30 46", "X": "00 46,06 40", "Y": "06 23 46,23 20", "Z": "06 46 00 40",
+          "T": "06 46,26 20", "U": "06 01 10 30 41 46", "V": "06 20 46", "W": "06 10 24 30 46", "X": "00 46,06 40", "Y": "06 23 46,23 20", "Z": "06 46 00 40", "\u042e": "00 06,03 13,13 15 26 36 45 41 30 20 11 13",
           "0": "01 05 16 36 45 41 30 10 01", "1": "15 26 20,10 30", "2": "05 16 36 45 44 00 40", "3": "05 16 36 45 44 33 42 41 30 10 01,13 33", "4": "30 36 02 42", "5": "46 06 03 33 42 41 30 10 01",
           "6": "45 36 16 05 01 10 30 41 42 33 03", "7": "06 46 10", "8": "13 04 05 16 36 45 44 33 42 41 30 10 01 02 13 33", "9": "43 13 04 05 16 36 45 41 30 10 01",
           "-": "13 33", ".": "20 20", ",": "20 1.", "/": "00 46", ":": "21 21,24 24", "+": "13 33,22 24", "'": "26 25", "(": "36 25 21 30", ")": "16 25 21 10"}

@@ -65,6 +65,11 @@ void vertex(){
 	side = normalize((MODEL_MATRIX*vec4(abs(n.y)>.98 ? vec3(1.,0.,0.) : vec3(n.z,0.,-n.x),0.)).xyz);
 	// Where the near model stands, the plain one only throws its shadow, from a little within its walls.
 	if(who.w<-.5) VERTEX = IN_SHADOW_PASS ? VERTEX-NORMAL*.25 : vec3(0.);
+	// The shadow of thin bars is drawn stouter with distance, or it breaks up into dashes, and from behind them, or it would fall on them.
+	else if(IN_SHADOW_PASS && told.y>7.5 && int(round(COLOR.a*255.))>=NEAR){
+		float away = length(MAIN_CAM_INV_VIEW_MATRIX[3].xyz-(MODEL_MATRIX*vec4(VERTEX,1.)).xyz), more = clamp((away-8.)*.0052,0.,.17);
+		VERTEX += NORMAL*more-4.*more*(INV_VIEW_MATRIX[2].xyz*mat3(MODEL_MATRIX));
+	}
 }
 
 // How much of a pixel `w` wide at x is between lo and hi.
@@ -94,7 +99,7 @@ void fragment(){
 	vec3 glow = vec3(0.);
 	vec3 bumped = n;
 	float open = 1., drink = .6;
-	bool near = of>=NEAR;
+	bool near = of>=NEAR, hall = false;
 	float far = length(CAMERA_POSITION_WORLD-at);
 	float grain = cloud(at.xz*.9+at.y*.7), slow = cloud(vec2(uv.x*.11+seed,uv.y*.09));
 	bool lying = abs(n.y)>.7 && of!=ROOF && !near;
@@ -143,7 +148,8 @@ void fragment(){
 		else{
 			int layer = of==SKIN ? BUILT[clamp(int(round(who.y)),0,25)] : (of-NEAR)&15, how = of==SKIN ? 1 : (of-NEAR)>>4;
 			c = how==1 ? walls*tint*1.25 : how==2 ? ACCENTS[die]*tint : how==3 ? TRIMS[int(fract(who.z*83.1)*3.999)]*tint : tint;
-			bool turned = told.y>1.5;
+			bool turned = mod(told.y,4.)>1.5;
+			hall = mod(told.y,8.)>3.5;
 			vec2 m = turned ? uv.yx : uv;
 			m.x += floor(seed)*.773+(turned ? 0. : fract(seed)*.1);
 			vec3 skin = texture(town_tiles,vec3(m/TILE[layer],float(layer))).rgb*2.;
@@ -287,8 +293,10 @@ void fragment(){
 		c *= mix(1.,.74,smoothstep(1.6,.0,uv.y)*(1.-metal)*step(.5,1.-spec+.2));
 	}
 	else c *= .94+.12*grain;
+	// A great hall's own lamps, which light what stands or hangs in it at any height, most from above.
+	if(hall) glow += c*vec3(1.,.85,.66)*crescent_town.x*(1.-.6*metal)*mix(.22,.42,n.y*.5+.5)*mix(.45,1.,open);
 	// What the street's lamps and the shops throw on the walls over the pavement, where no light is lit for them.
-	if(crescent_town.x>.01 && !lying && of!=ROOM && of!=LAMP && of!=BEACON && of!=SIGN){
+	else if(crescent_town.x>.01 && !lying && of!=ROOM && of!=LAMP && of!=BEACON && of!=SIGN){
 		float high = at.y-foot_;
 		// Not on roofs, but on the floor and the ceiling of an arcade.
 		if(of==ROOF || near && uv.y<0. && (n.y>.3 && high>2.2 || n.y<-.3 && high>5.)) high = 99.;

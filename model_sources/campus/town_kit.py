@@ -163,7 +163,7 @@ def _flat(p, told):
 _copy, _turn, _move, _as = Part.copy, Part.turn, Part.move, Part.as_
 def _copied(self, x=0., y=0., z=0., piece=None):
     q = _copy(self, 0., 0., 0., piece)
-    for key in ("glass", "told", "fine", "coarse"):
+    for key in ("glass", "told", "fine", "coarse", "indoors", "slender"):
         if hasattr(self, key): setattr(q, key, getattr(self, key))
     if hasattr(self, "mid"): q.mid = _copied(self.mid, piece=q.piece)
     return q.move(x, y, z)
@@ -202,6 +202,21 @@ def fine(*parts):
     """Only in the full model."""
     out = flat(parts)
     for p in out: p.fine = True
+    return out
+
+def indoors(*parts):
+    """In a hall that is lit after dark, whose lamps reach them at any height."""
+    out = flat(parts)
+    for p in out: p.indoors = True
+    return out
+
+def slender(*parts):
+    """Thin bars that stand by themselves. A shadow map a few metres off has no dot as fine as they are, so the shader thickens their shadow
+    along the normals, which their corners share for that."""
+    out = flat(parts)
+    for p in out:
+        p.slender = True
+        for q in (p, getattr(p, "mid", p)): q.smooth = 180.
     return out
 
 def flat(parts):
@@ -392,15 +407,17 @@ def _shades(p):
 
 def write_model(name, parts, out, floor=True, reach=1.1, rays=26, shade=.80, around=(), lift=0.):
     """NAME.glb with the meshes `near` and `mid`. COLOR is the finish's colour and class, UV metres (or a pane's bay and floor, or where on the
-    sheet a sign is), UV2 how open the corner is and which piece it is."""
+    sheet a sign is), UV2 how open the corner is and which piece it is, with 2 more where its tile is turned, 4 indoors and 8 if it is slender."""
     parts = flat(parts); bpy.ops.wm.read_factory_settings(use_empty=True); told = []
-    everything = bmesh.new()
-    for p in [p for p in parts if _shades(p)]+flat(around):
-        index = {v: everything.verts.new(v.co) for v in p.bm.verts}
-        for f in p.bm.faces:
-            try: everything.faces.new([index[v] for v in f.verts])
-            except ValueError: pass
-    everything.normal_update(); tree = BVHTree.FromBMesh(everything); dirs = _hemisphere(rays); seen = {}
+    def solid(of):
+        everything = bmesh.new()
+        for p in of:
+            index = {v: everything.verts.new(v.co) for v in p.bm.verts}
+            for f in p.bm.faces:
+                try: everything.faces.new([index[v] for v in f.verts])
+                except ValueError: pass
+        everything.normal_update(); return BVHTree.FromBMesh(everything)
+    shading = [p for p in parts if _shades(p)]; dirs = _hemisphere(rays)
     def open_(at, n):
         key = (tuple(round(c, 2) for c in at), tuple(round(c, 1) for c in n)); got = seen.get(key)
         if got is None:
@@ -412,9 +429,12 @@ def write_model(name, parts, out, floor=True, reach=1.1, rays=26, shade=.80, aro
             got = seen[key] = 1.-shade*hit/rays
         return got
     for which in ("near", "mid"):
+        # Each is shaded by its own shape: the flat sides of a round thing's lighter model lie inside the full one, and would be dark all over.
+        tree = solid([getattr(p, "mid", p) if which == "mid" else p for p in shading]+flat(around)); seen = {}
         whole = bmesh.new(); uv = whole.loops.layers.uv.new("UVMap"); uv2 = whole.loops.layers.uv.new("Open"); col = whole.loops.layers.float_color.new("Color")
         for p in parts:
             if getattr(p, "fine" if which == "mid" else "coarse", False): continue
+            inside = (4. if getattr(p, "indoors", False) else 0.)+(8. if getattr(p, "slender", False) else 0.)
             if which == "mid": p = getattr(p, "mid", p)
             glass = getattr(p, "glass", None); letters = p.mat.startswith("sign|"); mat = p.mat.split("|")[-1]
             number, tint = (ROOM, None) if glass else _finish(mat); accent = ":accent" in mat
@@ -441,7 +461,7 @@ def write_model(name, parts, out, floor=True, reach=1.1, rays=26, shade=.80, aro
                         loop[uv].uv = _up(s, r); loop[uv2].uv = _up(open_(v.lerp(mid, .02)+n*.004, n), flag+(4 if accent else 0)); loop[col] = (*tint, SIGN/255.); continue
                     if number < NEAR: e = [t.dot(Vector((x, y, z))) for x in (lo.x, hi.x) for y in (lo.y, hi.y) for z in (lo.z, hi.z)]; loop[uv].uv = _up(v.dot(t)-(max(e)+min(e))/2, max(e)-min(e) if number not in (CLASSES["ROOF"], CLASSES["GRAVEL"], CLASSES["SOLAR"]) else -v.dot(b))
                     else: loop[uv].uv = _up(v.dot(t)+(0. if whole_tile else p.piece*7.3), v.dot(b))
-                    loop[uv2].uv = _up(open_(v.lerp(mid, .02)+n*.004, n), p.piece*.9+(2. if turned else 0.)); loop[col] = (*tint, number/255.)
+                    loop[uv2].uv = _up(open_(v.lerp(mid, .02)+n*.004, n), p.piece*.9+(2. if turned else 0.)+inside); loop[col] = (*tint, number/255.)
             for e in p.bm.edges:
                 if len(e.link_faces) == 2 and e.calc_face_angle(0) > math.radians(p.smooth):
                     k = whole.edges.get([index[v] for v in e.verts])
