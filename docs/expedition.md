@@ -404,6 +404,8 @@ oak desk and an oak floor are one material.
 - A model is put down with the boxes that stop her, by `Precinct.put`, and
   `campuscheck` holds the two to each other: nothing between her shin and her brow is
   drawn without being solid, or solid without being drawn.
+- A surface is drawn from its front only, so a thin one needs both. `seethrough` looks at every
+  model from all round, and up at it from the ground, for a back that would show as a hole.
 - Each room has a reflection probe, taken when she arrives. Only the place she is in
   keeps its probes on, because under way every other place moves each frame, and a
   probe that moves is taken again.
@@ -446,6 +448,8 @@ decides (`Skies.due`). Fair weather comes first.
 | What rain, puddles and snow do to a surface | `soak()` in [rain.gdshaderinc](../shaders/expedition/rain.gdshaderinc) |
 | How plants and cloth move | `lean()` in [wind.gdshaderinc](../shaders/expedition/wind.gdshaderinc) |
 
+- Each splash of the rain falls at a spot of its own in the view, on whatever ground or floor is under that spot
+  (`Campus.lands_at`), and stays there while a tram carries her on. From high up none is drawn.
 - A finish needs nothing of its own to get wet: its shader calls `soak()`. Water gathers where the
   surface's slow pattern is low and the ground is level, joints first.
 - What keeps the rain off is a map of roofs, half a metre to a texel, made from the blocks over head
@@ -463,6 +467,9 @@ decides (`Skies.due`). Fair weather comes first.
 
 Between the areas are some 13,900 buildings, and the grounds that go with them. They are outsides with rooms painted behind
 their windows; she can go into the Airport's terminal, the museum's hall of rockets, the market and the colleges' courts.
+From the terminal each gate opens on its air bridge, which climbs one in ten from the hall's floor to an airliner's door, with a stair
+for the crew down to the apron. The airliners' own doors stay shut, and a bridge with no airliner at it ends in a shutter.
+`AirPark.RISES` is how high a bridge's floor is, and `air_props.py` builds the model to the same numbers.
 
 | Where | What |
 | --- | --- |

@@ -49,6 +49,9 @@ made from, how is it joined, what did a hand or a boot wear? Then model that, at
   levels. A round part needs 12 sides at 3 cm, 24 at 20 cm. Put triangles where the outline is.
 - Bake: `export()` shades each corner by what is near it (COLOR.r). A long part has corners only at its ends, so
   `refine()` those that another part stands on.
+- A surface is drawn from its front only. `lined.py` runs on every export: it gives a back that can be seen from outside a front of its
+  own, darker, and turns round a piece made inside out. `tools/seethrough.gd` holds the built models to it. A duct or a cup is made
+  with its inside facing in, not left to that.
 - A prop may return `(parts, options)` for `export()`. `around` are parts that shade it and are not written, such
   as the seats against a car's wall. `Part.shift` pins a part to a place on its tile, such as a picture on a sheet.
 - List its id in the area's `PROPS`, which is also what loads it. A worker thread builds Launch and the pads and may

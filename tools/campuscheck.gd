@@ -1066,6 +1066,13 @@ func skies() -> void:
 		if sky.flash == 1.0: struck += 1
 		most = maxf(most, sky.wind.length())
 	check("a storm comes on, with lightning and gusts", struck > 1 and most > 18.0 and most < 40.0 and sky.wet == 1.0, "%d strokes, %.0f m/s" % [struck, most])
+	sky.ask("rain", "noon")
+	await splashes("on the terrace")
+	ex.motion.stand(Vector3(0.0, 0.0, Terrace.FIRST-1.5), 0.0)
+	ex.yaw = 0.0
+	await splashes("and on each step of its stair", Terrace.RISE*2.0)
+	sky._patter += 3000.0
+	await splashes("after an hour of rain")
 	# Over the ground, over the station's floor and under its roof.
 	var map: Array = ex.campus._covers.terrace
 	var image: Image = (map[0] as ImageTexture).get_image()
@@ -1074,6 +1081,24 @@ func skies() -> void:
 	check("the terrace is open to the sky", over.call(1.6, -3.1) < -1000.0)
 	check("the station keeps the rain off", over.call(DOCK.x-8.0, DOCK.z) > Crescent.LEVEL+3.0, "%.1f m" % over.call(DOCK.x-8.0, DOCK.z))
 	check("and so does the train", over.call(DOCK.x, DOCK.z) > Crescent.LEVEL+2.0, "%.1f m" % over.call(DOCK.x, DOCK.z))
+
+# Each splash is on the ground at its own spot, whatever she stands on and wherever the camera is.
+func splashes(where: String, slope := 0.0) -> void:
+	var low := INF
+	var high := -INF
+	var off := 0.0
+	var n := 0
+	# Until those of wherever the camera was are over.
+	await seconds(.6)
+	for i in 20:
+		await frames(1)
+		for p in ex.campus.skies.splashes():
+			n += 1
+			low = minf(low, p.y)
+			high = maxf(high, p.y)
+			off = maxf(off, absf(p.y-ex.campus.lands_at(p)))
+			off = maxf(off, p.distance_to(main.pipe.model_cam.position)-24.0)
+	check("the rain splashes on the ground %s" % where, n > 500 and off < .02 and high-low >= slope, "%d, %.3f m off, from %.2f to %.2f" % [n, off, low, high])
 
 # Saved in the rain at night, and loaded in the rain at night.
 func drawn_again() -> void:
@@ -2098,6 +2123,16 @@ func by_tram() -> void:
 	await seconds(1.5)
 	check("she can look at it from outside", ex.outside and cam.position.distance_to(sits) > 7.0, "%.1f m off" % cam.position.distance_to(sits))
 	check("over the ground", ex.campus._frame*cam.position != Vector3.ZERO and (ex.campus._frame*cam.position).y > ex.campus.ground_at(ex.campus._frame*cam.position)+.9)
+	ex.campus.skies.ask("rain", "noon")
+	ex.far = 9.0
+	ex.pitch = -.1
+	await seconds(.5)
+	await splashes("beside a tram, seen from low")
+	ex.far = 30.0
+	ex.pitch = .7
+	await seconds(1.0)
+	check("and from high over it none hangs in the air", ex.campus.skies.splashes().is_empty() and cam.position.y-ex.campus.lands_at(cam.position) > 9.0, "%d, %.1f m up" % [ex.campus.skies.splashes().size(), cam.position.y-ex.campus.lands_at(cam.position)])
+	ex.campus.skies.ask("", "natural")
 	ex.use()
 	check("and from inside again", not ex.outside and ex.at == Expedition.At.REST)
 	ex.use()
@@ -2145,10 +2180,52 @@ func airside() -> void:
 	ex._go_to("air")
 	ex.motion.move_to(ex.ground)
 	ex.motion.stand(Vector3(118.0, 0, 212.0), -PI*.5)
-	check("she walks through the terminal to the airliners", await along([Vector3(70.0, 0, 212.0), Vector3(58.0, 0, 212.0), Vector3(52.0, 0, 206.0), Vector3(36.0, 0, 208.5), Vector3(27.0, 0, 212.0), Vector3(12.0, 0, 212.0), Vector3(2.0, 0, 236.0), Vector3(-60.0, 0, 236.0)]), str(ex.motion.pos))
+	check("she walks through the terminal to the airliners", await along([Vector3(70.0, 0, 212.0), Vector3(58.0, 0, 212.0), Vector3(52.0, 0, 206.0), Vector3(36.0, 0, 208.5), Vector3(27.0, 0, 212.0), Vector3(12.0, 0, 212.0), Vector3(-10.2, 0, 214.0), Vector3(-10.2, 0, 236.0), Vector3(-60.0, 0, 236.0)]), str(ex.motion.pos))
 	var taxi := Roads.held().taxi
 	var steep := 0.0
 	for i in taxi.points.size()-1: steep = maxf(steep, absf(taxi.tall[i+1]-taxi.tall[i])/taxi.points[i].distance_to(taxi.points[i+1]))
 	check("the taxiway is one an airliner can climb", steep < .045, "%.3f" % steep)
 	var ends := [taxi.tall[0]-(Crescent.frame("air").origin.y+Crescent.LEVEL), taxi.tall[-1]-Roads.held().strip_top()]
 	check("and meets the apron and the runway", absf(ends[0]) < .05 and absf(ends[1]) < .05, str(ends))
+	await by_the_gates()
+
+# Out of the hall by each gate, up its bridge to the airliner's door, down the crew's stair, and back under it.
+func by_the_gates() -> void:
+	var air: AirPark = ex.ground
+	var model: MeshInstance3D = (load(Finishes.PROPS+"air_bridge.glb") as PackedScene).instantiate().find_children("*", "MeshInstance3D", true, false)[0]
+	var mesh := model.mesh.generate_triangle_mesh()
+	# How high the floor is that is drawn there, looking down from her waist.
+	var drawn := func(x: float, out: float) -> float:
+		var hit := mesh.intersect_ray(Vector3(x, air.climb(out)+.9, out), Vector3.DOWN)
+		return hit.position.y if not hit.is_empty() else -INF
+	var off := 0.0
+	for i in 70: off = maxf(off, absf(drawn.call(.6*(i%3-1), .2+.51*i)-air.climb(.2+.51*i)))
+	check("a bridge's floor is where it is drawn", off < .02, "%.0f mm" % (off*1000.0))
+	var steps := 0.0
+	for i in AirPark.STEPS:
+		var out := AirPark.STAIR.position.y+AirPark.STAIR.size.y*(i+.5)/AirPark.STEPS
+		var hit := mesh.intersect_ray(Vector3(-2.4, AirPark.SILL*(i+1.5)/AirPark.STEPS+.3, out), Vector3.DOWN)
+		steps = maxf(steps, absf(hit.position.y-AirPark.SILL*(i+1)/AirPark.STEPS) if not hit.is_empty() else INF)
+	check("and so are the stair's steps", steps < .03, "%.0f mm" % (steps*1000.0))
+	model.free()
+	for i in AirPark.GATES.size():
+		var z: float = 212.0+AirPark.GATES[i][0]
+		var at := func(x: float, out: float) -> Vector3: return Vector3(AirPark.FRONT-AirPark.DEEP-out, 0, z+x)
+		ex.motion.stand(at.call(0.0, -5.0), -PI*.5)
+		ex.motion.pos.y = Crescent.LEVEL
+		await seconds(.3)
+		var up := await along([at.call(0.0, 1.0), at.call(0.0, 12.0), at.call(0.0, 24.0), at.call(-.3, 34.0)])
+		check("gate %d opens on its bridge and she walks up it" % (i+1), up and absf(ex.motion.pos.y-Crescent.LEVEL-AirPark.SILL) < .03, "%s, %.2f m up" % [(at.call(0.0, 0.0)-ex.motion.pos).snapped(Vector3.ONE*.1), ex.motion.pos.y-Crescent.LEVEL])
+		await go(at.call(2.6, 34.4), true, .3)
+		check("and stops at %s" % ("the airliner's side" if AirPark.GATES[i][1] != "" else "the shutter"), ex.motion.pos.z-z < 2.45 and ex.motion.pos.z-z > .9, "%.2f m across" % (ex.motion.pos.z-z))
+		if i != 3: continue
+		check("she is under a roof there, and the rain does not come in", ex.campus.roofs(air).any(func(b: AABB) -> bool: return b.has_point(ex.motion.pos+Vector3.UP)) and ex.ground.indoors(ex.motion.pos) > .7)
+		var down := await along([at.call(-1.2, 34.04), at.call(-2.4, 34.0), at.call(-2.43, 32.0), at.call(-2.43, 27.0)])
+		check("the crew's stair takes her down to the apron", down and absf(ex.motion.pos.y-Crescent.LEVEL) < .03, "%.2f m up" % (ex.motion.pos.y-Crescent.LEVEL))
+		var under := await along([at.call(-2.4, 26.2), at.call(2.6, 26.2)])
+		check("she walks under the bridge where it is high enough", under and absf(ex.motion.pos.y-Crescent.LEVEL) < .03, str(ex.motion.pos))
+		ex.motion.stand(at.call(-3.4, 16.0), PI*.5)
+		await go(at.call(3.4, 16.0), true, .3)
+		check("and is stopped by it where it is not", ex.motion.pos.z-z < -1.4, "%.2f m" % (ex.motion.pos.z-z))
+		var kept := ex.capture()
+		check("a save made there is a good one", Expedition.error(kept) == "", Expedition.error(kept))

@@ -9,6 +9,7 @@ const OWN := {
 	"air_grey": {"map": "paint", "tint": "959b9d", "gloss": .46, "drift": .06, "grime": .06},
 	"air_alu": {"map": "brushed", "tint": "b6b9ba", "gloss": .34, "metal": 1., "drift": .06},
 	"air_burnt": {"map": "brushed", "tint": "5f574f", "gloss": .44, "metal": 1., "drift": .14},
+	"air_blade": {"map": "brushed", "tint": "6c7073", "gloss": .30, "metal": 1., "drift": .06},
 	"air_dark": {"map": "paint", "tint": "2b2f32", "gloss": .52},
 	"air_seam": {"map": "paint", "tint": "858d90", "gloss": .5},
 	"air_red": {"map": "paint", "tint": "a3301f", "gloss": .35},
@@ -41,7 +42,7 @@ const OWN := {
 	"air_bag": {"map": "concrete", "tile": .8, "tint": "967650", "gloss": .92, "relief": .3},
 	"air_bottle": {"map": "paint", "tint": "2f4a38", "gloss": .12, "depth": 0.},
 }
-const MODELS: Array[String] = ["air_liner","air_paint_a","air_paint_b","air_paint_c","air_paint_d","air_paint_e","air_bridge","air_node","air_gate","air_tug","air_cart","air_loader",
+const MODELS: Array[String] = ["air_liner","air_paint_a","air_paint_b","air_paint_c","air_paint_d","air_paint_e","air_bridge","air_shutter","air_gate","air_tug","air_cart","air_loader",
 	"air_bowser","air_stairs","air_cone","air_mast","air_tower","air_rib","air_bay","air_gable","air_desk","air_board","air_kiosk","air_seats","air_case","air_cases","air_trolley","air_rope",
 	"air_carousel","air_coffee","air_table","air_chair","air_fig","air_stand"]
 ## What stops her at each, in its own metres.
@@ -49,10 +50,8 @@ const COWLS := [AABB(Vector3(4.45,.60,.0),Vector3(2.3,2.3,4.88)),AABB(Vector3(-6
 const SOLID := {
 	"air_liner": [AABB(Vector3(-1.98,1.30,-20.),Vector3(3.96,4.2,36.)),AABB(Vector3(2.0,0.,-1.6),Vector3(1.05,2.3,1.25)),AABB(Vector3(-3.05,0.,-1.6),Vector3(1.05,2.3,1.25)),
 		AABB(Vector3(-.42,0.,10.5),Vector3(.84,1.8,1.6)),AABB(Vector3(4.45,.60,.0),Vector3(2.3,2.3,5.)),AABB(Vector3(-6.75,.60,.0),Vector3(2.3,2.3,5.))],
-	"air_bridge": [AABB(Vector3(-1.5,2.55,0.),Vector3(3.,2.8,33.)),AABB(Vector3(-2.,2.5,32.7),Vector3(4.6,3.2,3.7)),AABB(Vector3(-.65,0.,11.25),Vector3(1.3,2.6,1.3)),
-		AABB(Vector3(-2.0,0.,27.9),Vector3(4.,2.7,1.05)),AABB(Vector3(-2.96,0.,27.8),Vector3(1.1,2.9,5.5))],
-	"air_node": [AABB(Vector3(-2.7,0.,0.),Vector3(5.4,6.2,3.7))],
-	"air_gate": [AABB(Vector3(-1.80,0.,-.32),Vector3(3.60,3.8,.62)),AABB(Vector3(2.02,0.,-1.76),Vector3(1.46,1.45,.78))],
+	"air_shutter": [AABB(Vector3(1.55,2.9,33.02),Vector3(.30,2.56,3.17))],
+	"air_gate": [AABB(Vector3(-1.78,0.,-.27),Vector3(.45,3.8,.92)),AABB(Vector3(1.33,0.,-.27),Vector3(.45,3.8,.92)),AABB(Vector3(-1.31,0.,-.75),Vector3(.26,1.13,.26)),AABB(Vector3(2.02,0.,-1.76),Vector3(1.46,1.45,.78))],
 	"air_tug": [AABB(Vector3(-.67,0.,-1.48),Vector3(1.34,2.1,2.82))],
 	"air_cart": [AABB(Vector3(-.76,0.,-1.40),Vector3(1.52,2.,2.80)),AABB(Vector3(-.06,0.,1.3),Vector3(.12,.6,.8))],
 	"air_loader": [AABB(Vector3(-1.,0.,-3.4),Vector3(1.8,1.7,4.8)),AABB(Vector3(-.10,1.2,1.3),Vector3(.92,1.6,2.35))],
@@ -90,6 +89,19 @@ const GATES := [[-74.,"a"],[-34.5,""],[8.5,"b"],[47.5,"c"],[86.,"d"]]
 ## From a bridge to the middle of the airliner it serves.
 const ASIDE := 4.6
 const NOSE := -14.
+## A gate is a way through the glass to a bridge she can walk: how high its floor is along it, [m out from the wall, m up], as air_props.py
+## builds it. One in ten and no step, from the hall's floor to an airliner's sill.
+const RISES := [Vector2(-1.,0.),Vector2(1.4,0.),Vector2(10.4,.926),Vector2(13.4,.926),Vector2(32.6,2.9),Vector2(40.,2.9)]
+const SILL := 2.9
+## Its lengths, [from, to, half its width]: the ramp, the drum, one tunnel in another, and the cab, which is wider toward the airliner.
+const LENGTHS := [[-.5,10.4,1.36],[10.,13.8,1.95],[13.4,25.4,1.5],[25.4,33.,1.3]]
+const CAB := Rect2(-1.82,32.9,4.5,3.44)
+## The crew's stair from the cab to the apron, and the landing at its head.
+const STAIR := Rect2(-2.92,28.,.98,5.1)
+const STEPS := 16
+const LANDING := Rect2(-2.94,33.1,1.14,1.6)
+## Where a bridge's floor is higher than this, there is room for her under it.
+const CLEAR := 2.05
 const TOWER := Vector3(34.,0.,346.)
 const FAR := [[AABB(Vector3(16.,0.,122.),Vector3(46.,13.,180.)),"shed_skin"],[AABB(Vector3(26.,13.,122.),Vector3(26.,2.6,180.)),"shed_skin"],[AABB(Vector3(30.5,0.,342.5),Vector3(7.,38.,7.)),"court_wall"],
 	[AABB(Vector3(28.,37.6,340.),Vector3(12.,5.4,12.)),"court_wall"],
@@ -135,9 +147,9 @@ func _airliner(at: Vector3, quarters: int, livery: String) -> void:
 	_q("air_liner",at,quarters)
 	put("air_paint_"+livery,quarter(at,quarters),COWLS,false)
 
-# A stand: the stair and the bridge from the terminal, and the airliner with what loads and fuels it.
+# A stand: the bridge from the terminal, and the airliner with what loads and fuels it.
 func _stand(z: float, livery: String) -> void:
-	for id: String in ["air_node","air_bridge"]: _q(id,Vector3(FRONT-DEEP,LEVEL,z),3)
+	_bridge(z,livery!="")
 	var c := Vector3(NOSE-16.6,LEVEL,z+ASIDE)
 	if livery=="":
 		# Kept clear, its cones by the kerb and a tractor waiting.
@@ -154,13 +166,121 @@ func _stand(z: float, livery: String) -> void:
 	# Cones where a wing tip or an engine is easy to walk into.
 	for at: Vector2 in [Vector2(-7.6,18.),Vector2(-7.6,-18.),Vector2(6.2,5.6),Vector2(6.2,-5.6),Vector2(-21.8,0.)]: _q("air_cone",c+Vector3(at.x,0.,at.y))
 
+func _bridge(z: float, airliner: bool) -> void:
+	var to := quarter(Vector3(FRONT-DEEP,LEVEL,z),3)
+	put("air_bridge",to,_walls(),false)
+	if not airliner: put("air_shutter",to,SOLID.air_shutter,true)
+	var door := Precinct.Gate.new(to*Vector3(-1.82,SILL,34.04),.48,false,2.12)
+	gates.append(door)
+	for row: Array in LENGTHS+[[CAB.position.y,CAB.end.y,1.82]]:
+		var n := maxi(1,roundi((row[1]-row[0])/4.))
+		for i in n:
+			var a := lerpf(row[0],row[1],float(i)/n)
+			var b := lerpf(row[0],row[1],float(i+1)/n)
+			var top := climb(b)+2.72
+			var over := to*AABB(Vector3(-row[2],0.,maxf(a,0.)),Vector3(2.*row[2]+(.85 if row[2]==1.82 else 0.),top,b-maxf(a,0.)))
+			shelters.append(over.abs())
+			# What the camera cannot see through, a length at a time.
+			for box: AABB in [AABB(Vector3(-row[2],top-.2,a),Vector3(2.*row[2],.2,b-a)),AABB(Vector3(-row[2]-.05,climb(a)-.3,a),Vector3(.05,3.,b-a)),AABB(Vector3(row[2],climb(a)-.3,a),Vector3(.05,3.,b-a))]:
+				if row[2]!=1.82 or box.position.x<1.: blocks.append({"box": (to*box).abs(), "mat": "", "solid": false, "sight": true})
+	for out: float in [5.,19.,34.6]: lamps.append({"at": to*Vector3(0.,climb(out)+2.2,out), "reach": 7., "power": .8})
+
+static func climb(out: float) -> float:
+	for i in RISES.size()-1:
+		if out<=RISES[i+1].x: return remap(maxf(out,RISES[i].x),RISES[i].x,RISES[i+1].x,RISES[i].y,RISES[i+1].y)
+	return SILL
+
+# What stops her on a bridge, under it and beside it, in its own metres.
+static func _walls() -> Array:
+	const LOW := .45
+	var out := []
+	var floor_ := func(x: Vector2, z: Vector2, y: float) -> void: 
+		var foot := maxf(y-LOW,-.1)
+		out.append(AABB(Vector3(x.x,foot,z.x),Vector3(x.y-x.x,y-foot,z.y-z.x)))
+	var wall := func(x: Vector2, z: Vector2, y: Vector2) -> void: out.append(AABB(Vector3(x.x,y.x,z.x),Vector3(x.y-x.x,y.y-y.x,z.y-z.x)))
+	for row: Array in [[0.,1.4,1.36],[1.4,10.4,1.36],[13.4,25.4,1.5],[25.4,32.94,1.3]]:
+		var n := ceili((row[1]-row[0])/3.)
+		for i in n:
+			var z := Vector2(lerpf(row[0],row[1],float(i)/n),lerpf(row[0],row[1],float(i+1)/n))
+			floor_.call(Vector2(-row[2],row[2]),z,climb(z.x))
+			# With the rail that stands off it.
+			for x: Vector2 in [Vector2(-row[2]-.05,-row[2]+.14),Vector2(row[2]-.14,row[2]+.05)]: wall.call(x,z,Vector2(maxf(climb(z.x)-LOW,-.1),climb(z.y)+2.6))
+	for side: float in [-1.,1.]:
+		wall.call(Vector2(minf(side*1.38,side*1.62),maxf(side*1.38,side*1.62)),Vector2(0.,.34),Vector2(0.,3.3))
+		for row: Array in [[1.74,2.,.55],[1.62,1.96,.95],[1.25,1.9,1.5]]:
+			for end: float in [-1.,1.]: wall.call(Vector2(minf(side*row[0],side*row[1]),maxf(side*row[0],side*row[1])),Vector2(minf(11.9+end*(row[2]-.55),11.9+end*row[2]),maxf(11.9+end*(row[2]-.55),11.9+end*row[2])),Vector2(.48,3.6))
+		wall.call(Vector2(minf(side*1.44,side*1.80),maxf(side*1.44,side*1.80)),Vector2(28.1,28.7),Vector2(0.,2.6))
+		# The hood's sides.
+		wall.call(Vector2(1.55,2.70),Vector2(minf(34.6+side*1.5,34.6+side*1.74),maxf(34.6+side*1.5,34.6+side*1.74)),Vector2(SILL-.1,5.5))
+	floor_.call(Vector2(-1.95,1.95),Vector2(10.4,13.4),.926)
+	floor_.call(Vector2(-1.36,1.36),Vector2(9.92,10.4),.926)
+	wall.call(Vector2(-.86,.86),Vector2(11.04,12.76),Vector2(0.,.5))
+	wall.call(Vector2(-1.8,1.8),Vector2(27.9,28.9),Vector2(0.,1.))
+	floor_.call(Vector2(-1.85,2.6),Vector2(32.88,36.32),SILL)
+	for row: Array in [[Vector2(-1.88,1.6),Vector2(36.2,36.34)],[Vector2(-1.88,-1.16),Vector2(32.88,33.)],[Vector2(1.16,1.6),Vector2(32.88,33.)],[Vector2(-1.88,-1.77),Vector2(32.88,33.5)],[Vector2(-1.88,-1.77),Vector2(34.58,36.34)]]: wall.call(row[0],row[1],Vector2(SILL-.1,5.5))
+	wall.call(Vector2(.44,1.40),Vector2(35.72,36.3),Vector2(SILL,4.32))
+	for i in STEPS: floor_.call(Vector2(STAIR.position.x,STAIR.end.x),Vector2(STAIR.position.y+STAIR.size.y*i/STEPS,STAIR.position.y+STAIR.size.y*(i+1)/STEPS),SILL*(i+1)/STEPS)
+	for i in 4:
+		for x: float in [STAIR.position.x,STAIR.end.x]: wall.call(Vector2(x-.03,x+.03),Vector2(STAIR.position.y+STAIR.size.y*i/4.,STAIR.position.y+STAIR.size.y*(i+1)/4.),Vector2(SILL*i/4.-.2 if i>0 else 0.,SILL*(i+1)/4.+1.))
+	floor_.call(Vector2(LANDING.position.x,LANDING.end.x),Vector2(LANDING.position.y,LANDING.end.y),SILL)
+	wall.call(Vector2(-2.96,-2.89),Vector2(33.1,34.72),Vector2(SILL-.15,SILL+1.))
+	wall.call(Vector2(-2.96,-1.84),Vector2(34.65,34.72),Vector2(SILL-.15,SILL+1.))
+	return out
+
+# Where a point of the place is on the nearest bridge: across it, and out along it from the terminal.
+func _along(p: Vector2) -> Vector2:
+	var best := Vector2(INF,INF)
+	for row: Array in GATES:
+		var x: float = p.y-212.-row[0]
+		if absf(x)<absf(best.x): best = Vector2(x,FRONT-DEEP-p.x)
+	return best
+
+# How high the bridge's floor is there, over the apron, or -INF beside it. Up its stair her body goes as if on a ramp.
+func _deck(q: Vector2, smooth_ := false) -> float:
+	if absf(q.x)>3. or q.y<-.5 or q.y>CAB.end.y: return -INF
+	if CAB.has_point(q) or LANDING.has_point(q): return SILL
+	if STAIR.has_point(q):
+		var t := (q.y-STAIR.position.y)/STAIR.size.y
+		return SILL*(t if smooth_ else minf(floorf(t*STEPS)+1.,STEPS)/STEPS)
+	for row: Array in LENGTHS: if q.y>=row[0] and q.y<=row[1] and absf(q.x)<=row[2]: return climb(q.y)
+	return -INF
+
+## Whether she is up on a bridge, where there is ground under it that she could be on as well.
+var aloft := true
+
+func _stands(p: Vector2, smooth_ := false) -> float:
+	var y := _deck(_along(p),smooth_)
+	return y if y<CLEAR or aloft else -INF
+
+func height(x: float, z: float) -> float:
+	var y := _stands(Vector2(x,z))
+	return LEVEL+y if y>-INF else super(x,z)
+
+func support(x: float, z: float) -> float:
+	var y := _stands(Vector2(x,z),true)
+	return LEVEL+y if y>-INF else super(x,z)
+
+func limit(p: Vector3, from: Vector3) -> Vector3:
+	aloft = from.y>LEVEL+1.2
+	return super(p,from)
+
+func plant(at: Vector3, yaw: float) -> Transform3D:
+	var q := _along(Vector2(at.x,at.z))
+	return lay(at,yaw) if q.y>1. and q.y<33. and _stands(Vector2(at.x,at.z))>-INF and not STAIR.has_point(q) else super(at,yaw)
+
+func indoors(p: Vector3) -> float:
+	var q := _along(Vector2(p.x,p.z))
+	if q.y<0. or STAIR.has_point(q) or LANDING.has_point(q) or _stands(Vector2(p.x,p.z))==-INF: return super(p)
+	return .8*smoothstep(0.,1.4,q.y)
+
 # A hall with its front on the forecourt and its back on the apron, under one vault with glass along its crown: desks, then places to
 # sit in front of the glass, coffee at one end and bags at the other.
 func _terminal() -> void:
 	var p := Plot.new(self,Vector3(FRONT,LEVEL,212.),1)
 	var gates_ := [[-46.,2.4,3.,"gate"],[0.,2.4,3.,"gate"],[46.,2.4,3.,"gate"]]
 	# The ways out to the apron stand between the bridges.
-	var rear := [[-54.,2.4,3.,"gate"],[0.,2.4,3.,"gate"],[26.,2.4,3.,"gate"]]
+	var out := [[-54.,2.4,3.,"gate"],[0.,2.4,3.,"gate"],[26.,2.4,3.,"gate"]]
+	var rear := out+GATES.map(func(row: Array) -> Array: return [row[0],1.32,3.05,"gate",true])
 	sheds.append(Shed.lay(p,HALF,DEEP,TALL,{"bay": 11.5, "band": Vector2(1.2,10.5), "doors": gates_, "rear": rear, "roof": false, "floor": "air_floor", "base": "air_base", "skin": "air_pale", "frame": "air_white"}))
 	rooms[-1] = p.aabb(Vector2(-HALF,HALF),Vector2(-.2,TALL+CROWN),Vector2(0.,DEEP))
 	for i in roundi(2.*HALF/BAY): _in(p,"air_bay",-HALF+BAY*(i+.5),0.)
@@ -180,7 +300,7 @@ func _terminal() -> void:
 	for u: float in [-46.,0.,46.]:
 		p.block(Vector2(u-2.7,u+2.7),Vector2(5.5,10.6),Vector2(-.05,.0),"court_soffit",false,false)
 		p.block(Vector2(u-2.7,u+2.7),Vector2(3.1,10.6),Vector2(.36,.42),"court_soffit",false,false)
-	for hole: Array in rear:
+	for hole: Array in out:
 		p.block(Vector2(hole[0]-2.7,hole[0]+2.7),Vector2(3.1,10.6),Vector2(DEEP-.42,DEEP-.36),"court_soffit",false,false)
 		p.block(Vector2(hole[0]-2.7,hole[0]+2.7),Vector2(3.1,10.6),Vector2(DEEP,DEEP+.05),"court_soffit",false,false)
 	p.block(Vector2(-10.4,10.4),Vector2(5.5,7.25),Vector2(-9.05,-8.93),"air_dark",false,false)
@@ -202,8 +322,8 @@ func _terminal() -> void:
 				_in(p,"air_seats",u+s,w+.80,0)
 	for u: float in [-30.,-9.4,7.6,20.4]: _planter(p,u,32.6,1)
 	for row: Array in [[-42.6,28.3,0],[-14.8,34.4,0],[15.1,28.2,0],[33.2,37.2,0]]: _in(p,"air_cases",row[0],row[1],row[2])
-	# The gates themselves, each before its own stair.
-	for row: Array in GATES: _in(p,"air_gate",row[0],DEEP-1.0)
+	# The gates themselves, each round its own doors.
+	for row: Array in GATES: _in(p,"air_gate",row[0],DEEP-.61)
 	# Bags: two belts, trolleys by them.
 	for u: float in [-80.4,-66.4]:
 		_in(p,"air_carousel",u,32.,1)
@@ -236,7 +356,7 @@ func _terminal() -> void:
 var plot: Plot
 
 func _in(p: Plot, id: String, u: float, w: float, quarters := 0) -> void:
-	p.put(id,u,0.,w,quarters,SOLID.get(id,[]),id in ["air_board","air_node"])
+	p.put(id,u,0.,w,quarters,SOLID.get(id,[]),id=="air_board")
 
 func _planter(p: Plot, u: float, w: float, quarters: int) -> void:
 	p.put("hall_planter",u,0.,w,quarters,[AABB(Vector3(-2.31,0.,-.48),Vector3(4.62,.52,.96))],false)
@@ -277,7 +397,7 @@ func _dress(campus: Campus, node: Node3D, out: RefCounted) -> void:
 		it.transform = plot.frame()*Transform3D(Basis(Vector3.UP,PI if back else 0.),Vector3(u,y_,w))
 		node.add_child(it)
 	for u: float in [-68.,-23.,23.,68.]: say.call("Check-in",u,3.08,17.19,.34)
-	for i in GATES.size(): say.call("Gate %d"%(i+1),GATES[i][0],3.45,DEEP-1.262,.36)
+	for i in GATES.size(): say.call("Gate %d"%(i+1),GATES[i][0],3.45,DEEP-.872,.36)
 	for i in 2:
 		say.call("Bags %d"%(i+1),[-80.4,-66.4][i],3.10,26.73,.34)
 		say.call("Bags %d"%(i+1),[-80.4,-66.4][i],3.10,26.87,.34,false)

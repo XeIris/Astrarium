@@ -321,7 +321,7 @@ frozen numeric reference must be explained, never hidden by wider tolerances.
 - saved games, their slots, the save card, the title menus or Planetary exploration's
   world map: `tools/gamesavecheck.tscn` (`-- settings=default`)
 - the Expedition, its place, locker, seat or save: `tools/expeditioncheck.tscn` (`-- settings=default title=0`);
-  the campus beyond the terrace, its map, train, Launch area and pads: `tools/campuscheck.tscn` (the same, with `part=ride`, `round`, `places`, `sky`, `drive`, `ground`, `town`, `near` (a town's near models alone) or `tram`); how the cars and the minibus drive: `tools/motorcheck.gd`; how it looks and what a frame of it costs: `tools/campusshots.tscn` (`shots=/abs/dir perf=1`, in a window);
+  the campus beyond the terrace, its map, train, Launch area and pads: `tools/campuscheck.tscn` (the same, with `part=ride`, `round`, `places`, `sky`, `drive`, `ground`, `town`, `near` (a town's near models alone) or `tram`); how the cars and the minibus drive: `tools/motorcheck.gd`; a model one can see through from behind: `tools/seethrough.gd`; how it looks and what a frame of it costs: `tools/campusshots.tscn` (`shots=/abs/dir perf=1`, in a window);
   its lander on the Moon, her walk, what she sets down, and what survives a look elsewhere: `tools/mooncheck.tscn` (the same);
   the explorer's mesh, outfits, motion or head: `tools/portraitcheck.gd`, `tools/wardrobecheck.gd` and
   `tools/fieldcheck.gd`; her fit in the shuttle's seat: `tools/seatcheck.gd`, with and without `assets=0`

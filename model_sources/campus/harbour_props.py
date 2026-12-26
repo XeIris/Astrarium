@@ -728,8 +728,8 @@ def quay_kayak():
     for k in range(19):
         t = k/18; f = max(.03, math.sin(math.pi*t)**.62); x = -2.15+4.3*t; lift = .20*abs(2*t-1)**3
         rows.append([(x, .62+lift+.17*f*math.sin(a)*(1. if math.sin(a) > 0 else .9), .31*f*math.cos(a)) for a in [TAU*q/12 for q in range(12)]])
-    out = [loft(rows, "quay_paint", smooth=70.), sweep([(.42*math.cos(TAU*k/18)-.12, .775, .20*math.sin(TAU*k/18)) for k in range(18)], hexed(.018, 5), "ctrl_black", closed=True), lathe([(0, 0), (.40, 0)], "ctrl_black", 16).turn(0)]
-    shape(out[2], lambda v: (v.x-.12, .772, v.z*.46))
+    out = [loft(rows, "quay_paint", smooth=70.), sweep([(.42*math.cos(TAU*k/18)-.12, .815, .20*math.sin(TAU*k/18)) for k in range(18)], hexed(.016, 5), "ctrl_black", closed=True), lathe([(.42, .0), (.42, .085), (.405, .085), (.405, .068), (0, .068)], "ctrl_black", 18)]
+    shape(out[2], lambda v: (v.x-.12, .73+v.y, v.z*.476))
     for x in (-1.2, 1.15): out += [strut((x, 0, s*.36), (x, .46, s*.10), .05, .06, "quay_plank") for s in (-1, 1)]+[b((.09, .06, .62), (x, .455, 0), "quay_plank", .008, Z)]
     out += [bar((-1.0, .02, .47), (1.0, .05, .47), .015, "ctrl_black")]+[b((.46, .012, .17), (s*1.2, .035, .47), "quay_bright", .004, X) for s in (-1, 1)]
     return out, {"reach": .4}

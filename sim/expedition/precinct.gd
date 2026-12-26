@@ -46,7 +46,7 @@ class Gate:
 		var d := p-at
 		var along := d.z if turned else d.x
 		var across := d.x if turned else d.z
-		return not barred and absf(along)<half+1.15 and absf(across)<2.9
+		return not barred and absf(along)<half+1.15 and absf(across)<2.9 and absf(d.y)<2.
 
 ## {box: AABB, mat, solid, sight}: `solid` stops her, `sight` stops the camera and the sun.
 var blocks: Array[Dictionary] = []

@@ -25,7 +25,10 @@ const ROUND := ["fair","fair","fair","clear","clear","cloudy","cloudy","grey","r
 const SPELL := 1200.
 const LATITUDE := 32.
 const DROPS := 6000
-const SPLASHES := 420
+## Splashes there are at once, how far from the eye one can be made out, m, and how long it lasts, s.
+const SPLASHES := 200
+const SEEN := 9.
+const LASTS := .38
 const LAMPS := 7
 const NUMBERS := ["cover","thick","grey","gloom","rain","snow","wind","haze","cool"]
 const PLAIN := {"cover": .3, "thick": 1., "grey": 0., "gloom": 1., "rain": 0., "snow": 0., "wind": 1.89, "haze": 15000., "cool": 0.}
@@ -130,7 +133,8 @@ func _wanted() -> Dictionary:
 	out.erase("name")
 	return out
 
-func advance(dt: float, at: Vector3, eye: Vector3) -> void:
+## `at` is where she is, `eye` the camera and `look` the way it faces.
+func advance(dt: float, at: Vector3, eye: Vector3, look := Vector3.FORWARD) -> void:
 	var to := _wanted()
 	for key: String in NUMBERS: now[key] = move_toward(now[key],to[key],absf(to[key]-now[key])*dt/25.+dt*absf(float(PLAIN[key]) if key=="haze" else 1.)*.002)
 	var raining: float = now.rain
@@ -145,6 +149,7 @@ func advance(dt: float, at: Vector3, eye: Vector3) -> void:
 	_strike(dt)
 	show_()
 	_round(at,eye)
+	_land(dt,eye,look)
 
 # Lightning, somewhere behind the cloud.
 func _strike(dt: float) -> void:
@@ -233,7 +238,6 @@ func _light(look: Dictionary, day: float, dusk: float, grey: float) -> void:
 # Rain, snow and the lamps go with her.
 func _round(at: Vector3, eye: Vector3) -> void:
 	var foot := at.y-.9
-	var tone := Vector3.ONE*(.62 if dark<.5 else .16)*lerpf(1.,.5,smoothstep(9.,0.,rad_to_deg(high)))
 	var snow: bool = now.snow>.05
 	_fall.visible = now.rain>.02 or snow
 	if _fall.visible:
@@ -242,17 +246,62 @@ func _round(at: Vector3, eye: Vector3) -> void:
 		mat.set_shader_parameter("fallen",_fallen)
 		mat.set_shader_parameter("speed",1.3 if snow else 8.5)
 		mat.set_shader_parameter("amount",now.snow*.8 if snow else clampf(.25+.75*float(now.rain),0.,1.))
-		mat.set_shader_parameter("tone",Vector3(1.,1.02,1.06)*(.85 if dark<.5 else .12) if snow else tone)
+		mat.set_shader_parameter("tone",Vector3(1.,1.02,1.06)*(.85 if dark<.5 else .12) if snow else _tone())
 		mat.set_shader_parameter("foot",foot)
 		mat.set_shader_parameter("hood",Projection(hood.affine_inverse()))
 		mat.set_shader_parameter("hood_size",hood_size)
-	_splash.visible = now.rain>.02
-	if _splash.visible:
-		var mat: ShaderMaterial = _splash.material_override
-		mat.set_shader_parameter("amount",now.rain)
-		mat.set_shader_parameter("tone",tone)
-		mat.set_shader_parameter("foot",foot+.006)
 	_light_lamps(at,eye)
+
+var _patter := 0.
+var _ends := PackedFloat32Array()
+# In the island's metres.
+var _spots := PackedVector3Array()
+var _fell := Transform3D.IDENTITY
+
+# Where drops land in the view: each splash is over in a moment, and the next stands on the ground at another spot.
+func _land(dt: float, eye: Vector3, look: Vector3) -> void:
+	var under := campus.lands_at(eye) if now.rain>.02 else -INF
+	_splash.visible = eye.y-under<SEEN
+	if not _splash.visible: return
+	_patter += dt
+	var many := _splash.multimesh
+	if _ends.is_empty():
+		_ends.resize(SPLASHES)
+		_spots.resize(SPLASHES)
+		for i in SPLASHES: _ends[i] = _patter+LASTS*i/SPLASHES
+	# All round the eye when it looks down, else no wider than the view.
+	var wide := lerpf(.95,PI,smoothstep(.45,.85,-look.y))
+	var way := atan2(look.x,look.z)
+	# They stay where they fell on the island while a tram or a train carries the place along.
+	var home := campus._frame
+	var back := home.affine_inverse()
+	var moved := home!=_fell
+	_fell = home
+	for i in SPLASHES:
+		if _patter<_ends[i]:
+			if moved: many.set_instance_transform(i,Transform3D(Basis.IDENTITY,back*_spots[i]))
+			continue
+		_ends[i] = _patter+LASTS*_dice.randf_range(.75,1.25)
+		var a := way+_dice.randf_range(-wide,wide)
+		var p := eye+Vector3(sin(a),0.,cos(a))*SEEN*sqrt(_dice.randf())
+		p.y = campus.lands_at(p)
+		_spots[i] = home*p
+		many.set_instance_transform(i,Transform3D(Basis.IDENTITY,p))
+		many.set_instance_custom_data(i,Color(_patter,_ends[i],_dice.randf(),0.))
+	var mat: ShaderMaterial = _splash.material_override
+	mat.set_shader_parameter("clock",_patter)
+	mat.set_shader_parameter("amount",now.rain)
+	mat.set_shader_parameter("tone",_tone())
+
+## Where the splashes in the view are, in the place's metres.
+func splashes() -> PackedVector3Array:
+	var out := PackedVector3Array()
+	if not _splash.visible: return out
+	for i in SPLASHES: if _patter<_ends[i] and _spots[i]!=Vector3.ZERO: out.append(campus._frame.affine_inverse()*_spots[i])
+	return out
+
+func _tone() -> Vector3:
+	return Vector3.ONE*(.62 if dark<.5 else .16)*lerpf(1.,.5,smoothstep(9.,0.,rad_to_deg(high)))
 
 ## How far the lamps are up, 0 to 1.
 func lamps() -> float:

@@ -25,6 +25,7 @@ from kit import _hemisphere
 from mathutils.geometry import tessellate_polygon
 import town_signs
 from tighten import tighten
+from lined import line
 
 HERE = pathlib.Path(__file__).parent
 LAYERS = re.findall(r'"(\w+)"', re.search(r"LAYERS = \[(.*?)\]", (HERE/"town.py").read_text(), re.S).group(1))
@@ -475,7 +476,7 @@ def write_model(name, parts, out, floor=True, reach=1.1, rays=26, shade=.80, aro
     path = pathlib.Path(out).resolve()/f"{name}.glb"; path.parent.mkdir(parents=True, exist_ok=True)
     bpy.ops.export_scene.gltf(filepath=str(path), export_format='GLB', export_apply=True, export_yup=True, export_normals=True, export_tangents=False, export_vertex_color='ACTIVE',
         export_all_vertex_colors=False, export_animations=False, export_skins=False, export_materials='PLACEHOLDER')
-    tighten(path)
+    line(path); tighten(path)
     # Packed, a corner's place on its sheet is told in 65535ths of the widest wall's metres, so letters on something wide would shift by some pixels.
     wide = max(max(xs)-min(xs), max(ys)-min(ys)) > 20. and any(p.mat.startswith("sign|") for p in parts)
     note = path.with_suffix(".glb.import"); was = note.read_text() if note.exists() else IMPORT

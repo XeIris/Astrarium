@@ -1585,7 +1585,8 @@ func advance(dt: float) -> void:
 	campus.eye = main.pipe.model_cam.position if at==At.SCREEN else Vector3.ZERO
 	if active: clock += dt
 	campus.skies.clock = clock
-	campus.skies.advance(dt,main.pipe.model_cam.position if outside and at!=At.DRIVE else motion.pos+Vector3.UP*.9,main.pipe.model_cam.position)
+	var view: Transform3D = main.pipe.model_cam.transform
+	campus.skies.advance(dt,view.origin if outside and at!=At.DRIVE else motion.pos+Vector3.UP*.9,view.origin,-view.basis.z)
 	she.wind = campus.skies.wind*.5
 	_ride(dt)
 	campus.hoist(trip,dt)

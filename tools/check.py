@@ -60,6 +60,7 @@ CHANGED_RULES = (
     # The Expedition: its place, its mode and its save, the pilot's seat she takes, and the title she stands on.
     (("sim/expedition/*", "shaders/expedition/*", "assets/campus/*", "ui/expedition_panel.gd", "ui/island_map.gd", "shaders/ui/island_map*", "sim/titlereel.gd", "tools/expeditioncheck.*", "tools/campuscheck.*", "tools/motorcheck.gd"),
      ("expeditioncheck", "campuscheck-*", "motorcheck", "gamesavecheck", "hud*", "_soak_check-expedition", "_soak_check-start_screen", "mooncheck")),
+    (("assets/campus/*", "sim/expedition/*finishes.gd", "tools/seethrough.gd*"), ("seethrough",)),
     # The complexes and rockets at the campus's pads are the flights' own.
     (("sim/flight/launchsite.gd", "sim/flight/craftmodel.gd", "sim/flight/craftassets.gd", "sim/character/motion.gd", "sim/character/footing.gd", "sim/character/step.gd",
       "sim/character/sitting.gd", "sim/character/passenger.gd", "sim/save_game.gd"), ("campuscheck-*",)),
@@ -403,6 +404,8 @@ def checks(suite, godot, output, repeat, export_preset):
         yield script("fieldcheck", r"^FIELDCHECK DONE checks=[1-9]\d* failures=0$")
         # Scenario files: the built-ins against the builds they replaced, every refusal, and upload through the stage.
         yield headless_scene("scenariofilecheck", r"^SCENARIOFILE DONE [1-9]\d* checks, 0 failures$")
+        # The campus's models from every side: nowhere is one seen by a back that is not drawn.
+        yield script("seethrough", r"^SEETHROUGH DONE models=[1-9]\d* failures=0$")
         yield headless_scene("voyagercheck", r"^VOYAGER DONE failures=0$", "title=0")
         yield script("cameracheck", r"^CAMERACHECK DONE checks=[1-9]\d* failures=0$")
         yield script("invariantcheck", r"^INVARIANTCHECK DONE checks=[1-9]\d* failures=0 native=(?:true|false)$")

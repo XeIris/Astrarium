@@ -3,13 +3,13 @@
 importer="scene"
 importer_version=1
 type="PackedScene"
-uid="uid://clq5cx6rfmydp"
-path="res://.godot/imported/air_node.glb-236829dccdb1c1d551c15037740c7e0f.scn"
+uid="uid://c1tob3tv4p8is"
+path="res://.godot/imported/air_shutter.glb-c52edef6be283642a3d9bbc0fef0d541.scn"
 
 [deps]
 
-source_file="res://assets/campus/props/air_node.glb"
-dest_files=["res://.godot/imported/air_node.glb-236829dccdb1c1d551c15037740c7e0f.scn"]
+source_file="res://assets/campus/props/air_shutter.glb"
+dest_files=["res://.godot/imported/air_shutter.glb-c52edef6be283642a3d9bbc0fef0d541.scn"]
 
 [params]
 

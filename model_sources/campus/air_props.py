@@ -38,6 +38,7 @@ def loft(rings, mat, caps=(True, True), smooth=40., grain=None, only=None):
 
 def rod(a, b, r, mat, sides=8): return cyl(a, b, r, mat, sides=sides, bevel=0)
 def b1(size, at, mat, bevel=.01): return box(size, at, mat, bevel, 1)
+ROUND_RAIL = [(.021*math.cos(math.pi*k/4), .021*math.sin(math.pi*k/4)) for k in range(8)]
 
 # ---- an airliner of 37 m, its nose along +z, on its wheels
 
@@ -85,6 +86,36 @@ def wheel(x, y, z, r, w):
     return [lathe([(0, -w*.30), (r*.52, -w*.30), (r*.56, -w*.44), (r*.86, -w*.5), (r, -w*.28), (r, w*.28), (r*.86, w*.5), (r*.56, w*.44), (r*.52, w*.30), (0, w*.30)], TYRE, 18).turn(90, Z).move(x, y, z),
             lathe([(0, -w*.34), (r*.42, -w*.33), (r*.50, -w*.29), (r*.50, w*.29), (r*.42, w*.33), (0, w*.34)], ALU, 12).turn(90, Z).move(x, y, z)]
 
+def inward(p):
+    """What is seen from inside: a duct, or the back of a cup."""
+    bmesh.ops.reverse_faces(p.bm, faces=p.bm.faces); return p
+
+def engine():
+    """All of an engine but its cowl, its axis along z: a bright lip, a pale duct, 24 broad blades that all but close it, a cone with the mark that
+    tells those on the ground it is turning; behind, the ring the fan's air leaves by, round the hot core and its plug."""
+    e = lambda prof, mat, n=48: lathe(prof, mat, n).turn(90, X)
+    out = [e([(.885, 4.66), (.882, 4.80), (.90, 4.90), (.93, 4.955), (.985, 4.93), (1.035, 4.78)], ALU), inward(e([(.885, 4.66), (.905, 4.42), (.905, 4.02)], GREY)), e([(.905, 4.02), (0, 4.02)], DARK, 24)]
+    if out[-1].bm.faces: out[-1].bm.normal_update(); out[-1] = out[-1] if next(iter(out[-1].bm.faces)).normal.z > 0 else inward(out[-1])
+    # A blade stands along the flow at its root and nearly across it at its tip.
+    STEPS = [(.22, .17, 22., .020), (.40, .20, 38., .015), (.64, .235, 52., .010), (.893, .25, 62., .005)]
+    for i in range(24):
+        rings = []
+        for r, chord, lean, thick in STEPS:
+            q = math.radians(lean); ring = []
+            for u, v in ((-.5, 0), (-.1, thick), (.5, 0), (-.1, -thick*.4)):
+                t = (u*chord*math.sin(q)+v*math.cos(q))/r+2*math.pi*i/24; ring.append(Vector((r*math.cos(t), r*math.sin(t), 4.24-u*chord*math.cos(q)+v*math.sin(q))))
+            rings.append(ring)
+        out.append(loft(rings, "air_blade", (True, True), 50., X))
+    cone = [(0, 4.74), (.045, 4.71), (.12, 4.60), (.19, 4.46), (.235, 4.30), (.24, 4.14)]; out.append(e(cone, DARK, 28))
+    at = lambda r, t: Vector((r*math.cos(t), r*math.sin(t), float(np.interp(r, [c[0] for c in cone], [c[1] for c in cone]))+.004))
+    turn = [(.035+.115*k/14, 5.2*k/14, .034*math.sin(math.pi*min(1., .25+.75*k/14))+.004) for k in range(15)]
+    out.append(loose([[at(r0-w0/2, t0), at(r1-w1/2, t1), at(r1+w1/2, t1), at(r0+w0/2, t0)] for (r0, t0, w0), (r1, t1, w1) in zip(turn, turn[1:])], "air_white", (0, 0, 4.2)))
+    out += [inward(e([(.86, 1.9), (.83, 2.4), (.80, 2.9)], DARK)), e([(.56, 2.92), (.60, 2.2), (.57, 1.5), (.44, .62), (.415, .62)], "air_burnt", 32), inward(e([(.415, .62), (.40, 1.1)], DARK, 32)), e([(.27, 1.12), (.24, .62), (.12, .16), (0, -.02)], "air_burnt", 24)]
+    # What closes the two rings, facing back.
+    for r0, r1, z in ((.54, .82, 2.9), (.24, .42, 1.1)):
+        k = 32; out.append(loose([[(r0*math.cos(a), r0*math.sin(a), z), (r1*math.cos(a), r1*math.sin(a), z), (r1*math.cos(c), r1*math.sin(c), z), (r0*math.cos(c), r0*math.sin(c), z)] for a, c in [(2*math.pi*i/k, 2*math.pi*(i+1)/k) for i in range(k)]], DARK, (0, 0, 9.)))
+    return out
+
 @prop
 def air_liner():
     out = [loft([[hull(z, 360*k/24) for k in range(24)] for z, _, _ in HULL], WHITE, (True, True), 60., Z)]
@@ -108,10 +139,7 @@ def air_liner():
         out += wing([(x*16.4, 3.58, -4.55, -6.25, .10), (x*17.0, 3.78, -5.0, -6.45, .09), (x*17.35, 4.35, -5.55, -6.7, .08), (x*17.75, 5.85, -6.65, -7.35, .07)], WHITE)
         out += wing([(x*.5, 4.62, -15.4, -19.3, .10), (x*6.4, 5.05, -18.9, -20.6, .09)], GREY)
         for px, y, z, l in ((4.1, 2.28, -3.6, 2.6), (7.9, 2.62, -4.1, 2.2), (11.2, 2.92, -5.0, 1.8)): out.append(lathe([(0, 0), (.10, .25), (.17, .8), (.17, l*.5), (.08, l*.9), (0, l)], GREY, 8).turn(-90, X).move(x*px, y, z+l*.5))
-        # The engine but for its cowl: a lip, the fan, the core and its cone, and the pylon.
-        e = lambda prof, mat, n=24: lathe(prof, mat, n).turn(90, X).move(x*5.6, 1.72, 0)
-        out += [e([(.93, 4.62), (.90, 4.86), (.93, 4.955), (.985, 4.93), (1.035, 4.78)], ALU), e([(.90, 4.80), (.90, 3.9), (0, 3.9)], DARK), e([(0, 4.62), (.13, 4.50), (.24, 4.28), (.26, 4.1)], "air_alu", 14), e([(.86, 1.9), (.60, 1.35), (.44, .62), (.40, .62)], "air_burnt"), e([(.40, .70), (.24, .55), (0, -.10)], "air_burnt", 14)]
-        out.append(loose([[Vector((x*5.6, 1.72, 0))+Vector((r*math.cos(a+t), r*math.sin(a+t), z)) for r, t, z in ((.24, 0, 4.18), (.88, .16, 4.30), (.88, .42, 4.08), (.24, .34, 4.02))][::d] for a in [2*math.pi*k/20 for k in range(20)] for d in (1, -1)], "air_burnt"))
+        out += [p.move(x*5.6, 1.72, 0) for p in engine()]
         out.append(slab([(3.9, 2.70), (1.2, 2.96), (-2.4, 2.72), (-2.0, 2.45), (1.3, 1.95), (3.2, 2.55)], .26, GREY, .05, 1, "zy").move(x*5.6))
         # Main gear.
         out += [rod((x*2.62, .56, -1.0), (x*2.48, 2.2, -1.0), .11, ALU, 12), rod((x*2.55, 1.1, -1.0), (x*1.7, 1.95, -1.0), .055, ALU), rod((x*2.24, .52, -1.0), (x*2.94, .52, -1.0), .07, ALU), b1((.05, .80, .72), (x*2.86, 1.62, -1.0), GREY)]
@@ -145,7 +173,7 @@ def livery(mat):
             if len(vs) > 2: whole.faces.new(vs)
     out.append(Part(whole, mat, Z, 60.))
     for x in (-5.6, 5.6):
-        out.append(lathe([(1.035, 4.78), (1.075, 4.4), (1.085, 3.7), (1.05, 2.8), (.95, 2.05), (.90, 1.86), (.86, 1.9)], mat, 24).turn(90, X).move(x, 1.72, 0))
+        out.append(lathe([(1.035, 4.78), (1.075, 4.4), (1.085, 3.7), (1.05, 2.8), (.95, 2.05), (.885, 1.86), (.86, 1.9)], mat, 48).turn(90, X).move(x, 1.72, 0))
         for s in (-1, 1): out.append(slab([(3.9, 0), (3.3, .22), (3.0, .22), (2.9, 0)], .02, mat, .005, 1, "zy").turn(s*38, Z).move(x-s*1.045*math.sin(math.radians(38)), 1.72+1.045*math.cos(math.radians(38)), 0))
     return out, {"reach": .6}
 def _livery(k): return lambda: livery("air_livery_"+k)
@@ -153,65 +181,116 @@ for k in LIVERIES: f = _livery(k); f.__name__ = "air_paint_"+k; prop(f)
 
 # ---- what serves it
 
-def tunnel(z0, z1, w, h, y, mat="air_ribbed"):
-    """A length of a bridge: ribbed sides with a strip of panes, a flat roof with a rail, a frame at either end."""
-    out = []; zm, l = (z0+z1)/2, z1-z0
-    out += [b1((w, .22, l), (0, y+.11, zm), "air_grey"), b1((w, .12, l), (0, y+h-.06, zm), "air_grey", .03)]
+# How high a bridge's floor is along it, [z, y]: level at the gate and in its drum, one in ten between, and level again at the airliner's sill.
+# AirPark.RISES has the same numbers.
+CLIMB = [(-1., 0.), (1.4, 0.), (10.4, .926), (13.4, .926), (32.6, 2.9), (40., 2.9)]
+def floor_at(z): return float(np.interp(z, [c[0] for c in CLIMB], [c[1] for c in CLIMB]))
+
+def climbs(parts, z0, z1):
+    """Parts made on the level, laid along the slope between two places of a bridge, and level past its top. What is upright stays so."""
+    a, b = floor_at(z0), floor_at(z1)
+    for p in parts:
+        for v in p.bm.verts: v.co.y += a+(b-a)*min((v.co.z-z0)/(z1-z0), 1.)
+    return parts
+
+def tunnel(z0, z1, half, h, floor=None, ends=(True, True)):
+    """A length of a bridge as one walks through it: carpet, white panels to the rail, glass between the posts of its trusses, a lit ceiling;
+    ribbed outside. `floor` is where its own begins, if it slides in another's. Made on the level with its floor at 0."""
+    out = []; zm, l = (z0+z1)/2, z1-z0; f0 = z0 if floor is None else floor; fm, fl = (f0+z1)/2, z1-f0
+    out += [b1((2*half, .20, fl), (0, -.112, fm), "air_grey", 0), b1((2*half-.14, .012, fl), (0, -.006, fm), "air_carpet", 0), b1((2*half+.10, .10, l), (0, h+.06, zm), "air_grey", 0), b1((2*half-.10, .02, l), (0, h, zm), "air_white", 0)]
+    n = max(1, round(l/1.5)); step = l/n
+    for i in range(n): out.append(b1((.20, .03, step*.72), (0, h-.02, z0+step*(i+.5)), "lamp", 0))
     for s in (-1, 1):
-        x = s*(w/2-.03); out += [b1((.05, .86, l-.1), (x, y+.65, zm), mat, .004), b1((.05, h-2.12, l-.1), (x, y+h-.12-(h-2.12)/2, zm), mat, .004), b1((.03, .92, l-.1), (x-s*.012, y+1.54, zm), PANE, 0)]
-        n = max(2, round(l/1.5)); out += [b1((.07, .94, .07), (x, y+1.54, z0+.06+(l-.12)*i/n), "air_grey", .006) for i in range(n+1)]
-        out += [b1((.09, .09, l), (s*(w/2-.02), yy, zm), "air_grey", .012) for yy in (y+1.09, y+2.0)]
-    for z in (z0+.07, z1-.07): out += [b1((.12, h, .14), (s*w/2, y+h/2, z), "air_grey", .02) for s in (-1, 1)]+[b1((w+.12, .14, .14), (0, y+h, z), "air_grey", .02)]
+        x = s*half
+        out += [b1((.04, 1.10, l), (x, .34, zm), "air_ribbed", 0), b1((.02, .86, l), (x-s*.035, .43, zm), "air_white", 0), b1((.03, .10, l), (x-s*.055, .05, zm), "air_dark", 0), b1((.012, 1.26, l), (x, 1.51, zm), "glass", 0),
+                b1((.10, .07, l), (x-s*.01, .90, zm), "air_grey", 0), b1((.10, .07, l), (x-s*.01, 2.12, zm), "air_grey", 0), b1((.04, h-2.10, l), (x, (h+2.14)/2, zm), "air_ribbed", 0), b1((.02, h-2.14, l), (x-s*.035, (h+2.14)/2, zm), "air_white", 0)]
+        out += [b1((.09, 1.2, .07), (x, 1.51, z0+step*i), "air_grey", 0) for i in range(1, n)]
+        for i in range(n):
+            a, b = (z0+step*i+.05, z0+step*(i+1)-.05)[::1 if i % 2 else -1]; out.append(rod((x+s*.035, .95, a), (x+s*.035, 2.08, b), .020, "air_grey", 5))
+        # A rail for the hand, clear of the glass.
+        rx = x-s*.115; out += [rod((rx, .97, z0+.12), (rx, .97, z1-.12), .021, STEEL, 8)]+[rod((rx, .95, z0+step*(i+.5)), (x-s*.03, .90, z0+step*(i+.5)), .009, STEEL, 4) for i in range(n)]
+    for on, z in zip(ends, (z0+.07, z1-.07)):
+        if on: out += [b1((.16, h+.32, .14), (s*half, h/2-.06, z), "air_grey", 0) for s in (-1, 1)]+[b1((2*half+.16, .16, .14), (0, h+.05, z), "air_grey", 0), b1((2*half+.16, .16, .14), (0, -.13, z), "air_grey", 0)]
     return out
 
 @prop
 def air_bridge():
-    """From the terminal (z = 0) to an airliner's door at z = 34.6, whose hull is at x = 2.75. Its floor is 2.7 m up, high enough to walk under."""
-    y = 2.7; out = tunnel(.0, 10.4, 2.7, 2.7, y)+tunnel(13.4, 25.4, 3.0, 2.85, y-.06)+tunnel(23.2, 33.1, 2.6, 2.6, y+.02)
-    # The drum it turns on, on a column.
-    out += [lathe([(0, y-.2), (1.95, y-.2), (1.95, y+.05), (1.85, y+.05), (1.85, y+2.75), (2.02, y+2.78), (2.02, y+2.95), (0, y+3.1)], "air_ribbed", 24).move(0, 0, 11.9), lathe([(1.0, y-.2), (.50, y-.75), (.42, y-1.3), (.42, .30), (.62, .28), (.62, 0)], "air_grey", 20).move(0, 0, 11.9)]
-    out += [cyl((.50*math.cos(a), .30, 11.9+.50*math.sin(a)), (.50*math.cos(a), .36, 11.9+.50*math.sin(a)), .04, "air_dark", sides=6, bevel=0) for a in [math.pi*k/4 for k in range(8)]]
+    """From a gate in the terminal's wall (z = 0) up to an airliner's door at z = 34.6, whose hull is at x = 2.65. One walks up it: the gate, a ramp,
+    the drum it turns on, two tunnels one inside the other, and the cab at the airliner's side, with the crew's stair down to the apron."""
+    out = tunnel(.0, 1.4, 1.36, 2.46, ends=(False, False))+climbs(tunnel(1.4, 10.4, 1.36, 2.46, ends=(False, True)), 1.4, 10.4)
+    out += climbs(tunnel(13.4, 25.4, 1.50, 2.66), 13.4, 32.6)+climbs(tunnel(23.4, 32.6, 1.30, 2.46, floor=25.4, ends=(True, False))+tunnel(32.6, 32.98, 1.30, 2.46, ends=(False, True)), 13.4, 32.6)
+    # A collar on the terminal's wall, and what the ramp stands on while it is low.
+    out += [b1((.24, 3.36, .34), (s*1.50, 1.62, .17), "air_white", .02) for s in (-1, 1)]+[b1((3.24, .70, .34), (0, 2.95, .17), "air_white", .02), b1((3.4, .08, .46), (0, 3.33, .22), "air_grey", .01)]
+    out.append(slab([(0, 0), (8.6, 0), (8.6, floor_at(8.6)-.21), (1.4, -.02), (0, -.02)][1:4]+[(1.4, 0)], 2.5, "air_base", 0, 1, "zy"))
+    out += [b1((2.2, .16, .16), (0, floor_at(z)-.29, z), "air_grey", 0) for z in (9.4, 15.2, 18.2, 21.2, 24.2, 27.2, 30.2)]
+    # The drum: floor, two curved sides with a band of glass, a lid with a ring of light, all on one foot.
+    y, c = floor_at(12.), 11.9; arc = lambda prof, mat, s, n=9: lathe(prof, mat, n, sweep_=94.).turn(47+(180 if s < 0 else 0), Y).move(0, y, c)
+    band = lambda r0, r1, y0, y1: [(r0, y0), (r1, y0), (r1, y1), (r0, y1), (r0, y0)]
+    out += [lathe([(0, -.212), (1.95, -.212), (1.95, -.012), (0, -.012)], "air_grey", 24).move(0, y, c), lathe([(0, -.012), (1.90, -.012), (1.90, .0), (0, .0)], "air_carpet", 24).move(0, y, c)]
+    for s in (-1, 1):
+        out += [arc(band(1.92, 1.96, -.2, .88), "air_ribbed", s), arc(band(1.89, 1.91, 0, .86), "air_white", s), arc(band(1.87, 1.90, 0, .10), "air_dark", s), arc(band(1.93, 1.942, .88, 2.14), "glass", s), arc(band(1.89, 1.99, .87, .94), "air_grey", s), arc(band(1.89, 1.99, 2.09, 2.16), "air_grey", s), arc(band(1.92, 1.96, 2.14, 2.70), "air_ribbed", s), arc(band(1.89, 1.91, 2.14, 2.70), "air_white", s)]
+        out += [rod((s*1.94*math.cos(a), y-.2, c+1.94*math.sin(a)), (s*1.94*math.cos(a), y+2.72, c+1.94*math.sin(a)), .05, "air_grey", 6) for a in (-.82, -.28, .28, .82)]
+        out.append(sweep([(s*1.80*math.cos(a), y+.97, c+1.80*math.sin(a)) for a in [-.70+1.40*k/8 for k in range(9)]], ROUND_RAIL, STEEL))
+    out += [lathe([(0, 2.70), (2.02, 2.70), (2.04, 2.84), (0, 3.02)], "air_grey", 24).move(0, y, c), lathe([(0, 2.66), (1.90, 2.66), (1.90, 2.70), (0, 2.70)], "air_white", 24).move(0, y, c), lathe([(.92, 2.63), (1.12, 2.63), (1.12, 2.66), (.92, 2.66), (.92, 2.63)], "lamp", 24).move(0, y, c)]
+    out += [lathe([(1.0, y-.2), (.66, y-.42), (.60, .28), (.82, .26), (.82, 0), (0, 0)], "air_grey", 16).move(0, 0, c)]+[cyl((.70*math.cos(a), .26, c+.70*math.sin(a)), (.70*math.cos(a), .32, c+.70*math.sin(a)), .035, "air_dark", sides=6, bevel=0) for a in [math.pi*k/4 for k in range(8)]]
     # The legs it drives itself on: two rams, a beam, and wheels in pairs.
-    z = 28.4
-    for s in (-1, 1): out += [b1((.34, 2.2, .40), (s*1.75, 1.95, z), "works_yellow", .03), b1((.24, 1.3, .28), (s*1.75, .95, z), ALU, .02), b1((.30, .5, .6), (s*1.75, y+.1, z), "air_grey", .02)]
-    out += [b1((3.9, .34, .5), (0, .80, z), "works_yellow", .03), b1((1.0, .50, .7), (0, .62, z), "air_dark", .04), rod((-1.2, .46, z), (1.2, .46, z), .10, ALU, 10)]+[q for x in (-1.05, -.55, .55, 1.05) for q in wheel(x, .47, z, .47, .34)]+[b1((3.2, .16, .3), (0, y-.12, z), "air_grey")]
-    # The cab at its end, turned to the hull: a hood of folds, a window for whoever steers it, a lamp that turns.
-    z = 34.6; out += [b1((3.5, .24, 3.6), (-.15, y+.08, z), "air_grey", .03), b1((3.7, .16, 3.8), (-.15, y+2.82, z), "air_grey", .04), b1((.08, 2.6, 3.4), (-1.80, y+1.45, z), "air_ribbed", .01)]
-    out += [b1((2.6, 2.6, .08), (-.55, y+1.45, z+1.68), "air_ribbed", .01), b1((1.2, .85, .10), (.15, y+1.75, z+1.69), PANE, .01), b1((.06, .9, 1.4), (-1.85, y+1.75, z), PANE, .01), b1((.5, 2.6, .08), (-1.55, y+1.45, z-1.68), "air_ribbed", .01), b1((.5, 2.6, .08), (.85, y+1.45, z-1.68), "air_ribbed", .01)]
-    for i in range(6):
-        k = i/5; w, h, x = 1.55+.12*k, 2.45+.1*k, 1.55+.22*i
-        out += [b1((.10, .10, 2*w), (x, y+.25+h, z), "air_dark", .02)]+[b1((.10, h, .10), (x, y+.25+h/2, z+s*w), "air_dark", .02) for s in (-1, 1)]
-        if i < 5: out += [loose([[(x+.05, y+.2, z+s*w), (x+.17, y+.2, z+s*(w+.05)), (x+.17, y+.3+h, z+s*(w+.05)), (x+.05, y+.3+h, z+s*w)]], "air_folds", (1.6, y+1.4, z)) for s in (-1, 1)]+[loose([[(x+.05, y+.3+h, z-w), (x+.17, y+.32+h, z-w), (x+.17, y+.32+h, z+w), (x+.05, y+.3+h, z+w)]], "air_folds", (1.6, y+1.4, z))]
-    out += [b1((1.5, .10, 3.0), (2.0, y+.06, z), "air_dark", .02), lathe([(.10, 0), (.10, .10), (.07, .17), (0, .19)], "works_yellow", 10).move(-1.2, y+2.90, z+1.3)]
+    z = 28.4; f = floor_at(z)
+    for s in (-1, 1): out += [b1((.34, 1.75, .40), (s*1.62, 1.55, z), "works_yellow", .03), b1((.24, 1.0, .28), (s*1.62, .85, z), ALU, .02), b1((.36, .34, .6), (s*1.55, f-.20, z), "air_grey", .02)]
+    out += [b1((3.6, .30, .5), (0, .80, z), "works_yellow", .03), b1((1.0, .46, .7), (0, .62, z), "air_dark", .04), rod((-1.2, .46, z), (1.2, .46, z), .10, ALU, 10)]+[q for x in (-1.05, -.55, .55, 1.05) for q in wheel(x, .47, z, .47, .34)]+[b1((3.3, .18, .3), (0, f-.36, z), "air_grey")]
+    out += cab()
     # A stair down to the apron for the crew.
-    n = 15
-    for i in range(n): out.append(b1((.92, .035, .27), (-2.42, y*(i+1)/n+.02, 28.0+.34*i), "air_grate", 0))
-    for x in (-2.90, -1.94):
-        out += [slab([(27.86, .02), (28.02, .02), (33.1, y+.05), (33.1, y-.17), (32.95, y-.17)], .04, "works_yellow", .004, 1, "zy").move(x)]
-        out += [rod((x, y*i/n+.18, 28.0+.34*i), (x, y*i/n+1.14, 28.0+.34*i), .018, "works_yellow", 6) for i in (0, 5, 10, 15)]+[rod((x, 1.14, 28.0), (x, y+1.14, 33.1), .022, "works_yellow", 6), rod((x, .66, 28.0), (x, y+.66, 33.1), .014, "works_yellow", 6)]
-    out += [b1((1.05, .06, 1.6), (-2.42, y+.02, 33.8), "air_grate", 0), rod((-2.90, y+1.14, 33.1), (-2.90, y+1.14, 34.6), .022, "works_yellow", 6), rod((-2.90, y+.04, 34.6), (-2.90, y+1.14, 34.6), .02, "works_yellow", 6)]
-    return out, {"reach": 1.}
+    n, top = 16, floor_at(34.); up = lambda i: top*i/n; along = lambda i: 28.0+5.1*i/n
+    for i in range(n): out += [b1((.96, .035, .33), (-2.42, up(i+1)-.018, along(i+.5)), "air_grate", 0), b1((.96, .03, .02), (-2.42, up(i+1)-.018, along(i)+.01), "works_yellow", 0)]
+    for x in (-2.92, -1.94):
+        out += [slab([(27.86, .0), (28.10, .0), (33.12, top-.20), (33.12, top+.03), (32.98, top+.03)], .04, "works_yellow", .004, 1, "zy").move(x)]
+        out += [rod((x, up(i), along(i)), (x, up(i)+.98, along(i)), .018, "works_yellow", 6) for i in (0, 4, 8, 12)]+[rod((x, .98, 28.0), (x, top+.98, 33.1), .022, "works_yellow", 6), rod((x, .52, 28.0), (x, top+.52, 33.1), .014, "works_yellow", 6)]
+    out += [b1((1.10, .06, 1.62), (-2.40, top-.03, 33.9), "air_grate", 0), b1((1.10, .12, .06), (-2.40, top-.10, 34.70), "works_yellow", .01), b1((.06, .12, 1.62), (-2.93, top-.10, 33.9), "works_yellow", .01)]
+    for y1, r in ((.98, .022), (.52, .014)): out += [rod((-2.92, top+y1, 33.1), (-2.92, top+y1, 34.68), r, "works_yellow", 6), rod((-2.92, top+y1, 34.68), (-1.88, top+y1, 34.68), r, "works_yellow", 6)]
+    out += [rod((-2.92, top, z), (-2.92, top+.98, z), .02, "works_yellow", 6) for z in (33.1, 34.68)]
+    return out, {"reach": .8, "shade": .62}
+
+def cab():
+    """The end of a bridge at an airliner's side: a room with a doorway to the stair, the desk it is steered from, and a hood of folds to the hull."""
+    y, z = floor_at(34.6), 34.6; out = []
+    out += [b1((4.42, .20, 3.44), (.36, y-.112, z), "air_grey", 0), b1((4.0, .012, 3.36), (.17, y-.006, z), "air_carpet", 0), b1((.40, .02, 3.30), (2.37, y-.004, z), "court_rubber", 0), b1((.05, .024, 3.30), (2.14, y-.004, z), "works_yellow", 0),
+            b1((3.62, .14, 3.72), (-.10, y+2.62, z), "air_grey", .04), b1((3.30, .02, 3.34), (-.14, y+2.54, z), "air_white", 0), b1((.62, .03, .62), (-.2, y+2.52, z), "lamp", 0), b1((.62, .03, .62), (-.2, y+2.52, z+1.1), "lamp", 0)]
+    def wall(a, b, across, end, window=False):
+        """A length of wall from a to b, on the x = across side or, at an `end`, the z = across one."""
+        m, l = (a+b)/2, b-a; put = lambda t, h, at, off, mat, bev=0.: b1((l, h, t) if end else (t, h, l), (m, at, across+off) if end else (across+off, at, m), mat, bev); o = (1 if across > (z if end else 0) else -1)
+        if not window: return [put(.05, 2.72, y+1.18, o*.03, "air_ribbed"), put(.02, 2.54, y+1.27, -o*.01, "air_white"), put(.03, .10, y+.05, -o*.03, "air_dark")]
+        return [put(.05, 1.10, y+.35, o*.03, "air_ribbed"), put(.02, .88, y+.44, -o*.01, "air_white"), put(.03, .10, y+.05, -o*.03, "air_dark"), put(.10, .07, y+.91, 0, "air_grey", 0), put(.012, 1.16, y+1.50, 0, "glass"), put(.10, .07, y+2.08, 0, "air_grey", 0), put(.05, .44, y+2.32, o*.03, "air_ribbed"), put(.02, .44, y+2.32, -o*.01, "air_white")]
+    out += wall(-1.82, 1.55, z+1.70, True, True)+wall(-1.82, -1.30, z-1.66, True)+wall(1.30, 1.55, z-1.66, True)+wall(z-1.66, z-1.10, -1.82, False)+wall(z-.02, z+1.70, -1.82, False, True)
+    # Over the doorway, and its frame.
+    out += [b1((.06, .36, 1.08), (-1.84, y+2.36, z-.56), "air_white", 0), b1((.10, .06, 1.08), (-1.83, y+2.17, z-.56), "air_grey", 0)]+[b1((.10, 2.2, .05), (-1.83, y+1.09, z-.56+s*.53), "air_grey", 0) for s in (-1, 1)]
+    out += [b1((.10, 2.62, .10), (x, y+1.25, z+w), "air_grey", .015) for x in (-1.83, 1.56) for w in (-1.66, 1.70)]
+    # The desk: a slanted face with two rows of keys, a lever, a red stop, a picture from under the cab.
+    dx, dz = .92, z+1.36; out += [b1((.92, .84, .42), (dx, y+.42, dz+.06), "ctrl_case", .02), slab([(-.24, 0), (.24, 0), (.24, .20), (-.24, .05)], .92, "ctrl_case", .01, 1, "zy").move(dx, y+.84, dz+.03), b1((.44, .30, .03), (dx-.12, y+1.24, dz+.20), "ctrl_black", .008), b1((.40, .26, .006), (dx-.12, y+1.24, dz+.182), "ctrl_lit", 0), b1((.05, .16, .05), (dx-.12, y+1.04, dz+.22), "ctrl_black", 0)]
+    tilt = math.atan2(.15, .48); face = lambda a, b, h=.0: Vector((dx+a, y+.965+b*math.sin(tilt)+h, dz+.03+b*math.cos(tilt)))
+    out += [cyl(face(-.36+.08*i, b, -.004), face(-.36+.08*i, b, .012), .018, "works_yellow" if (i+k) % 3 == 0 else "air_white", sides=10, bevel=0) for k, b in enumerate((-.12, -.03)) for i in range(5)]
+    out += [cyl(face(.30, -.10, -.004), face(.30, -.10, .03), .034, "air_red", sides=14), cyl(face(.16, -.08, -.004), face(.16, -.10, .13), .012, STEEL, sides=8), lathe([(0, 0), (.024, .01), (.026, .035), (0, .05)], "ctrl_black", 12).move(*face(.16, -.10, .12))]
+    # The hood.
+    for i in range(6):
+        k = i/5; w, h, x = 1.55+.12*k, 2.45+.1*k, 1.60+.21*i
+        out += [b1((.10, .10, 2*w), (x, y+.05+h, z), "air_dark", 0)]+[b1((.10, h, .10), (x, y+.05+h/2, z+s*w), "air_dark", 0) for s in (-1, 1)]
+        if i < 5: out += [b1((.14, h, .02), (x+.105, y+h/2, z+s*(w+.03)), "air_folds", 0) for s in (-1, 1)]+[b1((.14, .02, 2*w), (x+.105, y+.08+h, z), "air_folds", 0)]
+    out.append(lathe([(.10, 0), (.10, .10), (.07, .17), (0, .19)], "works_yellow", 10).move(-1.2, y+2.69, z+1.3))
+    return out
 
 @prop
-def air_node():
-    """Where people climb from the hall to a bridge: a frame of white steel and glass against the wall, a stair behind the panes."""
-    w, d, h = 5.2, 3.6, 6.1; out = [b1((w+.3, .30, d+.15), (0, h+.10, d/2+.02), "air_white", .03), b1((w-.2, .12, d-.1), (0, h+.30, d/2), "air_grey", .02), b1((w, .35, d), (0, .175, d/2), "air_base", .02)]
-    posts = [(x, d-.09) for x in (-2.51, -1.42, 1.42, 2.51)]+[(s*2.51, z) for s in (-1, 1) for z in (.10, d/2)]
-    out += [b1((.18, h-.35, .18), (x, .35+(h-.35)/2, z), "air_white", .02) for x, z in posts]
-    for y in (.41, 2.62, h-.12): out += [b1((w, .16, .14), (0, y, d-.09), "air_white", .015)]+[b1((.14, .16, d), (s*2.51, y, d/2), "air_white", .015) for s in (-1, 1)]
-    # Panes, and the flight that shows through them as a paler band.
-    out += [b1((w-.2, h-.6, .04), (0, h/2+.12, d-.10), PANE, 0)]+[b1((.04, h-.6, d-.2), (s*2.50, h/2+.12, d/2), PANE, 0) for s in (-1, 1)]
-    out += [slab([(-2.3, .62), (-1.95, .62), (2.3, 2.95), (2.3, 3.15), (1.95, 3.15), (-2.3, .82)], .012, "air_grey", 0, 1, "xy").move(0, 0, d-.066)]
-    out += [b1((.05, .05, d), (s*2.62, y, d/2), "air_grey", .008) for s in (-1, 1) for y in (1.5, 3.7, 4.8)]+[b1((w, .05, .05), (0, y, d+.02), "air_grey", .008) for y in (1.5, 3.7, 4.8)]
-    out += [b1((2.9, .06, .30), (0, 5.55, d+.10), "air_white", .01), b1((2.6, .02, .16), (0, 5.51, d+.12), "lamp", 0)]
-    return out, {"reach": .8}
+def air_shutter():
+    """What closes a bridge's cab while no airliner is at it, in the bridge's own metres: a roller shutter, its box over it, a striped foot."""
+    y, z, x = floor_at(34.6), 34.6, 1.70; out = [b1((.045, .10, 3.06), (x, y+.17+.107*i, z), "air_ribbed", .012) for i in range(21)]+[b1((.30, .30, 3.10), (x, y+2.40, z), "air_grey", .02), b1((.07, .12, 3.06), (x, y+.06, z), "air_dark", .01)]
+    out += [b1((.074, .10, .14), (x, y+.06, z-1.40+.28*i), "works_yellow", 0) for i in range(11)]+[b1((.10, 2.3, .07), (x, y+1.15, z+s*1.55), "air_grey", .01) for s in (-1, 1)]
+    return out, {"reach": .3, "floor": False}
 
 @prop
 def air_gate():
-    """A gate as the hall sees it from the -z side: an oak portal with two leaves of dark glass, and a desk beside it for whoever checks passes."""
+    """A gate as the hall sees it from the -z side: an oak portal round the way through the glass wall, whose sliding doors stand .43 behind it, and
+    a desk beside it for whoever checks passes."""
     out = [b1((.42, 3.1, .50), (s*1.55, 1.55, 0), OAK, .012) for s in (-1, 1)]+[b1((3.52, .72, .50), (0, 3.44, 0), OAK, .012), b1((3.56, .06, .56), (0, 3.83, 0), "air_dark", .008), b1((2.68, .04, .10), (0, 3.06, -.10), "lamp", 0)]
-    out += [b1((.055, 2.96, .03), (s*(1.40+.075*i), 1.56, -.262), "air_dark", 0) for s in (-1, 1) for i in range(5)]
-    for s in (-1, 1): out += [b1((1.24, 2.86, .03), (s*.645, 1.47, .02), PANE, 0), b1((.07, 2.96, .08), (s*1.29, 1.48, .02), "air_dark", .008), b1((.06, 2.96, .08), (s*.035, 1.48, .02), "air_dark", .008), b1((1.28, .10, .08), (s*.65, .08, .02), "air_dark", .006), b1((1.28, .08, .08), (s*.65, 2.92, .02), "air_dark", .006), rod((s*.14, .80, -.06), (s*.14, 1.60, -.06), .016, STEEL, 8)]
+    # The way through the wall is lined too, and a card is held to a post before it.
+    out += [b1((.02, 3.08, .40), (s*1.335, 1.54, .45), OAK, 0) for s in (-1, 1)]+[b1((2.68, .02, .40), (0, 3.07, .45), OAK, 0)]
+    out += [b1((.10, 1.02, .16), (-1.18, .51, -.62), "ctrl_case", .012), slab([(-.12, 0), (.12, 0), (.12, .10), (-.12, .02)], .14, "ctrl_case", .008, 1, "zy").move(-1.18, 1.02, -.62), b1((.10, .006, .10), (-1.18, 1.085, -.62), "ctrl_lit", 0).turn(-18, X, (-1.18, 1.085, -.62))]
     x = 2.75; out += [b1((1.30, 1.02, .60), (x, .51, -1.35), OAK, .012), b1((1.40, .04, .70), (x, 1.045, -1.38), STONE, .012), b1((1.24, .08, .54), (x, .04, -1.36), "air_dark", 0), b1((.44, .28, .03), (x-.2, 1.26, -1.18), "air_dark", .008), b1((.05, .10, .05), (x-.2, 1.10, -1.18), "air_dark", 0), b1((.40, .24, .008), (x-.2, 1.26, -1.162), "ctrl_lit", 0), b1((.14, .12, .16), (x+.42, 1.12, -1.45), "ctrl_case", .02), b1((1.28, .16, .02), (x, .80, -1.655), "air_livery_a", 0)]
     return out
 

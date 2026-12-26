@@ -15,7 +15,8 @@ class Frame:
 	var high := 10.
 	## Metres between the frames across it.
 	var bay := 8.
-	## Openings in its front, its back and its ends: [middle, half, high, "gate" with doors that slide for her, or "open"].
+	## Openings in its front, its back and its ends: [middle, half, high, "gate" with doors that slide for her, or "open"], and true after
+	## that where the band of glass goes on over it.
 	var doors: Array = []
 	var rear: Array = []
 	var left: Array = []
@@ -75,7 +76,11 @@ static func _face(f: Frame, along: Vector2, thin: Vector2, end: bool, holes_: Ar
 	var from := along.x
 	for hole: Array in holes:
 		wall.call(Vector2(from,hole[0]-hole[1]))
-		put.call(Vector2(hole[0]-hole[1],hole[0]+hole[1]),Vector2(hole[2],f.high),thin,f.skin)
+		var over := Vector2(hole[0]-hole[1],hole[0]+hole[1])
+		if hole.size()>4 and hole[4]:
+			put.call(over,Vector2(hole[2],f.band.y),Vector2(mid-.02,mid+.02),"glass",false,false)
+			put.call(over,Vector2(f.band.y,f.high),thin,f.skin,false)
+		else: put.call(over,Vector2(hole[2],f.high),thin,f.skin)
 		if hole[3]=="open":
 			# A post at either side, from the floor to a head between them.
 			var proud := Vector2(thin.x-.02,thin.y+.02)

@@ -18,6 +18,8 @@ import math, random, sys, pathlib, zlib
 import bmesh, bpy
 from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
+sys.path.insert(0, str(pathlib.Path(__file__).parent))
+from lined import line
 
 PROPS = {}
 X, Y, Z = Vector((1, 0, 0)), Vector((0, 1, 0)), Vector((0, 0, 1))
@@ -259,9 +261,10 @@ def export(name, parts, out, floor=True, reach=.5, rays=48, shade=.85, around=()
     path = pathlib.Path(out).resolve()/f"{name}.glb"; path.parent.mkdir(parents=True, exist_ok=True)
     bpy.ops.export_scene.gltf(filepath=str(path), export_format='GLB', export_apply=True, export_yup=True, export_normals=True,
         export_tangents=False, export_vertex_color='ACTIVE', export_all_vertex_colors=False, export_animations=False, export_skins=False)
+    more = line(path)
     tris = sum(len(p.vertices)-2 for p in mesh.polygons)
     lo = [min(v.co[i] for v in mesh.vertices) for i in range(3)]; hi = [max(v.co[i] for v in mesh.vertices) for i in range(3)]
-    print("PROP %s %d tris, %s, x %.3f..%.3f y %.3f..%.3f z %.3f..%.3f, %d KB" % (name, tris, "+".join(mats),
+    print("PROP %s %d tris, %d lined, %s, x %.3f..%.3f y %.3f..%.3f z %.3f..%.3f, %d KB" % (name, tris, more, "+".join(mats),
         lo[0], hi[0], lo[2], hi[2], -hi[1], -lo[1], path.stat().st_size//1024), flush=True)
 
 def main():

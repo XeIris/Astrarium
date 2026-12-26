@@ -659,6 +659,15 @@ func ground_at(home: Vector3) -> float:
 	return Roads.held().over(q,y)
 
 ## All the ground that is drawn round the terrace, as coarse as a map needs.
+## Where a drop that falls at p lands, in the metres of the place she is in.
+func lands_at(p: Vector3) -> float:
+	var on: Precinct = ground if place=="terrace" else parks.get(place)
+	if on!=null and on.built(Vector2(p.x,p.z)): return on.height(p.x,p.z)
+	# A tram on a hill tilts its metres with it.
+	var home := _frame*p
+	home.y = ground_at(home)
+	return (_frame.affine_inverse()*home).y
+
 func around() -> Field:
 	const EVERY := 5.
 	var grid := Vector2i((HILLS.size/EVERY).ceil())+Vector2i.ONE
