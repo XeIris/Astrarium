@@ -5,9 +5,9 @@ extends "res://sim/character/sitting.gd"
 
 const CUSHION := .42
 
-func _init(place: Transform3D) -> void:
+func _init(place: Transform3D, high := CUSHION) -> void:
 	# The base takes a craft's seat: +y forward, +z up, +x her right.
-	super({"at": [0.,-.17,CUSHION], "recline": .15, "deck": 0., "stick": [.1,.3,.6], "stickTilt": 0.,
+	super({"at": [0.,-.17,high], "recline": .15, "deck": 0., "stick": [.1,.3,.6], "stickTilt": 0.,
 		"pedal": [.11,.43], "pedalPitch": 0., "armrest": [.1,.3,.6]})
 	frame = place*Transform3D(Basis.IDENTITY,Vector3(0.,0.,-.17+HIPS.x))
 	hold = Vector2(.20,.20)

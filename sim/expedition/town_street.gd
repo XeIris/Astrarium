@@ -45,10 +45,12 @@ const MODELS := {
 	"pots": ["_block",[2.15,.8,1.3],PLAIN,2.1,1.3],
 	"bales": ["_bales",[],PLAIN,4.4,1.7],
 	"tractor": ["_tractor",[],PLAIN,3.4,1.9],
-	"car_a": ["_car",[3.96,1.74,1.47,.98,-1.05],PLAIN,3.6,1.7],
-	"car_b": ["_car",[4.32,1.8,1.88,1.1,-1.3],PLAIN,4.,1.8],
-	"car_c": ["_car",[2.8,1.52,1.56,1.,-1.],PLAIN,2.4,1.5],
+	"car_a": ["_car",[4.03,1.72,1.48,.98,-1.05],PLAIN,3.6,1.7],
+	"car_b": ["_car",[4.39,1.81,1.95,1.02,-1.15],PLAIN,4.,1.8],
+	"car_c": ["_car",[3.12,1.70,1.60,1.,-.85],PLAIN,2.8,1.7],
 }
+## Which car of hers (Motorcar.KINDS) each of those becomes when she comes up to it.
+const DRIVEN := {"car_a": "hatch", "car_b": "van", "car_c": "city"}
 
 # IN A SQUARE, A PARK OR A FIELD
 
@@ -368,7 +370,7 @@ class Block:
 			# A tree with a wide crown wants the room.
 			if side<2 and _shaded(side,k*BAY): continue
 			var id := "car_a" if chance(.56) else ("car_c" if chance(.55) else "car_b")
-			var at := by(side,k*BAY+die.randf_range(-.35,.35),KERB+.16+float({"car_a": 1.74,"car_b": 1.8,"car_c": 1.52}[id]))
+			var at := by(side,k*BAY+die.randf_range(-.35,.35),KERB+.16+float(MODELS[id][1][1]))
 			var ahead := Vector2(way(side).y,way(side).x)*2.2
 			if by_tram and minf(Trams.clear(q.from(c+at+ahead)),Trams.clear(q.from(c+at-ahead)))<.9: continue
 			put(id,at,way(side))

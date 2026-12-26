@@ -45,6 +45,7 @@ const SHARED := {
 	"rust": {"map": "concrete", "tint": "8f4a28", "gloss": .80, "drift": .12},
 	"land": {"shader": "land", "map": "green_rock"},
 	"town": {"shader": "town", "sheets": ["town_tiles","town_relief","town_rooms","town_signs"]},
+	"town_fading": {"shader": "town", "with": "FADING", "sheets": ["town_tiles","town_relief","town_rooms","town_signs"]},
 	"hedge": {"shader": "hedge", "map": "green_hedge"},
 	"bed": {"shader": "lawn", "map": "green_turf"},
 	"glass": {"shader": "glazing"},
@@ -129,13 +130,18 @@ static func make(id: String, row: Dictionary) -> Material:
 		return lit
 	var out := ShaderMaterial.new()
 	out.shader = load(SHADERS+str(row.get("shader","deck" if row.has("slab") else "coated" if row.has("coat") else "finish"))+".gdshader")
+	if row.has("with"):
+		# The same shader with a part of it that costs something, which only what needs it has.
+		var other := Shader.new()
+		other.code = out.shader.code.replace("shader_type spatial;","shader_type spatial;\n#define "+str(row.with))
+		out.shader = other
 	if row.has("map"):
 		_skin(out,row.map)
 		out.set_shader_parameter("tile",row.get("tile",TILES.get(row.map,1.)))
 	if row.has("sheet"): out.set_shader_parameter("sheet",load(DIR+str(row.sheet)+".webp"))
 	for each: String in row.get("sheets",[]): out.set_shader_parameter(each,load(DIR+each+".webp"))
 	for key: String in row:
-		if key in ["shader","map","tile","sheet","live","glow"] and row.has("live") or key in ["shader","map","tile","sheet","sheets"]: continue
+		if key in ["shader","map","tile","sheet","live","glow"] and row.has("live") or key in ["shader","with","map","tile","sheet","sheets"]: continue
 		if key=="bare": out.set_shader_parameter("bare",Color(Color(row.bare[0]),row.bare[1]))
 		else: out.set_shader_parameter(key,_value(row[key]))
 	return out

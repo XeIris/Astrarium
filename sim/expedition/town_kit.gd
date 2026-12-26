@@ -28,7 +28,8 @@ class Shape:
 	## What stops her, and what stops only the camera.
 	var solids: Array[AABB] = []
 	var hoods: Array[AABB] = []
-	## What it is from far off: [box, height of the roof over it, its class].
+	## What it is from far off: [box, height of the roof over it, its class, how far its paint is from the building's own in PAINTS
+	## (town.gdshader), what covers it, whether its ridge lies along z].
 	var masses: Array[Array] = []
 	## Whether its first pitched roof is of slate, which its plain boxes are roofed with too.
 	var slate := false
@@ -148,8 +149,8 @@ class Shape:
 		_roofed = true
 
 	## What it is from far off. Where nothing is said, that is its solids.
-	func mass(at: AABB, roof := 0., of := PLAIN) -> void:
-		masses.append([at,roof,of])
+	func mass(at: AABB, roof := 0., of := PLAIN, paint := 0, lid := 0, across := false) -> void:
+		masses.append([at,roof,of,paint,lid,across])
 
 	func finish() -> void:
 		mesh = ArrayMesh.new()
@@ -230,6 +231,9 @@ static func release() -> void:
 	_lock.lock()
 	_made.clear()
 	_lock.unlock()
+
+## What covers a far box where it is not what its class has, on top of that class in what its instance says (town.gdshader).
+enum {SLATED = 32, GLASSED = 64}
 
 ## The plainest building: a box one across whose ridge the shader lifts by as much as its instance says.
 static func far_box() -> ArrayMesh:

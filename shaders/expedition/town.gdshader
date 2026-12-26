@@ -1,4 +1,5 @@
 shader_type spatial;
+// FADING is for a tile that goes over from boxes to buildings or back (TownView): `gone_over` is how far it has, and under 0 for what comes.
 // Everything a town is built of (sim/expedition/town_kit.gd): flat walls, whose windows, doors and courses are worked
 // out here from metres along the wall and metres over the ground, so that they cost no geometry and go over into their
 // own mean before they are finer than a pixel. COLOR.a is the class of the surface, and the instance says which style
@@ -21,9 +22,10 @@ varying flat float foot_;
 const int PLAIN = 0, PAINT = 1, TERRACE = 2, SHUTTERS = 3, FLATS = 4, CURTAIN = 5, RIBBON = 6, TIMBER = 7, SHOP = 8, ROOF = 9, GRAVEL = 10, COLLEGE = 11,
 	PANEL = 12, GLASS = 13, SOLAR = 14, METAL = 15, BEACON = 16, LAMP = 17, BRICK = 18, STAND = 19;
 // Shops, houses, flats, offices, the colleges' stone.
-const vec3 PAINTS[26] = {vec3(.52,.30,.19),vec3(.56,.44,.24),vec3(.30,.42,.40),vec3(.60,.52,.40),vec3(.48,.24,.20),vec3(.36,.42,.30),vec3(.62,.58,.50),vec3(.32,.36,.46),
+const vec3 PAINTS[34] = {vec3(.52,.30,.19),vec3(.56,.44,.24),vec3(.30,.42,.40),vec3(.60,.52,.40),vec3(.48,.24,.20),vec3(.36,.42,.30),vec3(.62,.58,.50),vec3(.32,.36,.46),
 	vec3(.27,.105,.068),vec3(.34,.15,.092),vec3(.62,.58,.50),vec3(.20,.082,.058),vec3(.55,.47,.35),vec3(.42,.36,.28),vec3(.33,.38,.42),vec3(.58,.40,.27),
-	vec3(.52,.49,.44),vec3(.60,.57,.52),vec3(.36,.19,.13),vec3(.44,.40,.34),vec3(.36,.35,.33),vec3(.50,.48,.44),vec3(.21,.22,.23),vec3(.42,.35,.27),vec3(.50,.42,.29),vec3(.46,.38,.27)};
+	vec3(.52,.49,.44),vec3(.60,.57,.52),vec3(.36,.19,.13),vec3(.44,.40,.34),vec3(.36,.35,.33),vec3(.50,.48,.44),vec3(.21,.22,.23),vec3(.42,.35,.27),vec3(.50,.42,.29),vec3(.46,.38,.27),
+	vec3(.4375,.311,.168),vec3(.4025,.281,.157),vec3(.078,.070,.056),vec3(.078,.070,.056),vec3(.20,.38,.32),vec3(.20,.38,.32),vec3(.31,.145,.095),vec3(.31,.145,.095)};
 
 const vec3 COATED[5] = {vec3(.26,.33,.37),vec3(.30,.32,.33),vec3(.25,.33,.32),vec3(.34,.30,.25),vec3(.20,.27,.35)};
 
@@ -85,15 +87,26 @@ vec2 pane(vec2 f, vec2 w, vec4 on, vec2 frame){
 	return vec2(glass,all_-glass);
 }
 
+#ifdef FADING
+instance uniform float gone_over = 0.;
+#endif
+
 void fragment(){
+#ifdef FADING
+	float grid = fract(52.9829189*fract(dot(floor(FRAGCOORD.xy),vec2(.06711056,.00583715))));
+	if(gone_over>=0. ? grid<gone_over : grid>=1.+gone_over) discard;
+#endif
 	int of = int(round(paint.a*255.));
 	int style = int(round(who.x)) & 31;
-	bool slate = who.x>31.5;
+	bool slate = (int(round(who.x))&32)>0, glazed = (int(round(who.x))&64)>0;
 	vec3 n = normalize(up);
-	if(of==STAND) of = style;
-	vec3 walls = PAINTS[clamp(int(round(who.y)),0,25)];
+	vec3 walls = PAINTS[clamp(int(round(who.y)),0,33)];
 	float seed = who.z*97.;
 	vec3 tint = paint.rgb;
+	if(of==STAND){
+		of = style;
+		if(of==COLLEGE) tint = vec3(.70,.585,.435);
+	}
 	vec3 c = tint;
 	float gloss = .85, metal = 0., spec = .35;
 	vec3 glow = vec3(0.);
@@ -172,7 +185,7 @@ void fragment(){
 			c *= .94+.12*slow;
 		}
 	}
-	if(lying && of!=GRAVEL && of!=SOLAR && of!=LAMP && of!=BEACON && of!=GLASS) of = of==PLAIN || of==METAL ? of : GRAVEL;
+	if(lying && of!=GRAVEL && of!=SOLAR && of!=LAMP && of!=BEACON && of!=GLASS) of = of==PLAIN || of==METAL || of==PAINT && tint.r<.75 ? of : GRAVEL;
 	if(of==PAINT || of==TERRACE || of==SHUTTERS || of==FLATS) c = walls*tint*1.25;
 	// The cells of the wall: how wide a bay is, how high a floor, how high the ground floor, and in each the window and its frame.
 	vec2 cell = vec2(0.);
@@ -257,7 +270,7 @@ void fragment(){
 	else if(of==ROOF){
 		// Rows of tiles down the slope, each house's its own shade.
 		c = tint;
-		if(int(round(who.w*16.))>0 && tint.r>.75) c = style==SHUTTERS || style==TERRACE || style==TIMBER ? (slate ? vec3(.075,.083,.095) : vec3(.215,.098,.066)) : (style==COLLEGE ? vec3(.075,.083,.095) : (style==PANEL ? vec3(.34,.35,.36) : vec3(.56,.55,.51)));
+		if(int(round(who.w*16.))>0 && tint.r>.75) c = glazed ? vec3(.12,.16,.17) : slate || style==COLLEGE ? vec3(.075,.083,.095) : (style==SHUTTERS || style==TERRACE || style==TIMBER ? vec3(.215,.098,.066) : (style==PANEL ? vec3(.34,.35,.36) : vec3(.56,.55,.51)));
 		c *= .80+.40*dice(vec3(seed,9.,2.));
 		if(who.w<.01 && tint.r>.75) c = vec3(.30,.29,.275);
 		float rows_ = uv.y/.30, px = fwidth(rows_);

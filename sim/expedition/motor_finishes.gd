@@ -1,8 +1,8 @@
 class_name MotorFinishes
 extends RefCounted
 
-# What the runabout and the minibus are made of (Finishes) and their models, from
-# model_sources/campus/motor_props.py.
+# What the cars and the minibus are made of (Finishes) and their models, from model_sources/campus/motor_props.py and,
+# for those of the towns' streets, street_props.py.
 
 const OWN := {
 	# Enamel under lacquer. The dust that shows low down is its `bare`.
@@ -11,6 +11,17 @@ const OWN := {
 	"motor_paint_b": {"map": "paint", "tint": "b9643a", "gloss": .30, "swing": .5, "drift": .01, "vary": 0., "relief": .4, "coat": 1., "coat_rough": .035, "bare": ["93897a",.55], "rubbed": .55},
 	"motor_paint_c": {"map": "paint", "tint": "d8d4c8", "gloss": .30, "swing": .5, "drift": .01, "vary": 0., "relief": .4, "coat": 1., "coat_rough": .035, "bare": ["93897a",.55], "rubbed": .55},
 	"motor_paint_d": {"map": "paint", "tint": "3d5a73", "gloss": .30, "swing": .5, "drift": .01, "vary": 0., "relief": .4, "coat": 1., "coat_rough": .035, "bare": ["93897a",.55], "rubbed": .55},
+	# Those of the towns' streets, as the town paints them (ACCENTS in town_near.gdshaderinc).
+	"motor_street_0": {"map": "paint", "tint": "305d50", "gloss": .30, "swing": .5, "drift": .01, "vary": 0., "relief": .4, "coat": 1., "coat_rough": .035, "bare": ["93897a",.55], "rubbed": .55},
+	"motor_street_1": {"map": "paint", "tint": "2f4567", "gloss": .30, "swing": .5, "drift": .01, "vary": 0., "relief": .4, "coat": 1., "coat_rough": .035, "bare": ["93897a",.55], "rubbed": .55},
+	"motor_street_2": {"map": "paint", "tint": "7e342f", "gloss": .30, "swing": .5, "drift": .01, "vary": 0., "relief": .4, "coat": 1., "coat_rough": .035, "bare": ["93897a",.55], "rubbed": .55},
+	"motor_street_3": {"map": "paint", "tint": "3c7376", "gloss": .30, "swing": .5, "drift": .01, "vary": 0., "relief": .4, "coat": 1., "coat_rough": .035, "bare": ["93897a",.55], "rubbed": .55},
+	"motor_street_4": {"map": "paint", "tint": "383a3d", "gloss": .30, "swing": .5, "drift": .01, "vary": 0., "relief": .4, "coat": 1., "coat_rough": .035, "bare": ["93897a",.55], "rubbed": .55},
+	"motor_street_5": {"map": "paint", "tint": "9b7138", "gloss": .30, "swing": .5, "drift": .01, "vary": 0., "relief": .4, "coat": 1., "coat_rough": .035, "bare": ["93897a",.55], "rubbed": .55},
+	"motor_street_6": {"map": "paint", "tint": "738476", "gloss": .30, "swing": .5, "drift": .01, "vary": 0., "relief": .4, "coat": 1., "coat_rough": .035, "bare": ["93897a",.55], "rubbed": .55},
+	"motor_street_7": {"map": "paint", "tint": "73513b", "gloss": .30, "swing": .5, "drift": .01, "vary": 0., "relief": .4, "coat": 1., "coat_rough": .035, "bare": ["93897a",.55], "rubbed": .55},
+	"motor_street_8": {"map": "paint", "tint": "616f7e", "gloss": .30, "swing": .5, "drift": .01, "vary": 0., "relief": .4, "coat": 1., "coat_rough": .035, "bare": ["93897a",.55], "rubbed": .55},
+	"motor_street_9": {"map": "paint", "tint": "9e5238", "gloss": .30, "swing": .5, "drift": .01, "vary": 0., "relief": .4, "coat": 1., "coat_rough": .035, "bare": ["93897a",.55], "rubbed": .55},
 	# Black, matt or where it is `bare` like glass: the shut lines, and what surrounds the panes.
 	"motor_trim": {"map": "motor_plain", "tile": .2, "tint": "212428", "gloss": .62, "swing": 0., "drift": 0., "vary": .02, "bare": ["16181b",1.], "rubbed": .09},
 	"motor_plate": {"map": "motor_plate_a", "tile": .6, "depth": 1., "tint": "d5d2c8", "gloss": .35, "vary": 0.},
@@ -62,4 +73,6 @@ const OWN := {
 }
 
 const MODELS := ["motor_body","motor_cabin","motor_panes","motor_shade","motor_door","motor_door_pane","motor_wheel","motor_helm",
-	"coach_body","coach_cabin","coach_panes","coach_shade","coach_leaf","coach_leaf_pane","coach_wheel","coach_helm"]
+	"coach_body","coach_cabin","coach_panes","coach_shade","coach_leaf","coach_leaf_pane","coach_wheel","coach_helm",
+	"hatch_body","hatch_cabin","hatch_panes","hatch_shade","hatch_door","hatch_door_pane","hatch_wheel",
+	"city_body","city_cabin","city_panes","city_shade","city_wheel","van_body","van_cabin","van_panes","van_shade","van_wheel"]

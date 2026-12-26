@@ -485,14 +485,16 @@ def ringlight(on, hole, by, off, size, mat, start, end):
     q = grown(hole, by); n = len(q); a, z = round(start*n), round(end*n); p = on([q[i % n] for i in range(a, z+1)]); p = p+on.solid.out(p)*off
     return sweep([tuple(c) for c in p], [(-size, -size*.6), (size, -size*.6), (size*.75, size), (-size*.75, size)], mat)
 
-FRONT_LAMP = (.600, .648, .250, .168)
+FRONT_LAMP, FRONT_ROUND, LENSES = (.600, .648, .250, .168), .076, ((-.030, .036), (.052, .024))
 REAR_LAMP = (LOW.ring.H-.735, .775, .150, .235)
+SLOT, SLATS = (.46, .322, .402, .038), (.341, .362, .383)      # The slot for air under the plate, and what lies across it.
+REAR_DOORS = True                                               # Without them the rear wing runs on to the front door.
 
 def front_lamp():
-    u, v, w, h = FRONT_LAMP; on = LOW.round; hole, out = lamp(on, u, v, w, h, .076, .052); c = on.spot(u-.01, v, -.040); way = Vector((.10, .02, -1))
+    u, v, w, h = FRONT_LAMP; on = LOW.round; hole, out = lamp(on, u, v, w, h, FRONT_ROUND, .052); c = on.spot(u-.01, v, -.040); way = Vector((.10, .02, -1))
     out += [ringlight(on, hole, -.016, -.016, .0055, HEAD, .02, .72), ringlight(on, hole, -.016, -.016, .0055, "motor_blink_r", .74, 1.)]
     # A projector lens in its bezel, and a smaller one for the far beam.
-    for dx, r in ((-.030, .036), (.052, .024)):
+    for dx, r in LENSES:
         at = c+Vector((dx*.93, 0, dx*.40))
         out += [placed(gloss(knob([(r*1.36, -.004), (r*1.36, .012), (r*1.05, .006)], TRIM, 14)), at, way), placed(knob([(r*1.05, .004), (r*.86, .019), (r*.48, .028), (0, .031)], HEAD, 14), at, way)]
     return hole, out
@@ -513,7 +515,7 @@ def fascia():
     half = [(0., .236), *[(h, .236) for h in (.30, .60, .78)], e(-1.585, .232), *[e(*p) for p in arc((-AXLE, ARCH_Y), ARCH, 193, 146, 7)], e(-1.572, .62), e(-1.592, .70), (side_h(-1.606, .77), 0)]
     h1 = half[-1][0]; top = [(h, float(seam_h(np.array(h)))-GAP/2) for h in np.linspace(h1, 0., 9)]; right = half[:-1]+top
     o = right+[(-h, y) for h, y in right[-2:0:-1]]
-    hole, bits = front_lamp(); slot = oblong(-.46, .46, .322, .402, .038, 3); flap = oblong(-.105, .105, .592, .706, .034, 3); out = [bits, other(bits, motor_blink_r="motor_blink_l")]
+    hole, bits = front_lamp(); slot = oblong(-SLOT[0], SLOT[0], *SLOT[1:], 3); flap = oblong(-.105, .105, .592, .706, .034, 3); out = [bits, other(bits, motor_blink_r="motor_blink_l")]
     fold = [[(h, float(seam_h(np.array(h)))-.020) for h in np.linspace(-h1+.02, h1-.02, 19)]]+[l for s in (1, -1) for l in [[(s*u, y) for u, y in f] for f in flare(-AXLE, 189, 150, e)[:2]]]
     out += sheet(on, o, PAINT, (.28, .45, .53, .60, .70), CORNER, [hole, [(-u, v) for u, v in hole[::-1]], slot, flap], fold, clear=.030, open_=True)
     out += sheet(on, grown(flap, -GAP), PAINT, (.65,), (-.05, .05), lip=.010)+[ribbon(on, flap+flap[:1], .03, TRIM, -.011)]
@@ -522,8 +524,8 @@ def fascia():
     a = math.radians(38); dot_ = placed(knob([(.0075, 0), (.0075, .002), (.0055, .003), (0, .0032)], TRIM, 10), on.spot(.026*math.cos(a), c[1]+.026*math.sin(a)), on.out(0, c[1])); out.append(dot_)
     # Behind the slot, its slats.
     out += [rims(on, [(slot, 0.), (grown(slot, -.004), -.006), (grown(slot, -.010), -.055)], TRIM), lid(on, grown(slot, -.010), -.055, TRIM)]
-    for y in (.341, .362, .383):
-        p = on([(u, y) for u in np.linspace(-.45, .45, 8)]); p = p-on.solid.out(p)*.016; out.append(sweep([tuple(q) for q in p], [(-.011, -.0035), (.011, -.0035), (.011, .0035), (-.011, .0035)], TRIM))
+    for y in SLATS:
+        p = on([(u, y) for u in np.linspace(.01-SLOT[0], SLOT[0]-.01, 8)]); p = p-on.solid.out(p)*.016; out.append(sweep([tuple(q) for q in p], [(-.011, -.0035), (.011, -.0035), (.011, .0035), (-.011, .0035)], TRIM))
     # A dark lip under it all.
     lip = [(h, .236) for h in np.linspace(-half[4][0], half[4][0], 19)]; p = on(lip); n = on.solid.out(p)*np.array([1, 0, 1]); n /= np.linalg.norm(n, axis=1, keepdims=True); rows = [p-n*.004, p+n*.010-[0, .012, 0], p+n*.008-[0, .050, 0], p-n*.16-[0, .062, 0]]
     out.append(web([r.tolist() for r in rows], TRIM, flip=False))
@@ -539,38 +541,20 @@ def seal(zs, end=1.):
     return sweep([LOW.side.spot(z, float(belt(z)))+Vector((.001, .001, 0)) for z in zs], [(-.010, -.002), (.006, -.002), (.007, .005), (-.004, .008)], TRIM, scale=lambda t: 1.-(1.-end)*t*t)
 def door_seal(): return seal((DOOR[0]+GAP/2, -.60, -.40, -.20, 0., .20, DOOR[1]-GAP/2))
 
-def shell():
-    """The runabout's outside but for the driver's door. Its right side, then what is mirrored, then the middle."""
+def prow():
+    """The outside as far back as the front doors, but for the driver's: its right side, then what is mirrored, then the middle."""
     JOINT = (-1.08, -1.15, -1.225, -1.30, -1.375, -1.45, -1.525); SHOULDER = (.792, .803, .815, .83, .852, .872)      # Points that wing and bonnet share.
-    g = GAP/2; right, both, mid = [], [], []; mid += fascia()
+    g = GAP/2; right, both, mid = [], [], []; mid += fascia(); e = lambda z, y: (side_h(z, y), y)
     # The wing.
     a, z1 = arc((-AXLE, ARCH_Y), ARCH, 146, -3.9, 16), DOOR[0]-g; up = [(z, float(belt(z))+.002) for z in (z1, -.81, -.87, -.93, -.98)]+[(-1.0144, y) for y in (.888, *SHOULDER[::-1])]
     o = [*a, (-.862, .305), (z1, .305), *up, *[(z, line(z)-g) for z in (-1.0144, *JOINT)], (-1.603, line(-1.6)-g), (-1.592+GAP, .70), (-1.572+GAP, .62)]
     both += sheet(LOW.side, notched(o, EDGE), PAINT, SIDE_ROWS, SIDE_COLS, folds=flare(-AXLE, 142, 4)+crease(-1.02, -.76, 4)+[[(z, float(belt(z))-d) for z in (-1.0, -.96, -.92, -.88, -.84, -.80, -.77)] for d in (.009, .026)])
-    # The rear wing: its arch, the lamp's place, up to the glass.
-    on = LOW.round; H = LOW.ring.H; e = lambda z, y: (side_h(z, y), y); hole, bits = rear_lamp(); T = H-.640
-    door = [(z+g, y) for z, y in BACK]
-    o = [*[e(*p) for p in arc((AXLE, ARCH_Y), ARCH, 183.5, 34, 16)], e(1.60, .536), *[(h, .536) for h in np.linspace(side_h(1.6, .536), T-g, 7)[1:]], (T-g, .70), (T-g, .90), (T-g, float(_shelf(T))),
-         *[(h, float(_shelf(h))) for h in np.linspace(T-.05, side_h(1.52, .9), 8)], *[e(z, float(belt(z))+.002) for z in (1.5, 1.4, 1.25, 1.12)], e(1.054, float(belt(1.05))+.002), *[e(*p) for p in door[:0:-1]]]
-    both += sheet(on, notched(o, EDGE), PAINT, SIDE_ROWS, [side_h(z, .6) for z in (.95, 1.1, 1.24, 1.38)]+[H-k for k in (1.02, .94, .86, .78, .70)], [hole], [[e(*p) for p in f] for f in flare(AXLE, 176, 38)]+[[e(*p) for p in f] for f in crease(1.04, 1.5, 6)], clear=.026, open_=True)+[bits]
-    # Doors, and the frames over them.
+    # The passenger's door, and the frame over it.
     right += sheet(LOW.side, door_skin(*DOOR), PAINT, SIDE_ROWS, SIDE_COLS, folds=crease(-.74, .37, 7)); right += gloss(frame_(*door_frame(*DOOR)))
-    both += sheet(LOW.side, door_skin(DOOR[1], 1.05, BACK), PAINT, SIDE_ROWS, SIDE_COLS, folds=crease(.39, 1.02, 5)); both += gloss(frame_(*door_frame(DOOR[1], 1.05, BACK)))
-    # The rear quarter's black and its small window, back to where the tailgate's glass begins.
-    G = HIGH.ring.H-.660; back = [(float(HIGH.ring.at(G-g, y)[2]), y) for y in np.linspace(_brim(G-g), CANT-g, 7)]
-    o = [(1.052, float(belt(1.05))+.004), *[(z, float(belt(z))+.004) for z in (1.15, 1.25)], *[(float(HIGH.ring.at(h, .93)[2]), _brim(h)) for h in np.linspace(HIGH.ring.H-.97, G-.04, 7)], *back, (.982, CANT-g), (1.024, 1.15)]
-    both += gloss(sheet(HIGH.side, o, TRIM, GLASS_ROWS, GLASS_COLS, [QUARTER], lip=.010, clear=.03))
-    # The sill, darker, to where the arches cut it.
-    r = lambda z, y, s: z+s*math.sqrt(ARCH**2-(y-ARCH_Y)**2); o = [(r(-AXLE, .222, 1), .222), (r(AXLE, .222, -1), .222), (r(AXLE, .3, -1), .3), (r(-AXLE, .3, 1), .3)]
-    both += sheet(LOW.side, o, TRIM, (.26,), (-.6, -.3, 0., .3, .6), off=.004, lip=.03)
     # What is seen in the joints.
-    v = lambda z, a, c: [(z, y) for y in (a, *[q for q in EDGE if a+.03 < q < c-.015], *([1.0, 1.15, 1.30] if c > 1.2 else []), c)]
-    for l in ([(z-g, y) for z, y in door], v(DOOR[1], .30, float(belt(.4)))): both.append(ribbon(LOW.side, l, .034, TRIM, -.0125))
-    both += [ribbon(LOW.side, v(DOOR[0], .30, float(belt(-.75))), .034, TRIM, -.0125), *gloss([ribbon(HIGH.side, v(DOOR[0], .89, 1.03), .03, TRIM, -.0095), ribbon(HIGH.side, [(float(pillar(y))+g, y) for y in np.linspace(1.03, 1.45, 8)], .03, TRIM, -.0095)])]
-    both += gloss([ribbon(HIGH.side, l, .03, TRIM, -.0095) for l in (v(DOOR[1], .90, 1.45), [(1.050, .92), (1.022, 1.15), (.980, 1.45)])])+[ribbon(LOW.round, [e(-1.548, .533), e(-1.570, .62), e(-1.590, .70), e(-1.604, .78)], .034, TRIM, -.0125), ribbon(LOW.side, [(-1.016, y) for y in (.77, .80, .83, .86, .90)], .034, TRIM, -.0125),
-        ribbon(LOW.round, [e(1.545, .538), *[(h, .538) for h in np.linspace(side_h(1.6, .54), H, 7)]], .034, TRIM, -.0125), ribbon(LOW.round, [(T, y) for y in np.linspace(.53, .945, 7)], .034, TRIM, -.0125)]
-    both.append(gloss(ribbon(HIGH.round, [(G, y) for y in np.linspace(.91, 1.46, 7)], .034, TRIM, -.0095)))
-    both += [seal((-1.016, -.99, -.96, -.93, -.90, -.86, -.80, DOOR[0]-g)), seal((DOOR[1]+g, .60, .80, 1.0, 1.045)), seal((1.055, 1.15, 1.25, 1.35, 1.45, 1.52), .1)]; right.append(door_seal())
+    both += [upright(DOOR[1], .30, float(belt(.4))), upright(DOOR[0], .30, float(belt(-.75))), *gloss([upright(DOOR[0], .89, 1.03, HIGH), ribbon(HIGH.side, [(float(pillar(y))+g, y) for y in np.linspace(1.03, 1.45, 8)], .03, TRIM, -.0095), upright(DOOR[1], .90, 1.45, HIGH)]),
+        ribbon(LOW.round, [e(-1.548, .533), e(-1.570, .62), e(-1.590, .70), e(-1.604, .78)], .034, TRIM, -.0125), ribbon(LOW.side, [(-1.016, y) for y in (.77, .80, .83, .86, .90)], .034, TRIM, -.0125)]
+    both.append(seal((-1.016, -.99, -.96, -.93, -.90, -.86, -.80, DOOR[0]-g))); right.append(door_seal())
     # The windscreen's surround, its pillars, and the corner in front of each door.
     on = HIGH.round; k = lambda z, y: float(HIGH.ring.h(z, y)); foot = .905
     half = [(0., foot), (.45, foot), (.8, foot-.01), (k(-.93, .893), .893), (k(-.86, .887), .887), (k(DOOR[0]-g, .886), .886), (k(DOOR[0]-g, 1.032), 1.032), *[(k(float(pillar(y)), y), y) for y in np.linspace(1.046, 1.40, 6)], *[(h, float(_header(h))-g) for h in np.linspace(k(float(pillar(1.44)), 1.44), 0., 8)]]
@@ -586,6 +570,35 @@ def shell():
     hs = np.linspace(-1, 1, 17)*side_h(-1.018, .8); mid.append(ribbon(on, [(h, float(seam_h(np.array(h)))) for h in hs], .034, TRIM, -.0125))
     # The dark well before the glass, where the wipers live.
     o = [(q.x, q.z-.006) for q in out_]+[(q.x*.985, q.z+.02) for q in back_[::-1]]; mid += gloss(sheet(LOW.over, o, TRIM, (), (-.4, -.2, 0., .2, .4), off=-.012, lip=0.))
+    return right, both, mid
+
+def upright(z, a, c, body=None):
+    """The dark behind an upright joint, from one height to another."""
+    l = [(z, y) for y in (a, *[q for q in EDGE if a+.03 < q < c-.015], *([1.0, 1.15, 1.30] if c > 1.2 else []), c)]; return ribbon(LOW.side, l, .034, TRIM, -.0125) if body is None else ribbon(body.side, l, .03, TRIM, -.0095)
+
+def stern():
+    """The rest of it, from the front doors back, and the roof: what is mirrored, then the middle."""
+    g = GAP/2; both, mid = [], []; door = [(z+g, y) for z, y in BACK] if REAR_DOORS else []; first = DOOR[1]+g
+    # The rear wing: its arch, the lamp's place, up to the glass.
+    on = LOW.round; H = LOW.ring.H; e = lambda z, y: (side_h(z, y), y); hole, bits = rear_lamp(); T = H-.640
+    lead = [e(1.054, float(belt(1.05))+.002), *[e(*p) for p in door[:0:-1]]] if REAR_DOORS else [*[e(z, float(belt(z))+.002) for z in (1.05, .95, .85, .70, .55)], *[e(first, y) for y in (float(belt(first))+.002, .305)]]
+    o = [*[e(*p) for p in arc((AXLE, ARCH_Y), ARCH, 183.5, 34, 16)], e(1.60, .536), *[(h, .536) for h in np.linspace(side_h(1.6, .536), T-g, 7)[1:]], (T-g, .70), (T-g, .90), (T-g, float(_shelf(T))),
+         *[(h, float(_shelf(h))) for h in np.linspace(T-.05, side_h(1.52, .9), 8)], *[e(z, float(belt(z))+.002) for z in (1.5, 1.4, 1.25, 1.12)], *lead]
+    both += sheet(on, notched(o, EDGE), PAINT, SIDE_ROWS, [side_h(z, .6) for z in ((.95, 1.1, 1.24, 1.38) if REAR_DOORS else (.55, .75, .95, 1.1, 1.24, 1.38))]+[H-k for k in (1.02, .94, .86, .78, .70)], [hole], [[e(*p) for p in f] for f in flare(AXLE, 176, 38)]+[[e(*p) for p in f] for f in (crease(1.04, 1.5, 6) if REAR_DOORS else crease(.41, 1.5, 9))], clear=.026, open_=True)+[bits]
+    # The rear door, and the frame over it.
+    if REAR_DOORS: both += sheet(LOW.side, door_skin(DOOR[1], 1.05, BACK), PAINT, SIDE_ROWS, SIDE_COLS, folds=crease(.39, 1.02, 5)); both += gloss(frame_(*door_frame(DOOR[1], 1.05, BACK)))
+    # The rear quarter's black and its small window, back to where the tailgate's glass begins.
+    G = HIGH.ring.H-.660; back = [(float(HIGH.ring.at(G-g, y)[2]), y) for y in np.linspace(_brim(G-g), CANT-g, 7)]
+    o = [*([(1.052, float(belt(1.05))+.004)] if REAR_DOORS else [(z, float(belt(z))+.004) for z in (first, .55, .70, .85, 1.0, 1.05)]), *[(z, float(belt(z))+.004) for z in (1.15, 1.25)], *[(float(HIGH.ring.at(h, .93)[2]), _brim(h)) for h in np.linspace(HIGH.ring.H-.97, G-.04, 7)], *back, *([(.982, CANT-g), (1.024, 1.15)] if REAR_DOORS else [(first, CANT-g)])]
+    both += gloss(sheet(HIGH.side, o, TRIM, GLASS_ROWS, GLASS_COLS, [QUARTER], lip=.010, clear=.03))
+    # The sill, darker, to where the arches cut it.
+    r = lambda z, y, s: z+s*math.sqrt(ARCH**2-(y-ARCH_Y)**2); o = [(r(-AXLE, .222, 1), .222), (r(AXLE, .222, -1), .222), (r(AXLE, .3, -1), .3), (r(-AXLE, .3, 1), .3)]
+    both += sheet(LOW.side, o, TRIM, (.26,), (-.6, -.3, 0., .3, .6), off=.004, lip=.03)
+    # What is seen in the joints.
+    if REAR_DOORS: both += [ribbon(LOW.side, [(z-g, y) for z, y in door], .034, TRIM, -.0125), gloss(ribbon(HIGH.side, [(1.050, .92), (1.022, 1.15), (.980, 1.45)], .03, TRIM, -.0095))]
+    both += [ribbon(LOW.round, [e(1.545, .538), *[(h, .538) for h in np.linspace(side_h(1.6, .54), H, 7)]], .034, TRIM, -.0125), ribbon(LOW.round, [(T, y) for y in np.linspace(.53, .945, 7)], .034, TRIM, -.0125)]
+    both.append(gloss(ribbon(HIGH.round, [(G, y) for y in np.linspace(.91, 1.46, 7)], .034, TRIM, -.0095)))
+    both += [seal((first, .60, .80, 1.0, 1.045)), seal((1.055, 1.15, 1.25, 1.35, 1.45, 1.52), .1)]
     # The tailgate and the bumper under it.
     o = [(T+g, .540), *[(h, .540) for h in np.linspace(T+.1, 2*H-T-.1, 7)], (2*H-T-g, .540), (2*H-T-g, float(_shelf(T))), *[(h, float(_shelf(h))) for h in np.linspace(2*H-T-.05, T+.05, 13)], (T+g, float(_shelf(T)))]; o = eased([(o[0][0], .540, .02), *o[1:8], (o[8][0], .540, .02), *o[9:]], 3)
     pull = oblong(H-.19, H+.19, .742, .790, .022, 3); mid += sheet(on, o, PAINT, (.60, .70, .86, .90, .925), [H-.5, H-.38, H-.13, H+.13, H+.38, H+.5], [pull], clear=.03, open_=True)
@@ -605,7 +618,11 @@ def shell():
     hs = np.linspace(-K, K, 47)[:-1]; s = on([(h, float(_header(h))+g) for h in hs]); o = [(p[0], p[2]) for p in s]; folds = [(lambda m: m+m[:1])(grown(o, -d)) for d in (.008, .036, .11)]
     mid += sheet(HIGH.over, o, PAINT, (0., .3, .6, .9, 1.2), (-.36, -.18, 0., .18, .36), folds=folds, clear=.05, lip=.012)
     mid.append(ribbon(on, [(h, float(_header(h))) for h in np.linspace(-K, K, 33)], .034, TRIM, -.011))
-    return right, both, mid
+    return both, mid
+
+def shell():
+    """The runabout's outside but for the driver's door. Its right side, then what is mirrored, then the middle."""
+    right, both, mid = prow(); more, rest = stern(); return right, both+more, mid+rest
 
 def _header(h):
     """The height of the roof's joint, h round it: level over the doors, higher over the screens."""
@@ -622,6 +639,7 @@ def _brim(h):
 
 # The clear parts of the glass that stays with the body.
 QUARTER = eased([(1.105, 1.0, .03), (1.400, 1.005, .05), (1.345, 1.395, .05), (1.050, 1.395, .04), (1.082, 1.15, .1)], 3)
+QUARTER_LINING = [(1.035, .95), (1.50, .955), (1.43, 1.42), (.965, 1.42)]
 _k = lambda y, in_: float(HIGH.ring.h(pillar(y), y))-in_
 _half = [(0., .955), (.45, .955), (float(HIGH.ring.h(-1.005, .955)), .955, .05), (_k(1.1, .092), 1.1), (_k(1.25, .092), 1.25), (_k(1.40, .092), 1.415, .06), (.42, 1.445), (0., 1.448)]
 SCREEN = eased(_half+[(-q[0], *q[1:]) for q in _half[-2:0:-1]], 4)
@@ -631,14 +649,14 @@ def pane(on, hole, mat, rows=(), cols=(), off=-.003, by=.006): return sheet(on, 
 
 def windows(mat):
     """The glass, each pane a little behind the black round it: what stays with the body, and the driver's."""
-    K = HIGH.ring.H; right = pane(HIGH.side, door_frame(*DOOR)[1], mat, (1.1, 1.25), (-.3, 0.)); rear = pane(HIGH.side, door_frame(DOOR[1], 1.05, BACK)[1], mat, (1.1, 1.25), (.7,)); quarter = pane(HIGH.side, QUARTER, mat, (1.1, 1.25), (1.25,))
+    K = HIGH.ring.H; right = pane(HIGH.side, door_frame(*DOOR)[1], mat, (1.1, 1.25), (-.3, 0.)); rear = pane(HIGH.side, door_frame(DOOR[1], 1.05, BACK)[1], mat, (1.1, 1.25), (.7,)) if REAR_DOORS else []; quarter = pane(HIGH.side, QUARTER, mat, (1.1, 1.25), (1.25,))
     front = pane(HIGH.round, SCREEN, mat, (1.0, 1.1, 1.2, 1.3, 1.38), [i*.13 for i in range(-7, 8)]); back = pane(HIGH.round, BACKLIGHT, mat, (1.12, 1.25), [K+i*.14 for i in range(-3, 4)])
     return [right, rear, quarter, other([rear, quarter]), front, back], other(right)[0]
 
 @prop
 def motor_panes():
     """Clear glass, and the lamps' covers over what is in them."""
-    clear, _ = windows("motor_pane"); u, v, w, h = FRONT_LAMP; lens = pane(LOW.round, oblong(u-w/2, u+w/2, v-h/2, v+h/2, .076, 3), "motor_pane", (v-.04, v+.04), (u-.06, u, u+.06), -.002, -.0005)
+    clear, _ = windows("motor_pane"); u, v, w, h = FRONT_LAMP; lens = pane(LOW.round, oblong(u-w/2, u+w/2, v-h/2, v+h/2, FRONT_ROUND, 3), "motor_pane", (v-.04, v+.04), (u-.06, u, u+.06), -.002, -.0005)
     u, v, w, h = REAR_LAMP; red = pane(LOW.round, oblong(u-w/2, u+w/2, v-h/2, v+h/2, .060, 3), "motor_pane_red", (v-.06, v, v+.06), (u,), -.002, -.0005)
     return [clear, lens, red, other([lens, red])], {"floor": False, "rays": 1}
 
@@ -754,7 +772,7 @@ def middle():
 
 @prop
 def motor_body():
-    right, both, mid = shell(); right += mirror_housing()+handle(DOOR[1]-.175, DOOR[1]-.060, .765); both += wells()+handle(.700, .815, .768)
+    right, both, mid = shell(); right += mirror_housing()+handle(DOOR[1]-.175, DOOR[1]-.060, .765); both += wells()+(handle(.700, .815, .768) if REAR_DOORS else [])
     return [right, both, other(both, motor_blink_r="motor_blink_l"), mid, middle()], {"reach": .3, "rays": 40}
 
 # ---- inside
@@ -960,7 +978,7 @@ def facing_in(part, to):
     p = facing(part, to); bmesh.ops.reverse_faces(p.bm, faces=p.bm.faces[:]); return p
 
 def rear_seat():
-    """A bench for two under the back window, a shelf behind it, the wheels' boxes beside it."""
+    """A bench for two under the back window."""
     y, z = .60, .98; out = []; c, s = math.cos(.36), math.sin(.36)
     for x in (-.292, .292):
         q = [(z+.14, y-.105), (z+.04, y-.092), (z-.12, y-.078), (z-.28, y-.068), (z-.345, y-.080), (z-.362, y-.125), (z-.362, y-.175)]; half = pad(q, lambda u: .283, .10, lambda u: .022*(1-.6*ease(.5, .95, u)), .086, ends=(.03, .012), seam=.70)
@@ -970,8 +988,11 @@ def rear_seat():
         for l, w, k in ((.585, .62, .6), (.597, .92, .9), (.640, 1., 1.), (.690, .97, .95), (.712, .60, .55)): o = Vector((0, *up(l, .040)[::-1])); rows.append([o+X*a*w+Vector((0, -s*d*k, c*d*k)) for a, d in rounded(.235, .090, .034, 3)])
         half.append(loft(rows, HIDE, smooth=70.)); out += [p.move(x=x) for p in half]
         out += [brick((.026, .042, .020), (x+.06*math.copysign(1, -x), y-.055, z+.105), TRIM, .004), brick((.018, .006, .012), (x+.06*math.copysign(1, -x), y-.033, z+.103), "motor_red", .001)]
-    # Its foot, the shelf, and the trim over the wheels.
-    out.append(brick((1.20, .10, .56), (0, .375, .92), CARPET, .010)); k = [(1.34, .918), (1.45, .925), (1.60, .925), (1.655, .920), (1.665, .90)]; out.append(facing(web([[(x*w_, y_, z_) for x in (-1, -.6, 0, .6, 1) for w_ in (min(.67, float(HIGH.ring.at(HIGH.ring.h(z_, .95), .95)[0])-.045),)] for z_, y_ in k], LINER, smooth=50.), (0, .5, 1.5))); out.append(brick((1.36, .016, .012), (0, .913, 1.335), HARD, .003))
+    out.append(brick((1.20, .10, .56), (0, .375, .92), CARPET, .010)); return out
+
+def tail_trim():
+    """The shelf under the back window, the boxes over the wheels and what the tailgate shuts on."""
+    out = []; k = [(1.34, .918), (1.45, .925), (1.60, .925), (1.655, .920), (1.665, .90)]; out.append(facing(web([[(x*w_, y_, z_) for x in (-1, -.6, 0, .6, 1) for w_ in (min(.67, float(HIGH.ring.at(HIGH.ring.h(z_, .95), .95)[0])-.045),)] for z_, y_ in k], LINER, smooth=50.), (0, .5, 1.5))); out.append(brick((1.36, .016, .012), (0, .913, 1.335), HARD, .003))
     for a in (-.45, .45): out += [brick((.18, .004, .11), (a, .9265, 1.52), "motor_grille", .001)]
     for q in (-1, 1):
         prof = [(.72, .30), (.70, .52), (.69, .74), (.68, .86), (.67, .915)]; rows = [[(q*min(x-(.095 if z_ > .80 else .0)*(1-ease(.70, .80, y_)), float(LOW.ring.at(LOW.ring.h(z_), .6)[0])-.07), y_, z_) for x, y_ in prof] for z_ in (.62, .80, .86, 1.0, 1.2, 1.45, 1.58, 1.66, 1.715)]; out.append(facing_in(web(rows, HARD, smooth=35.), (0, .7, 1.1)))
@@ -994,11 +1015,11 @@ def upper():
         got += inward(sheet(LOW.side, [(.315, .345), (.445, .345), (.445, .88), (.315, .88)], HARD, (.5, .6, .7, .8), (), off=-.052, lip=.020))
         # Beside the windscreen, and behind the last window.
         got.append(facing_in(web([[tuple(p) for p in np.array([HIGH.round([(float(HIGH.ring.h(float(pillar(y_)), y_))-d, y_)])[0]-HIGH.out(HIGH.round([(float(HIGH.ring.h(float(pillar(y_)), y_))-d, y_)]))[0]*o_ for d, o_ in ((-.040, .100), (-.032, .058), (-.015, .044), (.02, .040), (.070, .034), (.098, .012))])] for y_ in np.linspace(.95, 1.43, 7)], LINER, smooth=70.), (0, 1.15, .1)))
-        quarter = [(1.035, .95), (1.50, .955), (1.43, 1.42), (.965, 1.42)]; got += inward(sheet(HIGH.side, quarter, LINER, GLASS_ROWS, (1.2, 1.35, 1.5), [grown(QUARTER, .010)], off=-.034, lip=.020)); got.append(inward([rims(HIGH.side, [(grown(QUARTER, .010), -.034), (grown(QUARTER, .004), -.030), (QUARTER, -.006)], TRIM)])[0])
+        got += inward(sheet(HIGH.side, QUARTER_LINING, LINER, GLASS_ROWS, (1.2, 1.35, 1.5), [grown(QUARTER, .010)], off=-.034, lip=.020)); got.append(inward([rims(HIGH.side, [(grown(QUARTER, .010), -.034), (grown(QUARTER, .004), -.030), (QUARTER, -.006)], TRIM)])[0])
         # The belt from its ring on the post to the floor, with its tongue, and the buckle by the seat.
         r = HIGH.side.spot(.385, 1.165, -.050); f = Vector((.702, .37, .335)); got += [web([[tuple(p+Vector((0, 0, d))) for d in (-.023, .023)] for p in (r+Vector((-.004, 0, 0)), r.lerp(f, .5)+Vector((-.012, 0, 0)), f)], BELT, flip=True), web([[tuple(p+Vector((.0015, 0, d))) for d in (-.023, .023)] for p in (r+Vector((-.004, 0, 0)), r.lerp(f, .5)+Vector((-.012, 0, 0)), f)], BELT)]
         got += [brick((.012, .034, .068), r, TRIM, .005), brick((.006, .055, .034), r.lerp(f, .56)+Vector((-.014, 0, 0)), STEEL, .002), brick((.014, .030, .052), r.lerp(f, .53)+Vector((-.014, 0, 0)), TRIM, .005), brick((.030, .050, .046), f-Vector((0, .02, 0)), TRIM, .006), bar((.150, .40, .20), (.140, .53, .16), .008, TRIM, 6), brick((.030, .060, .022), (.138, .555, .153), TRIM, .006), brick((.020, .006, .012), (.137, .5855, .149), "motor_red", .001)]
-        for z in ((-.02,) if s > 0 else ())+(.72,):
+        for z in ((-.02,) if s > 0 else ())+((.72,) if REAR_DOORS else ()):
             e = [HIGH.side.spot(z+d, 1.418, -.045) for d in (-.085, .085)]; got.append(sweep(bend([e[0], e[0]+Vector((-.030, -.026, .014)), e[1]+Vector((-.030, -.026, -.014)), e[1]], .022, 3), [(.009*math.cos(q), .0060*math.sin(q)) for q in np.linspace(0, TAU, 9)[:-1]], HARD))
         hook = HIGH.side.spot(.985, 1.385, -.038); got.append(sweep(bend([hook, hook+Vector((-.012, -.004, 0)), hook+Vector((-.014, -.028, 0)), hook+Vector((-.030, -.030, 0)), hook+Vector((-.034, -.014, 0))], .008, 2), hexed(.0042, 6), HARD))
         out += got if s > 0 else other(got)
@@ -1029,7 +1050,7 @@ def motor_cabin():
     driver = [p.move(x=-.37) for p in seat((.60, .16))]; beside = [p.mirror() for p in driver]
     doors = [door_inside(*DOOR), door_inside(DOOR[1], 1.05, BACK, False)]; doors.append(other(doors[1]))
     right, both, mid = shell()
-    return [driver, beside, kept_in(rear_seat(), LOW, HIGH, by=.010), dash(), floor_(), upper(), doors, mirror_glass(), wipers(), other(jamb()), left_behind()], {"floor": False, "reach": .5, "rays": 40, "shade": .5, "around": [right, both, other(both), other(right), mid, brick((1.6, .02, 3.4), (0, .29, 0), TRIM, 0.)]}
+    return [driver, beside, kept_in(rear_seat()+tail_trim(), LOW, HIGH, by=.010), dash(), floor_(), upper(), doors, mirror_glass(), wipers(), other(jamb()), left_behind()], {"floor": False, "reach": .5, "rays": 40, "shade": .5, "around": [right, both, other(both), other(right), mid, brick((1.6, .02, 3.4), (0, .29, 0), TRIM, 0.)]}
 
 @prop
 def motor_helm():

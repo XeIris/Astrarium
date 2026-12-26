@@ -88,6 +88,19 @@ const VIEWS := {
 		"chase": ["make", Vector3.ZERO, Vector3.ZERO, 0.0, {"drive": "make:3", "road": 900.0}],
 		"swing": ["make", Vector3.ZERO, Vector3.ZERO, 0.0, {"drive": "make:3", "road": 900.0, "aim": Vector2(2.3, -.05), "helm": .12}],
 		"eyes": ["make", Vector3.ZERO, Vector3.ZERO, 0.0, {"drive": "make:3", "road": 900.0, "eyes": true, "helm": .06}],
+		# The towns' own: "town" is which kind, a parked one of which is taken over and stood beside the others.
+		"hatch": ["make", Vector3(-3.4, 1.6, -4.5), Vector3(0.0, .62, .1), 42.0, {"about": "town:0:0:0", "town": "hatch"}],
+		"hatch_back": ["make", Vector3(3.3, 1.7, 4.8), Vector3(0.0, .66, .1), 42.0, {"about": "town:0:0:0", "town": "hatch"}],
+		"hatch_eyes": ["make", Vector3.ZERO, Vector3.ZERO, 0.0, {"drive": "town:0:0:0", "town": "hatch", "road": 900.0, "eyes": true, "helm": .06}],
+		"hatch_chase": ["make", Vector3.ZERO, Vector3.ZERO, 0.0, {"drive": "town:0:0:0", "town": "hatch", "road": 900.0}],
+		"city": ["make", Vector3(-3.2, 1.6, -4.2), Vector3(0.0, .66, -.1), 42.0, {"about": "town:0:0:0", "town": "city"}],
+		"city_back": ["make", Vector3(3.0, 1.7, 4.0), Vector3(0.0, .70, -.1), 42.0, {"about": "town:0:0:0", "town": "city"}],
+		"city_eyes": ["make", Vector3.ZERO, Vector3.ZERO, 0.0, {"drive": "town:0:0:0", "town": "city", "road": 900.0, "eyes": true, "helm": .06}],
+		"city_chase": ["make", Vector3.ZERO, Vector3.ZERO, 0.0, {"drive": "town:0:0:0", "town": "city", "road": 900.0}],
+		"van": ["make", Vector3(-3.7, 1.8, -4.8), Vector3(0.0, .85, .3), 42.0, {"about": "town:0:0:0", "town": "van"}],
+		"van_back": ["make", Vector3(3.6, 1.9, 5.6), Vector3(0.0, .92, .4), 42.0, {"about": "town:0:0:0", "town": "van"}],
+		"van_eyes": ["make", Vector3.ZERO, Vector3.ZERO, 0.0, {"drive": "town:0:0:0", "town": "van", "road": 900.0, "eyes": true, "helm": .06}],
+		"van_chase": ["make", Vector3.ZERO, Vector3.ZERO, 0.0, {"drive": "town:0:0:0", "town": "van", "road": 900.0}],
 		"bus_chase": ["make", Vector3.ZERO, Vector3.ZERO, 0.0, {"drive": "make:0", "road": 1500.0}],
 		"bus_eyes": ["make", Vector3.ZERO, Vector3.ZERO, 0.0, {"drive": "make:0", "road": 1500.0, "eyes": true}],
 	},
@@ -376,6 +389,16 @@ const VIEWS := {
 		"shore": ["tram", ["north", 3, 1], [Vector3(7.0, 2.4, 16.0), Vector3(-2.0, 1.4, 0.0)], 62.0, {}],
 		"lakeside": ["tram", ["lake", 1, 1], [Vector3(9.0, 3.4, 20.0), Vector3(-2.0, 1.4, 0.0)], 62.0, {}],
 		"campus": ["tram", ["north", 0, 1], [Vector3(9.0, 3.4, 20.0), Vector3(-2.0, 1.4, 0.0)], 62.0, {}],
+		"loop_end": ["tram", ["city", 0, 1], [Vector3(6.0, 34.0, 44.0), Vector3(4.0, 0.0, 26.0)], 66.0, {}],
+		"bend": ["bend", ["city", 98, 1], [Vector3(20.0, 9.0, 4.0), Vector3(0.0, 1.0, 0.0)], 60.0, {}],
+		"bend_top": ["bend", ["lake", 6752, 1], [Vector3(2.0, 34.0, 3.0), Vector3(0.0, 0.0, 0.0)], 60.0, {}],
+		"bend_joint": ["bend", ["lake", 6752, 1], [Vector3(7.0, 2.6, 2.0), Vector3(0.0, 1.5, -7.0)], 56.0, {}],
+		"bend_in": ["bend", ["lake", 6752, 1], [Vector3(0.0, 2.0, 3.5), Vector3(0.0, 1.5, -9.0)], 72.0, {}],
+		"ride_sit": ["bend", ["lake", 6500, 1], [Vector3(0.0, 2.0, 3.5), Vector3(0.0, 1.5, -9.0)], 72.0, {"tram": {"z": -.4, "turn": 1.2, "sits": true}}],
+		"ride_sit_end": ["bend", ["lake", 6752, 1], [Vector3(0.0, 2.0, 3.5), Vector3(0.0, 1.5, -9.0)], 72.0, {"tram": {"z": 10.4, "turn": -1.2, "sits": true}}],
+		"ride_out": ["bend", ["lake", 6752, 1], [Vector3(0.0, 2.0, 3.5), Vector3(0.0, 1.5, -9.0)], 72.0, {"tram": {"z": 0.0, "out": true}}],
+		"ride_out_city": ["bend", ["city", 3240, 1], [Vector3(0.0, 2.0, 3.5), Vector3(0.0, 1.5, -9.0)], 72.0, {"tram": {"z": 0.0, "sits": true, "out": true}}],
+		"ride_stand": ["bend", ["lake", 6752, 1], [Vector3(0.0, 2.0, 3.5), Vector3(0.0, 1.5, -9.0)], 72.0, {"tram": {"z": -7.6, "turn": 2.9}}],
 		"aboard": ["tram", ["city", 4, 1], [Vector3(-1.9, 2.0, -11.0), Vector3(-1.9, 1.6, 4.0)], 76.0, {}],
 		"bridge": ["trade", Vector3(196.0, 7.0, 296.0), Vector3(158.0, 3.0, 262.0), 66.0, {}],
 	},
@@ -476,6 +499,7 @@ func _ready() -> void:
 	main._start("expedition", true)
 	while ex.building or ex.campus == null: await get_tree().process_frame
 	if args.get("load", "0") == "1": await _brought_in()
+	if args.has("shown"): TownView.shown = float(args.shown)
 	if args.has("at"):
 		var rows_: PackedStringArray = str(args.at).split("|")
 		for i in rows_.size():
@@ -499,6 +523,12 @@ func _ready() -> void:
 	get_tree().quit(0 if rows.size() > 0 else 1)
 
 func tried() -> void:
+	# lent=1 has the parked cars about the eye taken over, as they are when she walks there. She is elsewhere, and gave them back.
+	if args.has("lent"):
+		var eye: Vector3 = ex.campus._frame*main.pipe.model_cam.position
+		for i in 6: ex.campus.cars.lend(eye)
+		for town: TownView in ex.campus.towns: town.tend(eye)
+		ex.campus.cars.attend(0.0, eye)
 	for key: String in args:
 		var part := key.split(".")
 		if part[0] == "shader": ex.campus.finishes[part[1]].shader = load("res://shaders/expedition/%s.gdshader" % args[key])
@@ -521,6 +551,14 @@ func take_row(area: String, view: String, row: Array, sky: String) -> void:
 		ex.clock = t+6.0
 		var stand := Trams.platform(line, row[1][1], row[1][2])
 		await _on_map(area, view, [place, stand*(row[2][0] as Vector3), stand*(row[2][1] as Vector3), row[3]], sky)
+		return
+	if place == "bend":
+		var line := Trams.line(row[1][0])
+		var t := 0.0
+		while line.at(0, t).side != row[1][2] or absf(line.at(0, t).s-float(row[1][1])) > 1.5: t += .1
+		ex.clock = t-.25
+		var on := line.tram(0, t)
+		await _on_map(area, view, ["tram", on*(row[2][0] as Vector3), on*(row[2][1] as Vector3), row[3]]+([{"tram": (row[4].tram as Dictionary).merged({"line": line})}] if row[4].has("tram") else []), sky)
 		return
 	if place == "lot":
 		var pose := _lot(row[1])
@@ -557,7 +595,9 @@ func take_laid(area: String, view: String, row: Array, sky: String) -> void:
 	# Or every screen but the first view's is still black.
 	ex.campus.screens._since = Screens.BEAT
 	if sky != "": ex.campus.skies.ask(sky.get_slice(":", 0), sky.get_slice(":", 1) if ":" in sky else "natural")
+	if options.has("town"): _town_car(options.town)
 	if options.has("drive"): _drive(options)
+	if options.has("tram"): _aboard(options.tram)
 	# Time stands still for the picture, so the screens near her must be due a look now.
 	ex.campus.screens._since = Screens.BEAT
 	ex.veil = 0.0
@@ -569,7 +609,7 @@ func take_laid(area: String, view: String, row: Array, sky: String) -> void:
 		main.animate(0.0 if i > 2 else 1.0/60.0)
 		# What a camera took is on its screen a look later.
 		if i in [5, 9]: ex.campus.screens.advance(1.0, ex.motion.pos)
-		if not options.has("drive"):
+		if not options.has("drive") and not options.has("tram"):
 			ex.she.visible = options.has("seen")
 			aim(cam, row)
 		tried()
@@ -608,6 +648,7 @@ func _otherwise(view: String) -> void:
 	var shade: float = ex.campus.sun.directional_shadow_max_distance
 	var usual := func() -> void:
 		TownView.detail = 1.0
+		TownView.shown = -1.0
 		TownView.modelled = true
 		ex.campus.sun.directional_shadow_max_distance = shade
 		ex.campus.island.sea.material_override.set_shader_parameter("open_", swell)
@@ -625,11 +666,11 @@ func _otherwise(view: String) -> void:
 				t.tend(ex.campus._frame*main.pipe.model_cam.position),
 		"no towns": func() -> void: for t: TownView in towns: t.visible = false,
 		"buildings whole at any distance": func() -> void:
-			for n: GeometryInstance3D in parts.call("Near"): n.visibility_range_end = 20000.0
-			for n: GeometryInstance3D in parts.call("Far"): n.visible = false,
+			TownView.shown = 0.0
+			for t: TownView in towns: t.tend(ex.campus._frame*main.pipe.model_cam.position),
 		"boxes only": func() -> void:
-			for n: GeometryInstance3D in parts.call("Near"): n.visible = false
-			for n: GeometryInstance3D in parts.call("Far"): n.visibility_range_begin = 0.0,
+			TownView.shown = 1.0
+			for t: TownView in towns: t.tend(ex.campus._frame*main.pipe.model_cam.position),
 		"no trees": func() -> void: for n: GeometryInstance3D in parts.call("Leaves")+parts.call("Tree"): n.visible = false,
 		"half as far": func() -> void:
 			TownView.detail = .5
@@ -716,12 +757,33 @@ func _on_map(area: String, view: String, row: Array, sky: String) -> void:
 	while not ex.campus._due.is_empty() or ex.campus._raising != null: ex.campus.attend(true)
 	var into := ex.campus._frame.affine_inverse()
 	var laid := ["road", into*eye, into*(on.call(row[2]) as Vector3), row[3], {"her": Vector3.ZERO, "near": ""}]
+	if row.size() > 4: laid[4].merge(row[4])
 	await take_laid(area, view, laid, sky)
+
+# In a tram, `z` along it, sitting if `sits` and seen by the outside view if `out`.
+func _aboard(how: Dictionary) -> void:
+	ex._on_tram(how.line, 0)
+	ex.motion.stand(Vector3(0, Trams.FLOOR, how.z), how.get("turn", 0.0))
+	ex.yaw = how.get("turn", 0.0)
+	ex._ride_tram()
+	while not ex.campus._due.is_empty() or ex.campus._raising != null: ex.campus.attend(true)
+	if how.get("sits", false): ex._rest(ex.near())
+	if how.get("out", false): ex._look_from(true)
+	if how.has("aim"): ex.aim = how.aim
+
+# One of the kinds that stand in the towns, in the place of the campus's own at the stop.
+func _town_car(kind: String) -> void:
+	var cars := ex.campus.cars
+	var bay: Motorcar = cars.cars["make:3"]
+	var car := Motorcar.new("town:0:0:0", kind, bay.at, bay.yaw)
+	cars._drop("make:3")
+	car.settle(ex.campus.ground_at)
+	cars.cars[car.id] = car
 
 func _drive(options: Dictionary) -> void:
 	ex._take_wheel(options.drive)
 	var car := ex.campus.cars.driven
-	var stand := Crescent.stand(options.drive.get_slice(":", 0)).origin
+	var stand := Crescent.stand("make" if options.has("town") else options.drive.get_slice(":", 0)).origin
 	var at := Roads.held().pose(Roads.held().nearest(Vector2(stand.x, stand.z))+options.road, 1.8)
 	car.at = at.origin
 	car.yaw = at.basis.get_euler().y

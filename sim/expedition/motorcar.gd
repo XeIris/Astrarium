@@ -1,7 +1,7 @@
 class_name Motorcar
 extends RefCounted
 
-# A car or a minibus that she drives: a sprung body on four tyres, each with its own load, its own slip and only so
+# A car, a van or a minibus that she drives: a sprung body on four tyres, each with its own load, its own slip and only so
 # much grip. In SI and in the terrace's metres; the nose is -z, its left -x, and `at` the ground under its middle.
 # It knows nothing of what is drawn: the ground, the walls and the weather come in with each step.
 #
@@ -11,12 +11,29 @@ extends RefCounted
 # mass kg; half and axle where its wheels stand out from the middle, m; high its centre of mass; spin the radii of
 # gyration for pitch, roll and yaw, m; pull the motors' force at rest, N, brisk what they give of it on the level, m/s2,
 # and power their limit, W; top m/s; lock rad; brake and grip in g;
-# sway its springs' frequency, Hz; box its half width, half length and height, m.
+# sway its springs' frequency, Hz; box its half width, half length and height, m; share how much of the pull the front
+# wheels have; bite how sharply the front tyres and the rear answer to a slip: a car whose rear answers harder runs wide
+# before it slides; quick how fast its wheel is turned; mid how far behind its models' origin the middle of its wheels
+# is, and aft how far behind that the middle of its box, m.
 const KINDS := {
 	"motor": {"name": "runabout", "mass": 1180., "half": .73, "axle": 1.24, "high": .50, "spin": Vector3(1.12,.52,1.22), "pull": 6600., "brisk": 3.9, "power": 68000., "top": 33.,
-		"lock": .61, "brake": 1., "grip": 1.02, "sway": 1.55, "damp": .42, "box": Vector3(.85,1.86,1.60), "radius": .31, "drag": .40, "ratio": 13.},
+		"lock": .61, "brake": 1., "grip": 1.02, "sway": 1.55, "damp": .42, "box": Vector3(.85,1.86,1.60), "radius": .31, "drag": .40, "ratio": 13.,
+		"share": .42, "bite": Vector2(9.,9.), "quick": 1., "mid": 0., "aft": 0.},
 	"coach": {"name": "minibus", "mass": 6400., "half": .92, "axle": 2.05, "high": .92, "spin": Vector3(2.15,.86,2.30), "pull": 29000., "brisk": 2.1, "power": 125000., "top": 24.,
-		"lock": .75, "brake": .78, "grip": .84, "sway": 1.35, "damp": .50, "box": Vector3(1.08,3.65,2.86), "radius": .38, "drag": 1.9, "ratio": 17.},
+		"lock": .75, "brake": .78, "grip": .84, "sway": 1.35, "damp": .50, "box": Vector3(1.08,3.65,2.86), "radius": .38, "drag": 1.9, "ratio": 17.,
+		"share": .42, "bite": Vector2(9.,9.), "quick": 1., "mid": 0., "aft": 0.},
+	# What stands along the towns' streets. Light and low, pulled by its front wheels, with stiff springs.
+	"hatch": {"name": "hatchback", "mass": 1040., "half": .73, "axle": 1.281, "high": .45, "spin": Vector3(1.12,.50,1.20), "pull": 7000., "brisk": 4.7, "power": 88000., "top": 39.,
+		"lock": .60, "brake": 1.06, "grip": 1.08, "sway": 1.95, "damp": .46, "box": Vector3(.86,2.015,1.50), "radius": .31, "drag": .36, "ratio": 11.5,
+		"share": .62, "bite": Vector2(10.,11.5), "quick": 1.2, "mid": .041, "aft": -.066},
+	# Two seats and a short wheelbase: it turns within 5 m and bobs over every joint, and is soon out of breath.
+	"city": {"name": "town car", "mass": 760., "half": .73, "axle": 1.060, "high": .53, "spin": Vector3(.92,.50,.96), "pull": 4300., "brisk": 2.9, "power": 29000., "top": 23.,
+		"lock": .80, "brake": .94, "grip": .93, "sway": 1.75, "damp": .30, "box": Vector3(.85,1.56,1.60), "radius": .30, "drag": .38, "ratio": 10.,
+		"share": .30, "bite": Vector2(9.5,9.5), "quick": 1.35, "mid": -.180, "aft": -.007},
+	# Tall and softly sprung: it leans, takes its time, and pushes wide if hurried.
+	"van": {"name": "van", "mass": 1620., "half": .73, "axle": 1.330, "high": .76, "spin": Vector3(1.30,.62,1.42), "pull": 8800., "brisk": 2.5, "power": 62000., "top": 28.,
+		"lock": .66, "brake": .88, "grip": .90, "sway": 1.22, "damp": .36, "box": Vector3(.905,2.195,1.95), "radius": .325, "drag": .66, "ratio": 15.,
+		"share": .36, "bite": Vector2(7.,9.), "quick": .82, "mid": .090, "aft": .190},
 }
 const WEIGHT := Rocketry.G0
 ## How far a wheel moves up from where it rests before it meets its stop, m.
@@ -67,8 +84,14 @@ func _init(id_: String, kind_: String, place: Vector3, yaw_: float) -> void:
 func basis() -> Basis:
 	return Basis(Vector3.UP,yaw)*Basis(Vector3.RIGHT,pitch)*Basis(Vector3.BACK,roll)
 
+## Where its models' origin lies.
 func pose() -> Transform3D:
-	return Transform3D(basis(),at)
+	var on := basis()
+	return Transform3D(on,at-on.z*spec.mid)
+
+## The ground under the middle of its box, and `along` m ahead of that.
+func middle(along := 0.) -> Vector3:
+	return at+Basis(Vector3.UP,yaw).z*(spec.aft-along)
 
 ## Speed over the ground the way it points, m/s, below 0 backwards.
 func pace() -> float:
@@ -157,9 +180,9 @@ func step(dt: float, ground: Callable, hold: Callable, walls: Callable) -> void:
 		var along := here.dot(way)
 		var over := here.dot(across)
 		var most := stick*load[i]
-		var x := pull*(.21 if i<2 else .29)
+		var x: float = pull*.5*(spec.share if i<2 else 1.-spec.share)
 		x -= signf(along)*minf(slow*load[i]/total,absf(along)*m*.25/dt)
-		var z := -most*sin(1.35*atan(9.*atan2(over,maxf(absf(along),1.6))))
+		var z := -most*sin(1.35*atan((spec.bite.x if i<2 else spec.bite.y)*atan2(over,maxf(absf(along),1.6))))
 		if hand and i>=2:
 			# Locked: it slides, and rubs against whichever way it goes.
 			var speed := maxf(Vector2(along,over).length(),.4)
@@ -209,7 +232,7 @@ func _controls(dt: float) -> void:
 	var most: float = minf(spec.lock,atan(base*spec.grip*WEIGHT*EASE/maxf(v*v,.01)))
 	var goal := left*most
 	var rate: float = lerpf(1.7,.55,clampf(absf(v)/25.,0.,1.))*(1.5 if absf(goal)<absf(steer) or goal*steer<0. else 1.)
-	steer = move_toward(steer,goal,dt*rate)
+	steer = move_toward(steer,goal,dt*rate*spec.quick)
 
 # Its body is a row of discs. What one runs into takes the speed it had that way, and turns it.
 func _meet(walls: Callable) -> void:
@@ -217,7 +240,7 @@ func _meet(walls: Callable) -> void:
 	var n := maxi(3,ceili(2.*box.y/box.x*.62))
 	var flat := Basis(Vector3.UP,yaw)
 	for i in n:
-		var r := flat*Vector3(0.,0.,lerpf(-box.y+box.x,box.y-box.x,float(i)/(n-1)))
+		var r := flat*Vector3(0.,0.,spec.aft+lerpf(-box.y+box.x,box.y-box.x,float(i)/(n-1)))
 		var out: Vector2 = walls.call(at+r,box.x,at.y,box.z)
 		if out==Vector2.ZERO: continue
 		var way := Vector3(out.x,0.,out.y)

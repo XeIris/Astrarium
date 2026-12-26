@@ -19,6 +19,12 @@ const MODELS := {
 
 # The tint of its stone, for walls with windows (COLLEGE) and without (PAINT), and the brick of BRICK's.
 const STONEWORK := Color(.70,.585,.435)
+## What is added to a building's own paint for the same stone without windows, for a hall that is all glass, and for the copper
+## and the brick of the bell tower, from far off.
+const ASHLAR := 2
+const ROOM := 4
+const VERDIGRIS := 6
+const BRICKWORK := 8
 const REDBRICK := Color(.33,.155,.10)
 const LEAD := Color(.15,.165,.18)
 const DOOR := Color(.10,.062,.036)
@@ -37,7 +43,8 @@ static func _tri(s: Shape, to: Transform3D, a: Vector2, b: Vector2, c: Vector2, 
 	s.quad(to*Vector3(a.x,a.y,z),to*Vector3(b.x,b.y,z),top,top,to.basis.z,of,tint)
 
 static func _block(s: Shape, to: Transform3D, box: AABB, of: int, tint := WHITE) -> void:
-	s.box(to*box,of,tint,of if of==PAINT else PLAIN,tint,-1,false)
+	# The top of a string course is finer than a pixel from where this one is seen, and would glint there line by line.
+	s.box(to*box,of,tint,-1 if box.size.y<.6 and box.size.z<.3 else of if of==PAINT else PLAIN,tint,-1,false)
 
 # A lid from eaves a, b up to c over b and d over a, whichever way it leans.
 static func _lean(s: Shape, a: Vector3, b: Vector3, c: Vector3, d: Vector3, tint: Color, of := ROOF) -> void:
@@ -138,10 +145,10 @@ static func _quad(s: Shape) -> void:
 	s.slate = true
 	for wing: AABB in [_v(-39.,-1.5,-13.,34.,11.9,12.5),_v(5.,-1.5,-13.,34.,11.9,12.5),_v(-39.,-1.5,-93.5,78.,11.9,12.5)]:
 		s.solids.append(wing)
-		s.mass(wing,5.8,COLLEGE)
+		s.mass(wing,5.8,COLLEGE,0,SLATED)
 	for x: float in [-51.5,39.]:
 		s.solids.append(_v(x,-1.5,-93.5,12.5,11.9,93.))
-		s.mass(_v(x,-1.5,-93.5,12.5,11.9,93.),0.,COLLEGE)
+		s.mass(_v(x,-1.5,-93.5,12.5,11.9,93.),5.8,COLLEGE,0,SLATED,true)
 	_gate(s)
 	_cloister(s)
 
@@ -178,7 +185,7 @@ static func _gate(s: Shape) -> void:
 		s.solids.append(_v(k*4.-1.8,-1.5,-13.6,3.6,8.,.9))
 	s.solids.append(_v(-5.9,-1.5,-14.3,2.4,8.,1.4))
 	s.hoods.append(_v(-5.,5.4,-13.5,10.,16.,13.6))
-	s.mass(_v(-5.,3.,-13.5,10.,19.,13.6),0.,COLLEGE)
+	s.mass(_v(-5.,3.,-13.5,10.,18.8,13.6),0.,PAINT,ASHLAR)
 
 static func _cloister(s: Shape) -> void:
 	for i in 13:
@@ -237,7 +244,8 @@ static func _library(s: Shape) -> void:
 		for i in 9: _face(s,to,-20.+4.95*i,-19.6+4.95*i,0.,23.+7.*(1.-absf(i-4.)/4.),.05,PLAIN,Color(.09,.075,.05))
 		for y: float in [6.2,11.8,17.4,22.9]: _face(s,to,-20.,20.,y,y+.35,.06,PLAIN,Color(.09,.075,.05))
 	s.solids.append(_v(-20.,-1.5,-62.,40.,24.5,42.))
-	s.mass(_v(-20.,-1.5,-62.,40.,24.5,42.),7.,CURTAIN)
+	s.mass(_v(-20.,-1.5,-62.,40.,24.5,42.),7.,PAINT,ROOM,GLASSED,true)
+	s.mass(_v(-20.6,-1.5,-20.,41.2,20.5,3.4),0.,PAINT,ASHLAR)
 	# The portico, up four steps.
 	for i in 4:
 		var step := _v(-21.,-1.,-20.,42.,1.17+.17*i,5.6-.36*i)
@@ -296,7 +304,7 @@ static func _great_hall(s: Shape) -> void:
 			s.solids.append(to*_v(x-.6,-1.5,-.3,1.2,15.,1.9))
 	s.gable(AABB(hall.position,hall.size),10.6,SLATE,PAINT,STONEWORK,.0)
 	s.solids.append(hall)
-	s.mass(hall,10.6,COLLEGE)
+	s.mass(hall,10.6,PAINT,ASHLAR,SLATED)
 	for to: Transform3D in [_at(-44.,-45.,-90.),_at(20.,-45.,90.)]: _face(s,to,-13.,13.,-1.5,WALL,0.,PAINT,STONEWORK)
 	_lancet(s,_at(-44.,-45.,-90.),0.,4.6,6.4,21.5)
 	_lancet(s,_at(20.,-45.,90.),0.,2.6,15.,23.)
@@ -316,7 +324,7 @@ static func _great_hall(s: Shape) -> void:
 	for k: float in [-1.,1.]: _lean(s,porch*Vector3(k*3.3,5.5,0.),porch*Vector3(k*3.3,5.5,-3.7),porch*Vector3(0.,9.,-3.7),porch*Vector3(0.,9.,0.),SLATE)
 	for k: float in [-1.,1.]: s.solids.append(porch*_v(k*2.3-.8,-1.5,-3.6,1.6,8.,3.6))
 	s.solids.append(porch*_v(-1.6,-1.5,-1.7,3.2,8.,.55))
-	s.mass(porch*_v(-3.1,-1.5,-3.6,6.2,8.2,3.6),0.,PAINT)
+	s.mass(porch*_v(-3.1,-1.5,-3.6,6.2,8.2,3.6),0.,PAINT,ASHLAR)
 	_tower(s)
 	_paths(s,HALL_PATHS)
 	# The way through between the two.
@@ -361,10 +369,10 @@ static func _tower(s: Shape) -> void:
 	s.bit(AABB(mid+Vector3(-.07,78.8,-.07),Vector3(.14,3.2,.14)),DARK)
 	s.solids.append(_v(28.,-1.5,-52.,13.,53.5,13.))
 	s.solids.append(_v(33.,-1.5,-39.2,3.,2.01,.6))
-	s.mass(_v(28.,-1.5,-52.,13.,53.5,13.),0.,BRICK)
-	s.mass(_v(29.1,52.,-50.9,10.8,11.,10.8),0.,PAINT)
+	s.mass(_v(28.,-1.5,-52.,13.,53.5,13.),0.,PAINT,BRICKWORK)
+	s.mass(_v(29.1,52.,-50.9,10.8,11.,10.8),0.,PAINT,ASHLAR)
 	# From far off a spire is a few steps.
-	for i in 8: s.mass(AABB(mid+Vector3(-3.9+.46*i,63.+2.*i,-3.9+.46*i),Vector3(7.8-.92*i,2.,7.8-.92*i)),0.,ROOF)
+	for i in 8: s.mass(AABB(mid+Vector3(-3.9+.46*i,63.+2.*i,-3.9+.46*i),Vector3(7.8-.92*i,2.,7.8-.92*i)),0.,PAINT,VERDIGRIS)
 
 ## The students' union: the way its stair goes up from the deck to the terrace on the roof, [x at its foot, x at its head, z], and how
 ## far apart the timber posts are.
@@ -425,6 +433,8 @@ static func _lab(s: Shape, floors: int, wide: float) -> void:
 	s.bit(_v(x-3.2,3.3,-2.6,6.4,.35,2.5),Color(.05,.055,.06))
 	for k in 2: s.solids.append(_v(x-1.6,-2.,-2.7,3.2,2.2-.17*k,1.+.34*k))
 	s.mass(_v(-wide*.5,-3.,-20.4,wide,top+3.4,20.),0.,TIMBER)
+	# Its ends are rendered.
+	s.mass(_v(-wide*.5-.1,-3.,-20.,wide+.2,top+3.3,17.4),0.,PAINT)
 
 ## The left sides of a workshop's three doors, each 5 m wide and high.
 const SHED_DOORS := [-15.,-2.5,10.]

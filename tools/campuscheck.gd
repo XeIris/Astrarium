@@ -59,6 +59,7 @@ func _ready() -> void:
 		await drives()
 		await gets_out()
 		await buses()
+		await from_the_street()
 	if part in ["", "ground"]:
 		await begin()
 		underfoot()
@@ -73,6 +74,7 @@ func _ready() -> void:
 		await the_map()
 	if part in ["", "town"]:
 		streets()
+		solid()
 		far_off()
 		await begin()
 		await house_walls()
@@ -934,6 +936,90 @@ func buses() -> void:
 	await frames(3)
 	check("and she gets out of it", ex.at == Expedition.At.FOOT and ex.place == "make")
 
+# Every kind of car that is parked in a town: she walks up to it, it is there to be driven, and the street is without it until she
+# has gone and left it alone.
+func from_the_street() -> void:
+	var towns := Towns.held()
+	var cars := ex.campus.cars
+	for kind: String in TownStreet.DRIVEN.values():
+		var row := []
+		for q in towns.quarters:
+			if q.id != "baywick": continue
+			for cell: Vector2i in q.ground:
+				for found: Array in towns._cars(q, cell):
+					var mid: Vector3 = (found[2] as Transform3D).origin
+					# One with a street beside its door, and nothing that has been walked past already.
+					if row.is_empty() and found[1] == kind and not towns.missing.has(found[0]) and towns.hard(Vector2(mid.x, mid.z)-Vector2((found[2] as Transform3D).basis.x.x, (found[2] as Transform3D).basis.x.z)*3.0): row = found
+		if row.is_empty():
+			check("a %s stands in Baywick" % kind, false)
+			continue
+		var pose: Transform3D = row[2]
+		var spec: Dictionary = Motorcar.KINDS[kind]
+		var name_: String = spec.name
+		var spot := Vector2(pose.origin.x, pose.origin.z)
+		check("the %s in the street is solid while she is far off" % name_, not cars.cars.has(row[0]) and towns.shove(spot, .3, ex.campus.ground_at(pose.origin)) != Vector2.ZERO)
+		await to_town(pose*Vector3(-spec.box.x-9.0, 0, 0))
+		await frames(12)
+		check("near her it becomes a car", cars.cars.has(row[0]) and towns.missing.has(row[0]) and cars.cars[row[0]].kind == kind and cars.rig(row[0]) != null)
+		if not cars.cars.has(row[0]): continue
+		var car: Motorcar = cars.cars[row[0]]
+		check("on the very spot", car.middle().distance_to(pose.origin) < .08 and absf(angle_difference(car.yaw, pose.basis.get_euler().y)) < .01, "%.3f m" % car.middle().distance_to(pose.origin))
+		check("of the colour that it had", cars.rig(row[0])._tint == MotorRig.STREET % row[3], cars.rig(row[0])._tint)
+		await go(ex.campus._frame.affine_inverse()*Motorpool.door(car), true)
+		check("she can walk up to its door", str(ex.offer().get("say", "")) == "Drive the "+name_, "%s, %.1f m from it" % [ex.offer().get("say", ""), (ex.campus._frame*ex.motion.pos).distance_to(Motorpool.door(car))])
+		var here := at_car(car)
+		await go(ex.campus._frame.affine_inverse()*(car.pose()*Vector3(spec.box.x+2.0, 0, 0)), true)
+		check("but not through it", absf(at_car(car).x) > spec.box.x or absf(at_car(car).y-spec.aft) > spec.box.y, "%s, then %s" % [here, at_car(car)])
+		ex._take_wheel(row[0])
+		await frames(3)
+		check("she sits at its wheel", ex.at == Expedition.At.DRIVE and ex.seat.palm[0].distance_to((ex.seat as Motorpool.Driver).place.wheel) < 9.0)
+		check("and its place is empty", towns.shove(spot, .3, ex.campus.ground_at(pose.origin)) == Vector2.ZERO)
+		press("foot_left", true)
+		press("foot_forward", true)
+		await seconds(1.4)
+		press("foot_left", false)
+		await seconds(1.6)
+		press("foot_forward", false)
+		check("it drives off down the street", car.middle().distance_to(pose.origin) > 5.0, "%.1f m, blow %.1f" % [car.middle().distance_to(pose.origin), car.blow])
+		await halt()
+		var at_wheel := ex.capture()
+		check("that can be saved", Expedition.error(at_wheel) == "" and at_wheel.cars.driving == row[0], Expedition.error(at_wheel))
+		tap("foot_use")
+		await fade()
+		check("she gets out of it", ex.at == Expedition.At.FOOT and cars.driven == null)
+		var out := ex.capture()
+		var stood := car.at
+		ex.restore(out)
+		await fade()
+		cars = ex.campus.cars
+		check("and a loaded game has it where she left it, and none in its old place", cars.cars.has(row[0]) and cars.cars[row[0]].at.distance_to(stood) < .05 and towns.missing.has(row[0]) and cars._moved.has(row[0]), "%s" % [cars.cars.has(row[0])])
+	# One she never touched goes back to the street behind her.
+	var left := 0
+	for id: String in cars._lent: if not cars._moved.has(id): left += 1
+	await to_town(Trams.platform(Trams.line("city"), 1, 1)*Vector3(1.2, 0, 2.7))
+	await frames(40)
+	var still := 0
+	for id: String in cars._lent: if not cars._moved.has(id) and cars.cars[id].at.distance_to(ex.campus._frame*ex.motion.pos) > Motorpool.GONE: still += 1
+	check("those she left alone are the street's again", still == 0, "%d of %d" % [still, left])
+	var bad := ex.capture()
+	for id: String in ["nowhere:0:0:1", "baywick:0:0", "baywick:0:0:x", "baywick:0:0:1:2"]:
+		var row := bad.duplicate(true)
+		row.cars.moved[0].id = id
+		check("no save has a car called %s" % id, Expedition.error(row) != "")
+	# However many she moves, a save holds what it may.
+	for q in towns.quarters:
+		for cell: Vector2i in q.ground:
+			for found: Array in towns._cars(q, cell):
+				if cars._moved.size() < Motorpool.MOST and not cars.cars.has(found[0]): cars._borrow(found)
+				if cars._moved.size() < Motorpool.MOST and not cars._moved.has(found[0]): cars._moved[found[0]] = true
+	cars._borrow(towns.parked(Vector2(ex.campus._frame.origin.x, ex.campus._frame.origin.z), 4000.0).back())
+	var last: String = cars._lent.keys().back()
+	cars.take(last)
+	check("nor more of them than it may hold", cars._moved.size() == Motorpool.MOST and cars._moved.has(last) and Motorpool.error(cars.save()) == "", "%d" % cars._moved.size())
+	cars.leave()
+	cars.clear()
+	check("and a new day has every car in its place", towns.missing.is_empty() and not cars.cars.keys().any(func(id: String) -> bool: return Motorpool.town(id)), str(towns.missing.size()))
+
 # What weather the clock brings by itself.
 func spells() -> void:
 	var first := range(0, 400).map(func(i): return Skies.due(i*Skies.SPELL+1.0))
@@ -1411,7 +1497,7 @@ func jumps() -> void:
 func off_the_road() -> void:
 	var cars := ex.campus.cars
 	var roads := Roads.held()
-	for kind: String in ["motor", "coach"]:
+	for kind: String in Motorcar.KINDS:
 		var went := 0
 		var back := 0
 		var tried := 0
@@ -1441,7 +1527,7 @@ func off_the_road() -> void:
 					back += 1
 					break
 				if i == 12*120-1: bad += " %d" % s
-		var name_: String = {"motor": "the runabout", "coach": "the minibus"}[kind]
+		var name_: String = "the "+Motorcar.KINDS[kind].name
 		check("%s goes on off the road" % name_, tried == 8 and went == 8, "%d of %d" % [went, tried])
 		check("%s gets back on to it" % name_, back == 8, "%d of %d, not at%s" % [back, tried, bad])
 
@@ -1568,6 +1654,22 @@ func nothing_left() -> void:
 
 # What is planned: every building on dry and nearly level ground, clear of what runs through the country and of the next one, and the
 # streets that are painted the same as those that are walked.
+# Nothing that stands in a street, a garden or a square and has a box lets her through it.
+func solid() -> void:
+	var towns := Towns.held()
+	var open := {}
+	var kinds := {}
+	for q in towns.quarters:
+		for cell: Vector2i in q.ground:
+			for lot in towns.things(q, cell):
+				var shape := TownKit.model(lot.id)
+				if shape.solids.is_empty() or kinds.get(lot.id, 0) >= 60: continue
+				kinds[lot.id] = kinds.get(lot.id, 0)+1
+				var mid := lot.pose(q)*(shape.solids[0] as AABB).get_center()
+				if towns.shove(Vector2(mid.x, mid.z), .26, Country.held().at(Vector2(mid.x, mid.z))) == Vector2.ZERO: open[lot.id] = open.get(lot.id, 0)+1
+	for id: String in ["bin", "bench", "boat", "car_a", "car_b", "car_c"]: check("a %s stops her" % id, kinds.get(id, 0) > 0 and not open.has(id), "%d tried" % kinds.get(id, 0))
+	check("and so does whatever else stands about", open.is_empty() and kinds.size() > 30, "%d kinds, open: %s" % [kinds.size(), open])
+
 func streets() -> void:
 	var towns := Towns.held()
 	var roads := Roads.held()
@@ -1898,6 +2000,34 @@ func timetable() -> void:
 		check("its trams go from place to place", jump < Trams.LINES[line.id].top/3.6+1.0, "%.1f m in a second" % jump)
 		check("up nothing a tram cannot climb", steepest < .085, "%.3f" % steepest)
 		check("and never into each other", near > Trams.APART*2.0-.1, "%.1f m" % near)
+	# It bends with its track: no part of it is far beside the rails, and two that pass in a bend keep apart.
+	for line in Trams.lines():
+		var most := 0.0
+		var apart := INF
+		var folded := 0.0
+		for side: int in ([1] if line.loop else [1, -1]):
+			var s: float = 0.0 if line.loop else line.stops[0][1]
+			while s < (line.way.length if line.loop else line.stops[-1][1]):
+				var all := line.parts(s, side)
+				folded = maxf(folded, maxf(all[1].basis.z.angle_to(all[0].basis.z), all[1].basis.z.angle_to(all[2].basis.z)))
+				var bent := all[1].basis.z.angle_to(all[0].basis.z)+all[1].basis.z.angle_to(all[2].basis.z) > .02
+				for row: Array in [[0, -14.0], [0, -Trams.LEAD], [1, -Trams.JOINT], [1, 0.0], [1, Trams.JOINT], [2, Trams.LEAD], [2, 14.0]]:
+					var p := Towns.flat(all[row[0]]*Vector3(0, 0, row[1]))
+					var off := INF
+					var least := INF
+					for k in range(-12, 13):
+						var u: float = s0(line, s-row[1]+k*.5)
+						var q := line.point(u, line.aside(u, side))
+						var gap := Towns.flat(q).distance_to(p)
+						if gap < least:
+							least = gap
+							off = (Towns.flat(line.point(u+.5, 0.0))-Towns.flat(line.point(u-.5, 0.0))).normalized().cross(p-Towns.flat(line.point(u, 0.0)))*side
+					most = maxf(most, least)
+					if not line.loop and s-line.stops[0][1] > 80.0 and line.stops[-1][1]-s > 80.0: apart = minf(apart, off-Trams.BOX.x)
+				s += 2.5 if bent else 12.0
+		check("a tram keeps to its rails on the %s" % line.name, most < .8, "%.2f m beside them at most" % most)
+		check("and bends no more than its bellows do", folded < deg_to_rad(42.0), "%.0f degrees" % rad_to_deg(folded))
+		if not line.loop: check("and to its own side of the way", apart > .02, "%.2f m" % apart)
 	# A platform is beside the tram that stands there: near enough to step over, and clear of it.
 	var gaps := []
 	for line in Trams.lines():
@@ -1911,6 +2041,9 @@ func timetable() -> void:
 					gaps.append(absf(p.x)-Trams.BOX.x)
 					gaps.append(absf(p.y-Trams.RAISED)*.3)
 	check("a tram stands by its platform", gaps.min() >= 0.0 and gaps.max() < .30, "%.2f to %.2f m" % [gaps.min(), gaps.max()])
+
+static func s0(line: Trams.Line, s: float) -> float:
+	return fposmod(s, line.way.length) if line.loop else clampf(s, 0.0, line.way.length)
 
 # A save from before the airport, on the leg that is now two.
 func older() -> void:
@@ -1950,12 +2083,33 @@ func by_tram() -> void:
 	await seconds(3.0)
 	press("foot_forward", false)
 	check("and she can walk about in it", absf(ex.motion.pos.x) < Trams.BOX.x and absf(ex.motion.pos.z) < Trams.BOX.y, str(ex.motion.pos))
+	# A seat by the window, and a look at the tram from outside it.
+	ex.motion.stand(Vector3(0, Trams.FLOOR, .3), PI*.5)
+	ex.yaw = PI*.5
+	check("beside a seat she can sit down", str(ex.offer().get("say", "")) == "Sit down", str(ex.offer()))
+	ex.use()
+	await fade()
+	var sits := (ex.seat as Expedition.Passenger).frame.origin if ex.at == Expedition.At.REST else Vector3.INF
+	check("she sits by the window, on her own side of it", absf(sits.x) > .85 and absf(sits.x) < .98 and absf(absf(sits.z)-TramView.Inside.ROW) < .3, str(sits))
+	await seconds(1.0)
+	var cam: Camera3D = main.pipe.model_cam
+	check("and is seen in the tram", ex.she.visible and absf(cam.position.x) < Trams.BOX.x and cam.position.distance_to(sits+Vector3.UP) < 3.0, str(cam.position))
+	tap("foot_view")
+	await seconds(1.5)
+	check("she can look at it from outside", ex.outside and cam.position.distance_to(sits) > 7.0, "%.1f m off" % cam.position.distance_to(sits))
+	check("over the ground", ex.campus._frame*cam.position != Vector3.ZERO and (ex.campus._frame*cam.position).y > ex.campus.ground_at(ex.campus._frame*cam.position)+.9)
+	ex.use()
+	check("and from inside again", not ex.outside and ex.at == Expedition.At.REST)
+	ex.use()
+	await fade()
+	check("she stands up in the aisle", ex.at == Expedition.At.FOOT and absf(ex.motion.pos.x) < .3 and ex.ground.standable(ex.motion.pos), str(ex.motion.pos))
 	var s := ex.capture()
 	check("a save made there is a good one", Expedition.error(s) == "", Expedition.error(s))
 	check("and has her at the next stop", s.place == "road" and Vector2(s.at[0], s.at[1]).distance_to(Towns.flat(line.point(line.stops[stop+1][1]))) < 12.0)
 	ex._next_stop()
 	await seconds(1.0)
 	check("she can go straight to the next stop", Trams.standing(line, ex.tram.k, ex.clock) == stop+1)
+	ex.motion.stand(Vector3(0, Trams.FLOOR, -2.7), 0.0)
 	check("and is told where she is", str(ex.offer().get("say", "")).contains(line.stops[stop+1][0]), str(ex.offer()))
 	ex.use()
 	await fade()
@@ -1984,7 +2138,7 @@ func over_the_line() -> void:
 		var gap := INF
 		for line in Trams.lines():
 			for i in line.stops.size(): gap = minf(gap, home.distance_to(line.point(line.stops[i][1])))
-		check("to the trams", gap < 45.0, "%.0f m" % gap)
+		check("to the trams", gap < 50.0, "%.0f m" % gap)
 		check("and back", await along([Vector3(168.0, 0, 270.1), Vector3(139.0, 0, 270.1), Vector3(127.0, 0, 270.1)]))
 
 func airside() -> void:

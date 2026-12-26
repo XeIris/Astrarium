@@ -39,13 +39,13 @@ def run(profile, z0, z1, mat, smooth=40.):
 W, L, NOSE, FLOOR, TOP = 1.25, 14.2, 13.1, .36, 2.60
 DOORS, LEAF = (-8.1, -2.7, 2.7, 8.1), .68
 SPANS = [(-NOSE, -8.1-LEAF), (-8.1+LEAF, -2.7-LEAF), (-2.7+LEAF, 2.7-LEAF), (2.7+LEAF, 8.1-LEAF), (8.1+LEAF, NOSE)]
-BOGIE, RIB, BLACK, PALE = 4.7, 3.86, "enamel#1b1e21", "enamel#e2dccb"
+BOGIES, RIB, FOLD, BLACK, PALE = (4.7, 11.35), 6.95, .23, "enamel#1b1e21", "enamel#e2dccb"
 STEEL, YELLOW, LINING = "steel#aeb4b7", "enamel#d79a22", "enamel#cfcdc4"
 # The windows of a span, round corners and all, and where its joint is.
 def windows(a, b):
     if b-a > 4.2: return [(a+.10, a+2.06), (a+2.20, b-.10)] if a > 0 else [(a+.10, b-2.20), (b-2.06, b-.10)]
-    if a > 0: return [(RIB+.36, b-.10)]
-    if b < 0: return [(a+.10, -RIB-.36)]
+    if a > 0: return [(a+.10, RIB-.36)]
+    if b < 0: return [(-RIB+.36, b-.10)]
     return [(a+.10, -.07), (.07, b-.10)]
 
 def sides(make):
@@ -81,13 +81,29 @@ def louvres(x, y0, y1, z0, z1, mat, count, out=.02):
     s = 1 if x > 0 else -1; h = (y1-y0)/count
     return shell([[(x, y0+h*i, z0), (x, y0+h*i, z1), (x+s*out, y0+h*(i+.25), z1), (x+s*out, y0+h*(i+.25), z0)] for i in range(count)]+[[(x+s*out, y0+h*(i+.25), z0), (x+s*out, y0+h*(i+.25), z1), (x, y0+h*(i+1), z1), (x, y0+h*(i+1), z0)] for i in range(count)], (x-s, (y0+y1)/2, (z0+z1)/2), mat, 10.)
 
+def cut(p, z, keep):
+    """What of a part lies beyond z along the tram (`keep` 1) or before it (-1), or None."""
+    q = p.copy(piece=p.piece)
+    for one in (q, getattr(q, "mid", None)):
+        if one is None: continue
+        bmesh.ops.bisect_plane(one.bm, geom=one.bm.verts[:]+one.bm.edges[:]+one.bm.faces[:], plane_co=(0, 0, z), plane_no=(0, 0, keep), clear_inner=True)
+    if hasattr(q, "mid") and not q.mid.bm.faces: del q.mid; q.fine = True
+    return q if q.bm.faces else None
+
+def section(parts, end):
+    """The middle of a tram between its joints, or the `end` beyond the one at +z. The folds between are TramView's (tram_fold)."""
+    out = []
+    for p in flat(parts):
+        rows = ((RIB+FOLD, 1),) if end else ((RIB-FOLD, -1), (-RIB+FOLD, 1))
+        for z, keep in rows: p = p and cut(p, z, keep)
+        if p: out.append(p)
+    return out
+
 def tram_shape():
     """Only what throws shade inside and under it."""
     return [box((2.4, .1, 26.4), (0, 2.68, 0), BLACK, bevel=0), box((2.4, .1, 26.4), (0, .30, 0), BLACK, bevel=0)]+[box((.03, .84, 26.4), (s*1.19, .74, 0), BLACK, bevel=0) for s in (-1, 1)]+[box((.89, .08, .42), (s*.715, .80, z+w), BLACK, bevel=0) for s in (-1, 1) for z in (-10.9, -5.4, 0, 5.4, 10.9) for w in (-.82, .82) if not (abs(z) > 10 and w*z > 0)]
 
-@prop
-@lying
-def tram_body():
+def _tram():
     out = []
     # The band of windows: black glass-like enamel outside, a pale lining inside, and panes between them (tram_glass).
     def wall(s):
@@ -114,13 +130,6 @@ def tram_body():
             got += [box((2*LEAF+.02, .05, .03), (d, 2.625, .004), BLACK, bevel=.006, segments=1)]
         return got
     out += sides(wall)
-    # Two joints, where the body seems to bend: a ring of folds outside and in.
-    for z in (-RIB, RIB):
-        for s in (-1, 1):
-            n = 7; w = .46; prof = [(z-w/2+w*i/(2*n), s*(1.247 if i % 2 else 1.205)) for i in range(2*n+1)]; inside = [(z-w/2+w*i/(2*n), s*(1.10 if i % 2 else 1.14)) for i in range(2*n+1)]
-            for pts, ref, y0, y1, facing in ((prof, 0, .14, TOP+.05, False), (inside, 0, FLOOR, TOP-.06, True)):
-                out += both([shell([[(x0, y0, z0), (x1, y0, z1), (x1, y1, z1), (x0, y1, z0)] for (z0, x0), (z1, x1) in zip(pts, pts[1:])], (ref, 1.4, z), "felt#2c2f32", 20., facing)], [shell([[(pts[0][1], y0, z-w/2), (pts[0][1], y0, z+w/2), (pts[0][1], y1, z+w/2), (pts[0][1], y1, z-w/2)]], (ref, 1.4, z), "felt#26292c", 20., facing)])
-        out += fine([box((2.2, .012, .50), (0, FLOOR+.007, z), "steel#8b8f91", bevel=.004, segments=1)]+[box((2.2, .004, .012), (0, FLOOR+.015, z+.05*i), "steel#5d6163", bevel=0) for i in range(-4, 5)])
     # The roof: a cream shoulder that rounds into it, and the packs of batteries and coolers on top.
     shoulder = [(1.245, TOP), (1.25, 2.66), (1.235, 2.76), (1.19, 2.85), (1.10, 2.92), (.95, 2.965)]
     for s in (-1, 1):
@@ -128,7 +137,7 @@ def tram_body():
         out += both([run(k[::-1], -NOSE, NOSE, PALE, 70.)], [run([k[0], k[2], k[4], k[5]][::-1], -NOSE, NOSE, PALE, 70.)])
         out += fine([box((.03, .025, 2*NOSE), (s*1.243, 2.655, 0), "enamel#8f918c", bevel=0)])
     out += [run([(-.95, 2.965), (0, 3.0), (.95, 2.965)], -NOSE, NOSE, "enamel#a5a49e")]
-    packs = [(-11.9, -8.9, "cool"), (-8.5, -4.6, "cell"), (-3.2, 3.2, "cell"), (4.6, 8.5, "cell"), (8.9, 11.9, "cool")]
+    packs = [(-11.9, -8.9, "cool"), (-6.4, -3.5, "cell"), (-3.2, 3.2, "cell"), (3.5, 6.4, "cell"), (8.9, 11.9, "cool")]
     for a, b, kind in packs:
         prof = [(-.93, 2.95), (-.90, 3.22), (-.80, 3.32), (0, 3.35), (.80, 3.32), (.90, 3.22), (.93, 2.95)]; mat = "enamel#8c8e8b"; out += [run(prof, a, b, mat, 30.)]+[_part([[(x, y, z) for x, y in (prof if e else prof[::-1])]][:1], mat) for z, e in ((a, True), (b, False))]
         if kind == "cool":
@@ -139,7 +148,7 @@ def tram_body():
     out += fine([cyl((s*.99, 2.985, -4.3), (s*.99, 2.985, 4.3), .02, "enamel#5c605f", sides=6, bevel=0) for s in (-1, 1)])
     # Under it: the floor's own pan, and two bogies between their arches.
     out += [box((2.30, .05, 2*NOSE), (0, .15, 0), "enamel#202326", bevel=0), _floor([-1.21, -.75, -.30], "felt#b3a894"), _floor([.30, .75, 1.21], "felt#b3a894")]
-    for z in (-BOGIE, BOGIE):
+    for z in [s*b for b in BOGIES for s in (-1, 1)]:
         out += [box((1.9, .16, 2.1), (0, .26, z), "enamel#33383b", bevel=.02, segments=1)]
         for s in (-1, 1):
             out += [box((.12, .15, 2.2), (s*1.03, .30, z), "enamel#3d4346", bevel=.02, segments=1)]+fine([box((.07, .07, .62), (s*.7175, .075, z), "steel#6d6a66", bevel=.01, segments=1), cyl((s*1.03, .36, z), (s*1.03, .50, z), .10, "enamel#1d2022", sides=12)])
@@ -162,8 +171,31 @@ def tram_body():
     arm = [cyl(a, Vector(bow(1.70, -14, .035)), .010, BLACK, sides=6, bevel=0), cyl(Vector(bow(1.32, -8, .02)), Vector(bow(2.12, -19, .02)), .012, BLACK, sides=6, bevel=0), cyl(Vector(bow(1.17, 8, -.01)), a, .022, BLACK, sides=8)]
     cams = [q for s in (-1, 1) for q in (box((.16, .05, .06), (s*1.30, 2.50, NOSE+.05), BLACK, bevel=.015, segments=2), box((.05, .09, .10), (s*1.375, 2.48, NOSE+.05), BLACK, bevel=.02, segments=2))]
     out += fine(ends(arm+cams+[patch([.155, .20], [-34, -20, -6, 6, 20, 34], "steel#8d9193", .012)]))
-    out += _aboard()
-    return out, {"around": tram_shape(), "reach": 1.7}
+    return out+_aboard()
+
+@prop
+@lying
+def tram_body(): return section(_tram(), False), {"around": tram_shape(), "reach": 1.7}
+
+@prop
+@lying
+def tram_body_end(): return section(_tram(), True), {"around": tram_shape(), "reach": 1.7}
+
+@prop
+@lying
+def tram_fold():
+    """One fold of the bellows at a joint, all round and out into its neighbours, as they slide over one another when the tram bends."""
+    out = []; d = .075
+    outer = [(1.232, .14), (1.232, 2.60), (1.215, 2.76), (1.08, 2.90), (.92, 2.95)]; outer += [(-x, y) for x, y in outer[::-1]]
+    inner = [(1.10, FLOOR+.004), (1.10, 2.36), (1.04, 2.52), (.84, 2.575)]; inner += [(-x, y) for x, y in inner[::-1]]
+    def ring_(line, deep, rows, facing):
+        """`rows` of (how far along, how far drawn in)."""
+        c = Vector((0, 1.45, 0)); at = lambda p, k: (p[0]*(1-k*deep), c.y+(p[1]-c.y)*(1-k*deep*.6))
+        return shell([[(*at(p, k), z), (*at(q, k), z), (*at(q, m), w), (*at(p, m), w)] for p, q in zip(line, line[1:]) for (z, k), (w, m) in zip(rows, rows[1:])], (0, 1.45, 0), "felt#2c2f32", 20., facing)
+    fold = [(-d, 1), (-.018, 0), (.018, 0), (d, 1)]
+    out += both([ring_(outer, .035, fold, False), ring_(inner, -.035, fold, True)], [ring_(outer[::2]+outer[-1:], 0, [(-d, 0), (d, 0)], False), ring_(inner[::3]+inner[-1:], 0, [(-d, 0), (d, 0)], True)])
+    # Plates lap over one another for the floor.
+    return out+[box((2.18, .008, 2*d), (0, FLOOR+.004, 0), "steel#7d8183", bevel=0)]+fine(box((2.18, .004, .012), (0, FLOOR+.010, 0), "steel#5d6163", bevel=0)), {"around": [], "reach": .1}
 
 def _floor(xs, mat, n=24): return shell([[(a, FLOOR, z), (b, FLOOR, z), (b, FLOOR, z+2*NOSE/n), (a, FLOOR, z+2*NOSE/n)] for a, b in zip(xs, xs[1:]) for z in [-NOSE+2*NOSE*i/n for i in range(n)]], (0, 0, 0), mat)
 
@@ -229,9 +261,7 @@ def _shell_seat(x):
     rims = [[(x+s*w, *a[i]), (x+s*w, *a[i+1]), (x+s*w, *b[i+1]), (x+s*w, *b[i])][::s] for i in range(len(a)-1) for s in (-1, 1)]+[[(x-w, *a[-1]), (x+w, *a[-1]), (x+w, *b[-1]), (x-w, *b[-1])], [(x+w, *a[0]), (x-w, *a[0]), (x-w, *b[0]), (x+w, *b[0])]]
     return _part(faces[0]+faces[1]+rims, "joinery#b48a58", X, 30.)
 
-@prop
-@lying
-def tram_skin():
+def _painted():
     """What a line paints in its own colour: panels, the lower half of either end, and the seats' cloth. Greys only."""
     out = []; FULL, SHADE = "enamel#ffffff", "enamel#e6e6e6"
     def wall(s):
@@ -239,7 +269,7 @@ def tram_skin():
         for a, b in SPANS:
             cuts = [a]+[c for c in (-9.6, -6.02, 6.02, 9.6) if a < c < b]+[b]
             for p, q in zip(cuts, cuts[1:]):
-                bogie = abs(abs((p+q)/2)-BOGIE) < .4
+                bogie = min(abs(abs((p+q)/2)-b_) for b_ in BOGIES) < .4
                 got += [box((q-p-.012, .44, .03), ((p+q)/2, .885, -.015), FULL, bevel=.008, segments=1)]
                 if bogie:
                     m = (p+q)/2; outline = [(p+.006, .13), (m-1.22, .13), (m-1.20, .33), (m-1.08, .45), (m+1.08, .45), (m+1.20, .33), (m+1.22, .13), (q-.006, .13), (q-.006, .655), (p+.006, .655)]
@@ -255,10 +285,17 @@ def tram_skin():
             soft = [cushion((.405, .055, .37), (k, FLOOR+.42, .01), "felt#d2d2d2", puff=.012, round_=.024, cuts=2, dish=.010), cushion((.385, .50, .05), (k, FLOOR+.745, -.165), "felt#d2d2d2", puff=.0, round_=.022, cuts=2).turn(-11, X, (0, FLOOR+.745, -.165)), box((.24, .10, .055), (k, FLOOR+.965, -.205), "felt#a4a4a4", bevel=.02, segments=1).turn(-11, X, (0, FLOOR+.965, -.205))]
             out += fine(moved(soft, x, 0, z, 0 if way > 0 else 180))
         out += coarse(moved([box((.82, .03, .37), (0, FLOOR+.44, .01), "felt#d2d2d2", bevel=0), box((.82, .56, .02), (0, FLOOR+.74, -.175), "felt#d2d2d2", bevel=0)], x, 0, z, 0 if way > 0 else 180))
-    return out, {"around": tram_shape(), "reach": 1.4}
+    return out
 
 @prop
-def tram_glass():
+@lying
+def tram_skin(): return section(_painted(), False), {"around": tram_shape(), "reach": 1.4}
+
+@prop
+@lying
+def tram_skin_end(): return section(_painted(), True), {"around": tram_shape(), "reach": 1.4}
+
+def _panes():
     """All its panes but the doors'. Only the blue of their colour counts, by which each stands a little out of true (glazing.gdshader)."""
     out = []; n = [0]
     def mat(): n[0] += 37; return "glass#0000%02x" % (60+n[0] % 190)
@@ -273,6 +310,11 @@ def tram_glass():
     # The cab's own.
     for e in (-1, 1): z = e*12.80; m = mat(); out += fine([_part([[(-1.05, .85, z), (1.05, .85, z), (1.05, 2.44, z), (-1.05, 2.44, z)][::k]], m) for k in (-1, 1)])
     return out
+
+@prop
+def tram_glass(): return section(_panes(), False)
+@prop
+def tram_glass_end(): return section(_panes(), True)
 
 LEAF_HOLE = (-LEAF/2+.075, LEAF/2-.075, .66, 2.42)
 @prop

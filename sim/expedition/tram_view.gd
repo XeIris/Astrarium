@@ -119,30 +119,35 @@ static func _piece(line: Trams.Line, from: int, to: int, bed: Masonry, rails: Ma
 				bed.rod(on_+side*k*.55-ahead*2.5,on_+side*k*.55-ahead*2.5+Vector3.UP*1.1,.12,"works_yellow",-1.,6)
 			bed.rod(on_-side*.75-ahead*2.5+Vector3.UP*.95,on_+side*.75-ahead*2.5+Vector3.UP*.95,.14,"works_yellow",-1.,6)
 	# A corner of the bed `off` metres to the right: in a street it lies on the ground, whichever way that is folded.
-	var corner := func(i: int, off: float, y: float) -> Vector3:
-		var p := line.point(i*step,off)
+	var corner := func(s: float, off: float, y: float) -> Vector3:
+		var p := line.point(s,off)
 		return Vector3(p.x,maxf(p.y,country.at(Vector2(p.x,p.z))+.03)+y if absf(country.at(Vector2(p.x,p.z))-p.y)<.4 else p.y+y,p.z)
 	for i in range(from,to):
-		var s := i*step
 		var on := towns.within(line.way.points[i],6.)
 		var deep := country.at(line.way.points[i])
 		var bridge := deep<Crescent.WATER+.4 or deep<line.tall[i]-Trams.FALL+.4
 		var up := func(p: Array, mat: String, n := Vector3.UP) -> void: (bed if mat!="hall_rail" else rails).batch(mat).quad(p[0],p[1],p[2],p[3],n)
-		for side: int in tracks:
-			var a := line.aside(s,side)
-			var b := line.aside(s+step,side)
-			if on and not bridge:
-				street.add([corner.call(i,a-1.25,.026),corner.call(i,a+1.25,.026)],[corner.call(i+1,b-1.25,.026),corner.call(i+1,b+1.25,.026)],s,step)
-				continue
-			up.call([corner.call(i,a-1.25,.02),corner.call(i,a+1.25,.02),corner.call(i+1,b+1.25,.02),corner.call(i+1,b-1.25,.02)],"road_deck" if on or bridge else "road_stone")
-			for rail: float in [-Trams.GAUGE,Trams.GAUGE]:
-				up.call([corner.call(i,a+rail-.04,.036),corner.call(i,a+rail+.04,.036),corner.call(i+1,b+rail+.04,.036),corner.call(i+1,b+rail-.04,.036)],"hall_rail")
+		# In shorter lengths round a bend, or a wheel would stand beside its rail.
+		var far := (i+1)*step
+		var long := step/(4 if _bends(line,i) else 1)
+		for k in roundi(step/long):
+			var s := i*step+k*long
+			for side: int in tracks:
+				var a := line.aside(s,side)
+				var b := line.aside(s+long,side)
+				if on and not bridge:
+					street.add([corner.call(s,a-1.25,.026),corner.call(s,a+1.25,.026)],[corner.call(s+long,b-1.25,.026),corner.call(s+long,b+1.25,.026)],s,long)
+					continue
+				up.call([corner.call(s,a-1.25,.02),corner.call(s,a+1.25,.02),corner.call(s+long,b+1.25,.02),corner.call(s+long,b-1.25,.02)],"road_deck" if on or bridge else "road_stone")
+				for rail: float in [-Trams.GAUGE,Trams.GAUGE]:
+					up.call([corner.call(s,a+rail-.04,.036),corner.call(s,a+rail+.04,.036),corner.call(s+long,b+rail+.04,.036),corner.call(s+long,b+rail-.04,.036)],"hall_rail")
 		if on: continue
+		var s := i*step
 		var half := Trams.BED if not line.loop else 2.
-		up.call([corner.call(i,-half,0.),corner.call(i,half,0.),corner.call(i+1,half,0.),corner.call(i+1,-half,0.)],"road_verge" if not bridge else "road_deck")
+		up.call([corner.call(s,-half,0.),corner.call(s,half,0.),corner.call(far,half,0.),corner.call(far,-half,0.)],"road_verge" if not bridge else "road_deck")
 		for side: float in [-1.,1.]:
-			var p: Vector3 = corner.call(i,side*half,0.)
-			var q: Vector3 = corner.call(i+1,side*half,0.)
+			var p: Vector3 = corner.call(s,side*half,0.)
+			var q: Vector3 = corner.call(far,side*half,0.)
 			if bridge:
 				# A deck on round piers, with a rail along it.
 				var down := Vector3.UP*.8
@@ -161,7 +166,15 @@ static func _piece(line: Trams.Line, from: int, to: int, bed: Masonry, rails: Ma
 			var t: Vector3 = foot.call(i+1)
 			var n: Vector3 = (t-p).cross(r-p).normalized()
 			bed.batch("land").quad(p,r,t,q,n if n.y>0. else -n)
-		if bridge: up.call([corner.call(i,-half,-.8),corner.call(i,half,-.8),corner.call(i+1,half,-.8),corner.call(i+1,-half,-.8)],"road_deck",Vector3.DOWN)
+		if bridge: up.call([corner.call(s,-half,-.8),corner.call(s,half,-.8),corner.call(far,half,-.8),corner.call(far,-half,-.8)],"road_deck",Vector3.DOWN)
+
+# Whether the way turns about its i-th point or the next, or goes over to its own track there.
+static func _bends(line: Trams.Line, i: int) -> bool:
+	var p := line.way.points
+	var n := p.size()-1
+	for k in range(i,i+2):
+		if k>0 and k<n and absf((p[k]-p[k-1]).angle_to(p[k+1]-p[k]))>.012: return true
+	return false
 
 # A stop: a platform to each track with a shelter on it (model_sources/campus/town_works.py), and its name on a board in the line's colour.
 static func _stop(for_: Campus, line: Trams.Line, i: int, node: Node3D, trunks: PackedVector3Array) -> void:
@@ -207,12 +220,13 @@ static func _stop(for_: Campus, line: Trams.Line, i: int, node: Node3D, trunks: 
 ## Nearer than this a tram is all there, m. Further off it is its lighter model.
 const FULL := 34.
 static var _made := {}
-## What a tram of a line is made of, each in full and lighter: its body, what is in the line's colour, its panes, a leaf of a door and the
-## pane in that (model_sources/campus/town_works.py).
+## What a tram of a line is made of, each in full and lighter: the bodies of its middle and of an end, what is in the line's colour and the
+## panes of each, a leaf of a door, the pane in that and a fold of its bellows (model_sources/campus/town_works.py).
 static func body(campus_: Campus, id: String) -> Dictionary:
 	if _made.has(id): return _made[id]
 	var close := campus_.close
-	_made[id] = {"body": close.tram_body, "glass": close.tram_glass, "pane": close.tram_leaf_glass, "skin": close.tram_skin.map(_livery.bind(COLOURS[id])), "leaf": close.tram_leaf.map(_livery.bind(COLOURS[id]))}
+	_made[id] = {"pane": close.tram_leaf_glass, "fold": close.tram_fold, "leaf": close.tram_leaf.map(_livery.bind(COLOURS[id]))}
+	for end: String in ["","_end"]: _made[id].merge({"body"+end: close["tram_body"+end], "glass"+end: close["tram_glass"+end], "skin"+end: close["tram_skin"+end].map(_livery.bind(COLOURS[id]))})
 	return _made[id]
 
 # The same mesh with every grey of it in a line's colour. What has a hue keeps it.
@@ -235,6 +249,10 @@ class Car extends Node3D:
 	var number := 0
 	var leaves: Array[Node3D] = []
 	var open := 0.
+	## Its three parts, the one toward -z first, and the folds at its two joints.
+	var _bits: Array[Node3D] = []
+	var _folds: Array[MultiMeshInstance3D] = []
+	const FOLDS := 9
 	## Its parts in full, and lighter.
 	var _full: Array[MeshInstance3D] = []
 	var _light: Array[MeshInstance3D] = []
@@ -244,7 +262,27 @@ class Car extends Node3D:
 		number = number_
 		name = "Tram%s%d"%[line.id.capitalize(),number]
 		var parts := TramView.body(campus,line.id)
-		for key: String in ["body","skin","glass"]: _put(campus,self,parts[key],key=="glass")
+		for i in 3:
+			var bit := Node3D.new()
+			add_child(bit)
+			_bits.append(bit)
+			var on := bit
+			if i==0:
+				# Either end is the same model, turned round.
+				on = Node3D.new()
+				on.rotation.y = PI
+				bit.add_child(on)
+			for key: String in ["body","skin","glass"]: _put(campus,on,parts[key+("" if i==1 else "_end")],key=="glass")
+		for i in 2:
+			var fold := MultiMeshInstance3D.new()
+			fold.multimesh = MultiMesh.new()
+			fold.multimesh.transform_format = MultiMesh.TRANSFORM_3D
+			fold.multimesh.instance_count = FOLDS
+			fold.material_override = campus.finishes.town
+			fold.set_meta("pair",parts.fold)
+			fold.custom_aabb = AABB(Vector3(-2.,0.,-Trams.JOINT-1.),Vector3(4.,3.4,2.*Trams.JOINT+2.))
+			add_child(fold)
+			_folds.append(fold)
 		for side: float in [-1.,1.]:
 			for door: float in TramView.DOORS:
 				for half: float in [-1.,1.]:
@@ -254,16 +292,32 @@ class Car extends Node3D:
 					leaf.set_meta("shut",Vector3(side*(Trams.BOX.x-.01),0.,door+half*TramView.DOOR*.5))
 					leaf.set_meta("way",Vector3(side*.05,0.,half*(TramView.DOOR-.04)))
 					leaf.set_meta("side",side)
-					add_child(leaf)
+					_bits[1 if absf(door)<Trams.JOINT else 1+int(signf(door))].add_child(leaf)
 					leaves.append(leaf)
 		# Over the glass at either end: where it goes, or of a loop, which it is.
 		for end: float in [-1.,1.]:
 			var plate := LaunchDress.sign_(line.name,48,.0024,Color(1.,.74,.36))
 			plate.transform = Transform3D(Basis(Vector3.UP,0. if end>0. else PI)*Basis(Vector3.RIGHT,-.52),Vector3(0.,2.51,end*13.72))
 			plate.visibility_range_end = 90.
-			add_child(plate)
+			_bits[1+int(end)].add_child(plate)
 			_boards.append(plate)
 		near(false)
+	## Bend it as the track does (Trams.Line.parts).
+	func bend(all: Array[Transform3D]) -> void:
+		transform = all[1]
+		var into := all[1].affine_inverse()
+		var own: Array[Transform3D] = []
+		for i in 3:
+			own.append(into*all[i])
+			_bits[i].transform = own[i]
+		for i in 2:
+			var way := -1. if i==0 else 1.
+			var from := own[1]*Vector3(0.,0.,way*(Trams.JOINT-Trams.HINGE))
+			var to := own[2*i]*Vector3(0.,0.,way*(Trams.JOINT+Trams.HINGE))
+			var turn := own[2*i].basis.get_rotation_quaternion()
+			for k in FOLDS:
+				var u := float(k)/(FOLDS-1)
+				_folds[i].multimesh.set_instance_transform(k,Transform3D(Basis(Quaternion.IDENTITY.slerp(turn,u)),from.lerp(to,u)))
 	## Say where it goes: the last stop on its way out (+1), or on its way back.
 	func tell(side: int) -> void:
 		var to: String = line.name if line.loop else line.stops[-1 if side>0 else 0][0]
@@ -281,6 +335,9 @@ class Car extends Node3D:
 	## Whether it is there in full.
 	func near(yes: bool) -> void:
 		for node in _full: node.visible = yes
+		for fold in _folds:
+			var mesh: Mesh = fold.get_meta("pair")[0 if yes else 1]
+			if fold.multimesh.mesh!=mesh: fold.multimesh.mesh = mesh
 		for node in _light:
 			if node.layers==Masonry.GLASS: node.visible = not yes
 			else: node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY if yes else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
@@ -300,7 +357,8 @@ func attend(dt: float, clock: float, eye: Vector3) -> void:
 		for k in line.count:
 			var key := [line.id,k]
 			var now := line.at(k,clock)
-			var at := line.pose(now.s,now.side)
+			var bent := line.parts(now.s,now.side)
+			var at := bent[1]
 			if at.origin.distance_to(eye)>SIGHT:
 				if _cars.has(key):
 					_cars[key].queue_free()
@@ -310,7 +368,7 @@ func attend(dt: float, clock: float, eye: Vector3) -> void:
 				_cars[key] = Car.new(campus,line,k)
 				add_child(_cars[key])
 			var car: Car = _cars[key]
-			car.transform = at
+			car.bend(bent)
 			car.tell(now.side)
 			var there := at.affine_inverse()*eye
 			car.near(Vector2(maxf(absf(there.x)-Trams.BOX.x,0.),maxf(absf(there.z)-Trams.BOX.y,0.)).length()<FULL)
@@ -322,16 +380,22 @@ func round_her(p: Vector3, frame: Transform3D, clock: float) -> Array[Array]:
 	var into := frame.affine_inverse()
 	for line in Trams.lines():
 		for k in line.count:
-			var at := line.tram(k,clock)
-			if at.origin.distance_squared_to(p)>900.: continue
-			var pose := into*at
-			out.append([Transform2D(Vector2(pose.basis.x.x,pose.basis.x.z),Vector2(pose.basis.z.x,pose.basis.z.z),Vector2(pose.origin.x,pose.origin.z)),Rect2(-Trams.BOX.x,-Trams.BOX.y,2.*Trams.BOX.x,2.*Trams.BOX.y)])
+			var now := line.at(k,clock)
+			if line.pose(now.s,now.side).origin.distance_squared_to(p)>900.: continue
+			var all := line.parts(now.s,now.side)
+			for i in 3:
+				var pose := into*all[i]
+				var from: float = [-Trams.BOX.y,-Trams.JOINT,Trams.JOINT][i]
+				out.append([Transform2D(Vector2(pose.basis.x.x,pose.basis.x.z),Vector2(pose.basis.z.x,pose.basis.z.z),Vector2(pose.origin.x,pose.origin.z)),Rect2(-Trams.BOX.x,from,2.*Trams.BOX.x,2.*Trams.JOINT if i==1 else Trams.BOX.y-Trams.JOINT)])
 	return out
 
 # INSIDE ONE
 
 ## The tram she rides, as a place to stand in, in its own metres.
 class Inside extends Precinct:
+	const BAYS := [-10.9,-5.4,0.,5.4,10.9]
+	const ROW := .82
+	const BY := .94
 	func _init(line: Trams.Line) -> void:
 		title = line.name
 		const W := Trams.BOX.x-.09
@@ -340,8 +404,25 @@ class Inside extends Precinct:
 		for side: float in [-1.,1.]:
 			block(Vector2(minf(side*W,side*(W+.1)),maxf(side*W,side*(W+.1))),Vector2(0.,3.),Vector2(-L,L),"")
 			block(Vector2(-W,W),Vector2(0.,3.),Vector2(minf(side*L,side*(L+.2)),maxf(side*L,side*(L+.2))),"")
-			for z: float in [-10.9,-5.4,0.,5.4,10.9]: block(Vector2(minf(side*W,side*(W-.9)),maxf(side*W,side*(W-.9))),Vector2(0.,1.2),Vector2(z-1.05,z+1.05),"",true,false)
+			for z: float in BAYS: block(Vector2(minf(side*W,side*(W-.9)),maxf(side*W,side*(W-.9))),Vector2(0.,1.2),Vector2(z-1.05,z+1.05),"",true,false)
 		block(Vector2(-W,W),Vector2(2.62,3.),Vector2(-L,L),"",false)
 		rooms.append(AABB(Vector3(-W,0.,-L),Vector3(2.*W,3.,2.*L)))
 		settle()
 	func height(_x: float, _z: float) -> float: return Trams.FLOOR
+
+	## The window seat she is beside, as Expedition's spots are, or {}: in each bay two pairs of seats to either side face one another
+	## (seats() in model_sources/campus/town_works.py). `way` is where she looks along the tram and across it.
+	static func seat(p: Vector3, way: Vector2) -> Dictionary:
+		var best := {}
+		var least := .95
+		for bay: float in BAYS:
+			for side: float in [-1.,1.]:
+				for row: float in [-ROW,ROW]:
+					if absf(bay)>10. and row*bay>0.: continue
+					var gap := Vector2(p.x+way.x*.35-side*.30,p.z+way.y*.35-bay-row).length()
+					if absf(p.z-bay)>1.35 or gap>=least: continue
+					least = gap
+					var face := -signf(row)
+					best = {"id": "sit", "say": "Sit down", "bench": Transform3D(Basis.IDENTITY,Vector3(side*BY,Trams.FLOOR,bay+row+face*.03)), "high": .44, "at": p, "yaw": 0. if face>0. else PI, "side": side}
+		return best
+

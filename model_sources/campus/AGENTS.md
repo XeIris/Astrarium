@@ -12,7 +12,7 @@ downloaded assets, and nothing taken from another game.
 
 Areas and their builders: `academy`, `launch` (with `launch_pads` and `launch_yard`), `works` (Manufacturing),
 `harbour` (Trade & Recreation), `research` (with the observatory), `room`, `station`, `train`, `scenery`, `motor`
-(the car and the minibus). Run `build.sh island` after moving an area, a road or the line in `Crescent`: it shapes
+(the car and the minibus), `street` (the towns' cars). Run `build.sh island` after moving an area, a road or the line in `Crescent`: it shapes
 the country's heights and woods to them, and works out which shores the swell reaches. A quarter of a town
 (`Towns.QUARTERS`) is levelled by its `ease`, so moving one asks for the same.
 
@@ -53,6 +53,22 @@ made from, how is it joined, what did a hand or a boot wear? Then model that, at
   as the seats against a car's wall. `Part.shift` pins a part to a place on its tile, such as a picture on a sheet.
 - List its id in the area's `PROPS`, which is also what loads it. A worker thread builds Launch and the pads and may
   load nothing, so every file must come through `Finishes.files()`.
+
+## The cars
+
+`motor_props.py` has the runabout and the minibus. `street_props.py` makes the towns' three cars out of the runabout: `having()`
+changes its numbers and leaves panels out, and a `Bend` moves its lines. Neither touches the space round the driver, from the
+dash to the post behind the front door, because the door, the hinge, the seat and the screens are shared. The van's box is a
+body of its own.
+
+A parked car is the same model again: `parked()` in `town_street.py` reads the built files, thins them and puts them in the
+town's materials. After a change to a car, build in this order, or a parked one jumps as she walks up to it:
+
+    model_sources/campus/build.sh props street
+    model_sources/campus/build.sh town street car_a car_b car_c
+
+Where its wheels and its box stand is said three times: `Motorcar.KINDS` (`axle`, `mid`, `aft`, `box`), `parked()` and
+`TownStreet.MODELS`. `campuscheck part=drive` walks up to one of each and finds it where it stood.
 
 ## A town's building
 

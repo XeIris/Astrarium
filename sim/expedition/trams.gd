@@ -9,9 +9,9 @@ extends RefCounted
 ## where it stops, which is the nearest of the track to the point given. A `loop` has one track and runs one way.
 const LINES := {
 	"city": {"name": "City loop", "top": 50., "loop": true,
-		"way": [-15.5507,-4.8526, -15.3932,-4.8132, -14.9512,-4.5882, -14.8240,-4.7257, -14.1501,-4.3822, -13.8073,-5.0549, -14.8149,-5.8236, -14.9124,-5.9629, -14.9709,-6.0378, -14.7718,-6.1824, -14.2097,-6.9853, -13.9883,-6.8306, -13.4263,-7.6335, -13.7215,-7.8399, -14.6047,-6.5781, -14.6785,-6.6297, -15.0078,-6.1595, -15.1478,-5.8115, -15.1025,-5.7721, -15.0446,-5.7032, -15.3841,-5.1941, -15.5244,-4.9065, -15.5507,-4.8526],
-		"wide": [28.,28.,28.,28.,28.,28.,28.,28.,28.,28.,28.,28.,28.,28.,28.,28.,28.,28.,28.,28.,28.],
-		"stops": [["Trade station",-15.5507,-4.8526], ["Old town",-15.0724,-4.6499], ["Downtown",-14.3566,-4.4875], ["Concert hall",-14.0829,-4.5141], ["Southbeach school",-14.6112,-6.4118], ["Southbeach square",-14.1286,-6.9286], ["The park",-13.4985,-7.5302], ["The beach",-14.1229,-7.2663]]},
+		"way": [-15.5069,-4.9425, -15.5507,-4.8526, -15.3932,-4.8132, -14.9512,-4.5882, -14.8240,-4.7257, -14.1501,-4.3822, -13.8073,-5.0549, -14.8149,-5.8236, -14.9124,-5.9629, -14.9709,-6.0378, -14.7718,-6.1824, -14.2097,-6.9853, -13.9883,-6.8306, -13.4263,-7.6335, -13.7215,-7.8399, -14.6047,-6.5781, -14.6785,-6.6297, -15.0078,-6.1595, -15.1478,-5.8115, -15.1025,-5.7721, -15.0446,-5.7032, -15.3841,-5.1941, -15.5069,-4.9425],
+		"wide": [19.,28.,28.,28.,28.,28.,28.,28.,28.,28.,28.,28.,28.,28.,28.,28.,28.,28.,28.,28.,28.],
+		"stops": [["Trade station",-15.5133,-4.8433], ["Old town",-15.0724,-4.6499], ["Downtown",-14.3566,-4.4875], ["Concert hall",-14.0829,-4.5141], ["Southbeach school",-14.6112,-6.4118], ["Southbeach square",-14.1286,-6.9286], ["The park",-13.4985,-7.5302], ["The beach",-14.1229,-7.2663]]},
 	"air": {"name": "Airport link", "top": 70., "loop": false,
 		"way": [-14.2064,-4.2448, -13.6411,-3.9567, -13.6211,-4.5341, -12.8750,-4.1537, -12.2399,-4.4430, -11.7435,-4.3954, -11.6781,-4.4960],
 		"wide": [28.,28.,28.,260.,28.],
@@ -31,12 +31,18 @@ const LINES := {
 }
 ## From the middle of the way to the middle of either track, and over how far a tram changes between them, m.
 const APART := 1.75
+## How much further apart they lie round a bend, where a tram's middle swings in and its joints swing out, m to each.
+const ROOM := .38
 const CROSS := 45.
-## Half the width and the length of a tram, m, how high its floor and its roof are, and how far apart its bogies.
+## Half the width and the length of a tram, m, how high its floor and its roof are, and how far apart its middle's bogies. It bends at a
+## joint JOINT from its middle toward either end, over HINGE to either side of that, and each end's own bogie is LEAD from the middle.
 const BOX := Vector2(1.25,14.2)
 const FLOOR := .36
 const TALL := 3.35
 const BOGIES := 9.4
+const JOINT := 6.95
+const HINGE := .23
+const LEAD := 11.35
 ## How hard it pulls away and leans into a bend, m/s², how long it stands at a stop, and how long, about, until the next one.
 const PULL := 1.
 const LEAN := 1.15
@@ -68,6 +74,7 @@ class Line:
 	var stops: Array[Array] = []
 	## Seconds from the first stop at each point, out and back, with its waits in it: [time, metres, +1 or -1].
 	var _when := PackedFloat64Array()
+	var _wider := PackedFloat64Array()
 	var _where := PackedFloat64Array()
 	var _way := PackedInt32Array()
 	## Seconds until a tram is where it was, and how many there are.
@@ -138,7 +145,19 @@ class Line:
 		var marks := PackedInt32Array()
 		for s in stops: marks.append(roundi(s[1]/step))
 		var fast := PackedFloat64Array()
-		for i in n: fast.append(minf(top,sqrt(LEAN/maxf(absf(way.bends[i]),1e-6))))
+		# From how the track itself bends, which way.bends has only as a train leans to it.
+		var bent := PackedFloat64Array()
+		for i in n:
+			var a := way.points[maxi(i-1,0)]
+			var b := way.points[mini(i+1,n-1)]
+			bent.append(0. if i==0 or i==n-1 else absf((way.points[i]-a).angle_to(b-way.points[i]))/step)
+		bent = Crescent.Way._smooth(bent,2)
+		for i in n:
+			var most := 0.
+			for k in range(-3,4): most = maxf(most,bent[clampi(i+k,0,n-1)])
+			_wider.append(ROOM*clampf(most*28.,0.,1.))
+		_wider = Crescent.Way._smooth(Crescent.Way._smooth(_wider,3),3)
+		for i in n: fast.append(minf(top,sqrt(LEAN/maxf(bent[i],1e-6))))
 		for i in marks: fast[i] = 0.
 		if not loop:
 			fast[0] = 0.
@@ -168,7 +187,7 @@ class Line:
 			period += step/maxf(.5*(fast[i]+fast[i+side]),1.)
 
 	func height(s: float) -> float:
-		var u := clampf(s/way.length,0.,1.)*(tall.size()-1)
+		var u := (fposmod(s/way.length,1.) if loop else clampf(s/way.length,0.,1.))*(tall.size()-1)
 		var i := mini(floori(u),tall.size()-2)
 		return lerpf(tall[i],tall[i+1],u-i)
 
@@ -225,14 +244,23 @@ class Line:
 	## How far to the right of the way a tram going `side` is.
 	func aside(s: float, side: int) -> float:
 		if loop: return 0.
-		return APART*side*smoothstep(0.,CROSS,minf(s-stops[0][1],stops[-1][1]-s))
+		# Not beside a platform, whose edge is straight.
+		var u: float = clampf(s/way.length,0.,1.)*(_wider.size()-1)
+		var i := mini(floori(u),_wider.size()-2)
+		return (APART+lerpf(_wider[i],_wider[i+1],u-i))*side*smoothstep(0.,CROSS,minf(s-stops[0][1],stops[-1][1]-s)-STAND.y)
+
+	# Along a curve through the way's points: straight from each to the next, a tram would turn by jerks.
+	func _spot(s: float) -> Vector2:
+		var n := way.points.size()-1
+		var u := fposmod(s/way.length,1.)*n if loop else clampf(s/way.length,0.,1.)*n
+		var i := mini(floori(u),n-1)
+		var p := func(k: int) -> Vector2: return way.points[posmod(k,n) if loop else clampi(k,0,n)]
+		return p.call(i).cubic_interpolate(p.call(i+1),p.call(i-1),p.call(i+2),u-i)
 
 	func point(s: float, off := 0.) -> Vector3:
-		var a := way.place(s-2.)
-		var b := way.place(s+2.)
-		var ahead := Vector2(b.x-a.x,b.z-a.z).normalized()
-		var p := way.place(s)
-		return Vector3(p.x-ahead.y*off,height(s),p.z+ahead.x*off)
+		var ahead := (_spot(s+1.)-_spot(s-1.)).normalized()
+		var p := _spot(s)
+		return Vector3(p.x-ahead.y*off,height(s),p.y+ahead.x*off)
 
 	## A tram's own metres when it is at `s` going `side`: -z the way the line runs out, the rails at 0. Its two bogies are on
 	## the track.
@@ -246,6 +274,32 @@ class Line:
 	func tram(k: int, clock: float) -> Transform3D:
 		var now := at(k,clock)
 		return pose(now.s,now.side)
+
+	## The same for each of its three parts, the one toward -z first, in a tram's metres as if it did not bend. An end hangs on the
+	## middle at its joint and has its own bogie on the track.
+	func parts(s: float, side: int) -> Array[Transform3D]:
+		var mid := pose(s,side)
+		var out: Array[Transform3D] = [mid,mid,mid]
+		for way_: float in [-1.,1.]:
+			var pin := mid*Vector3(0.,0.,way_*JOINT)
+			var on := s-way_*LEAD
+			var turn := Basis.looking_at(((pin-point(on,aside(on,side)))*way_).normalized())
+			out[1+int(way_)] = Transform3D(turn,pin-turn*Vector3(0.,0.,way_*JOINT))
+		return out
+
+	## Those of the floor she stands on, `z` along the tram: over a joint one part's turn to the other's.
+	func aboard(k: int, clock: float, z: float) -> Transform3D:
+		var now := at(k,clock)
+		var all := parts(now.s,now.side)
+		return hinged(all,z)
+
+	static func hinged(all: Array[Transform3D], z: float) -> Transform3D:
+		var way_ := signf(z)
+		var over := smoothstep(-HINGE-.1,HINGE+.1,absf(z)-JOINT)
+		if over<=0.: return all[1]
+		var pin := all[1]*Vector3(0.,0.,way_*JOINT)
+		var turn := Basis(all[1].basis.get_rotation_quaternion().slerp(all[1+int(way_)].basis.get_rotation_quaternion(),over))
+		return Transform3D(turn,pin-turn*Vector3(0.,0.,way_*JOINT))
 
 static func line(id: String) -> Line:
 	if not _held.has(id): _held[id] = Line.new(id,LINES[id])

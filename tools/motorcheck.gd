@@ -1,11 +1,22 @@
 extends SceneTree
 
-# How the campus's car and minibus drive (sim/expedition/motorcar.gd), on ground made for it.
+# How the island's cars and minibus drive (sim/expedition/motorcar.gd), on ground made for it.
 #   Godot --headless --path . -s res://tools/motorcheck.gd
 
 const DT := 1.0/120.0
 const DRY := {"grip": 1.0, "drag": 0.012}
 const WET := {"grip": 0.68, "drag": 0.014}
+
+# What each should do: s to 50 km/h, m to stop from there, how wide it turns, m, how much longer it takes to stop in the wet,
+# and how fast it climbs one in eight, m/s.
+const SHOULD := {
+	"motor": {"away": Vector2(3.5, 6.5), "stop": Vector2(9.0, 14.5), "circle": Vector2(6.0, 11.0), "wet": 1.2, "climb": 12.0},
+	"coach": {"away": Vector2(7.0, 14.0), "stop": Vector2(11.0, 19.0), "circle": Vector2(6.0, 15.0), "wet": 1.05, "climb": 7.0},
+	"hatch": {"away": Vector2(2.8, 4.6), "stop": Vector2(8.5, 12.5), "circle": Vector2(6.0, 11.5), "wet": 1.2, "climb": 14.0},
+	"city": {"away": Vector2(4.5, 9.0), "stop": Vector2(10.0, 15.5), "circle": Vector2(3.5, 7.0), "wet": 1.15, "climb": 9.0},
+	"van": {"away": Vector2(5.5, 9.0), "stop": Vector2(11.0, 17.0), "circle": Vector2(6.0, 12.0), "wet": 1.1, "climb": 8.0},
+}
+var found := {}
 
 var checks := 0
 var failures := 0
@@ -31,12 +42,14 @@ func go(c: Motorcar, seconds: float, ground := level, soil := DRY, walls := open
 
 func _init() -> void:
 	for kind: String in Motorcar.KINDS: drives(kind)
+	apart()
 	print("MOTORCHECK DONE checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)
 
 func drives(kind: String) -> void:
 	var spec: Dictionary = Motorcar.KINDS[kind]
-	var small := kind == "motor"
+	var should: Dictionary = SHOULD[kind]
+	found[kind] = {}
 	var name_: String = spec.name
 	var c := car(kind)
 	go(c, 5.0)
@@ -47,7 +60,8 @@ func drives(kind: String) -> void:
 	while c.pace() < 50.0/3.6 and t < 60.0:
 		go(c, DT)
 		t += DT
-	check("it reaches 50 km/h as one should", t > (3.5 if small else 7.0) and t < (6.5 if small else 14.0), "%.1f s" % t)
+	check("it reaches 50 km/h as one should", t > should.away.x and t < should.away.y, "%.1f s" % t)
+	found[kind].away = t
 	check("its nose lifts as it does", c.pitch > 0.002 and c.pitch < 0.06, "%.1f deg" % rad_to_deg(c.pitch))
 	go(c, 60.0)
 	check("and has a top speed", absf(c.pace()-spec.top) < spec.top*0.12, "%.0f km/h" % (c.pace()*3.6))
@@ -63,7 +77,8 @@ func drives(kind: String) -> void:
 		dip[0] = minf(dip[0], fast.pitch)
 		t += DT
 	var ran := absf(fast.at.z-from)
-	check("it stops from 50 km/h within a few lengths", ran > (9.0 if small else 11.0) and ran < (14.5 if small else 19.0), "%.1f m" % ran)
+	check("it stops from 50 km/h within a few lengths", ran > should.stop.x and ran < should.stop.y, "%.1f m" % ran)
+	found[kind].stop = ran
 	check("its nose dips as it does", dip[0] < -0.004 and dip[0] > -0.08, "%.1f deg" % rad_to_deg(dip[0]))
 	go(fast, 2.0)
 	check("then the same key backs it up", fast.reversing and fast.pace() < -0.8 and fast.pace() > -6.5, "%.1f m/s" % fast.pace())
@@ -75,6 +90,7 @@ func drives(kind: String) -> void:
 	go(bend, 4.0)
 	check("the left key turns it left", bend.turning > 0.1 and bend.steer > 0.0)
 	check("and it leans out of the bend", bend.roll < -0.005 and bend.roll > -0.12, "%.1f deg" % rad_to_deg(bend.roll))
+	found[kind].lean = -bend.roll
 	var lat := bend.turning*bend.velocity.length()
 	check("with a pull one can sit through", lat > 2.0 and lat < 10.0, "%.1f m/s2" % lat)
 	var tight := car(kind)
@@ -88,7 +104,8 @@ func drives(kind: String) -> void:
 		span[0] = minf(span[0], tight.at.x)
 		span[1] = maxf(span[1], tight.at.x))
 	var circle: float = span[1]-span[0]
-	check("it turns in the width of a street", circle > 5.0 and circle < (11.0 if small else 15.0), "%.1f m" % circle)
+	check("it turns in the width of a street", circle > should.circle.x and circle < should.circle.y, "%.1f m" % circle)
+	found[kind].circle = circle
 	# Flat out with the wheel hard over at speed: it holds the road or slides, but it neither spins like a top nor rolls.
 	for row: Array in [["dry", DRY], ["wet", WET]]:
 		var wild := car(kind)
@@ -111,7 +128,7 @@ func drives(kind: String) -> void:
 			go(b, DT, level, soil)
 			t += DT
 		stops.append(-b.at.z)
-	check("it needs longer to stop in the wet", stops[1] > stops[0]*(1.2 if small else 1.05), "%.1f m, then %.1f m" % stops)
+	check("it needs longer to stop in the wet", stops[1] > stops[0]*should.wet, "%.1f m, then %.1f m" % stops)
 	var slide := car(kind)
 	slide.velocity = Vector3(0, 0, -13.0)
 	slide.left = 0.8
@@ -130,7 +147,7 @@ func drives(kind: String) -> void:
 	check("and does not roll away", Vector2(up.at.x, up.at.z).length() < 0.15, "%.2f m" % Vector2(up.at.x, up.at.z).length())
 	up.ahead = 1.0
 	go(up, 12.0, hill)
-	check("it climbs one in eight", up.pace() > (12.0 if small else 7.0), "%.0f km/h" % (up.pace()*3.6))
+	check("it climbs one in eight", up.pace() > should.climb, "%.0f km/h" % (up.pace()*3.6))
 	check("with its wheels on it", absf(up.at.y-hill.call(up.at)) < 0.09, "%.3f m" % (up.at.y-hill.call(up.at)))
 	# Over a kerb, and off a drop.
 	var kerb := func(p: Vector3) -> float: return 0.12 if p.z < -10.0 else 0.0
@@ -153,7 +170,7 @@ func drives(kind: String) -> void:
 	var hit := car(kind)
 	hit.velocity = Vector3(0, 0, -12.0)
 	go(hit, 3.0, level, DRY, wall)
-	check("a wall stops it", hit.at.z-spec.box.y > -20.3 and hit.velocity.length() < 1.5 and hit.blow > 8.0, "nose at %.2f m, blow %.0f m/s" % [hit.at.z-spec.box.y, hit.blow])
+	check("a wall stops it", hit.at.z+spec.aft-spec.box.y > -20.3 and hit.velocity.length() < 1.5 and hit.blow > 8.0, "nose at %.2f m, blow %.0f m/s" % [hit.at.z+spec.aft-spec.box.y, hit.blow])
 	var side := func(p: Vector3, r: float, _y: float, _h: float) -> Vector2: return Vector2(minf(0.0, 3.0-p.x-r), 0)
 	var graze := car(kind)
 	graze.yaw = -0.3
@@ -162,6 +179,40 @@ func drives(kind: String) -> void:
 	go(graze, 3.0, level, DRY, side, func(): into[0] = maxf(into[0], graze.at.x+spec.box.x-3.0))
 	check("along one it slides on", graze.velocity.length() > 2.0 and into[0] < 0.12 and absf(graze.yaw) < 0.4, "%.1f m/s, %.2f m in" % [graze.velocity.length(), into[0]])
 	for v in [c.at, wild_at(kind)]: check("nothing about it is not a number", v.is_finite())
+
+# How far from the line of its own front wheels a car runs in a steady bend at `v` m/s with the wheel held at `a`: over 1 it pushes wide.
+func wide(kind: String, v: float, a: float) -> float:
+	var c := car(kind)
+	c.velocity = Vector3(0, 0, -v)
+	var turned := [0.0, 0.0]
+	for i in roundi(5.0/DT):
+		c.steer = a
+		c.left = a/maxf(c.spec.lock, 0.1)
+		c.ahead = clampf((v-c.pace())*0.8, 0.0, 1.0)
+		c.step(DT, level, func(_p): return DRY, open)
+		c.steer = a
+		if i*DT > 3.5:
+			turned[0] += c.turning*DT
+			turned[1] += c.velocity.length()*DT
+	return a/(2.0*c.spec.axle)/(turned[0]/turned[1])
+
+# Each is a car of its own, and not the same one in other clothes.
+func apart() -> void:
+	var by := func(what: String) -> Array:
+		var kinds := found.keys()
+		kinds.sort_custom(func(a, b): return found[a][what] < found[b][what])
+		return kinds
+	var row := func(what: String, form: String) -> String: return ", ".join(by.call(what).map(func(k): return ("%s "+form) % [Motorcar.KINDS[k].name, found[k][what]]))
+	check("the hatchback is away first and the minibus last", by.call("away")[0] == "hatch" and by.call("away")[-1] == "coach", row.call("away", "%.1f s"))
+	check("and it stops shortest", by.call("stop")[0] == "hatch", row.call("stop", "%.1f m"))
+	check("the town car turns tightest by far", by.call("circle")[0] == "city" and found.city.circle < 0.75*found.motor.circle, row.call("circle", "%.1f m"))
+	check("the van leans more than any car, the hatchback least", by.call("lean")[0] == "hatch" and found.van.lean > 1.5*found.motor.lean, row.call("lean", "%.3f"))
+	var pushes := {}
+	for kind: String in ["motor", "hatch", "city", "van"]: pushes[kind] = wide(kind, 9.0, 0.16)
+	check("the van runs widest of its wheels", pushes.van == pushes.values().max() and pushes.van > 1.1, str(pushes))
+	var tops := {}
+	for kind: String in Motorcar.KINDS: tops[kind] = Motorcar.KINDS[kind].top
+	check("the hatchback is the fastest and the town car the slowest", tops.hatch == tops.values().max() and tops.city == tops.values().min(), str(tops))
 
 # Hours of a monkey at the wheel, on rough ground and through walls that come and go.
 func wild_at(kind: String) -> Vector3:

@@ -1,9 +1,10 @@
 class_name Motorpool
 extends Node3D
 
-# The campus's cars and minibuses: which stand where, the one she drives, what stops them, and how each is drawn. All of
-# it is in the terrace's metres. A car belongs to the bay it was found in (Precinct.bays) and is known by that, so a
-# save keeps only those that have been moved.
+# The island's cars and minibuses: which stand where, the one she drives, what stops them, and how each is drawn. All of
+# it is in the terrace's metres. A car belongs to the bay it was found in (Precinct.bays) or to its place in a town's
+# street (Towns.parked) and is known by that, so a save keeps only those that have been moved. The town draws its own
+# while she is far from them. One she comes up to on foot is taken over from it, and given back if she leaves it alone.
 
 const Driver := preload("res://sim/expedition/driver.gd")
 ## Past this a car is not drawn, and within CLOSE one can see into it, m.
@@ -11,6 +12,11 @@ const SIGHT := 420.
 const CLOSE := 24.
 ## How near its door she has to be.
 const REACH := 1.7
+## How near a town's car is taken over, and how far off it is given back, m.
+const NEAR := 12.
+const GONE := 18.
+## The most that a save keeps.
+const MOST := 64
 const TREES := 20.
 
 var campus: Campus
@@ -22,6 +28,8 @@ var _rigs := {}
 var _moved := {}
 var _trunks := {}
 var _stocked := {}
+# Those that are taken over from the towns.
+var _lent := {}
 var _head := SpotLight3D.new()
 
 func _init(for_: Campus) -> void:
@@ -35,6 +43,8 @@ func _init(for_: Campus) -> void:
 	_head.light_specular = .4
 	_head.visible = false
 	add_child(_head)
+	# What another campus had taken over stands in its street again.
+	for id: String in Towns.held().missing.keys(): Towns.held().miss(id,false)
 
 ## Put a car in each bay of a place that has one, but for those that stand elsewhere.
 func stock(id: String, on: Precinct) -> void:
@@ -50,6 +60,46 @@ func stock(id: String, on: Precinct) -> void:
 		var car := Motorcar.new(key,"coach" if bay.id=="bus" else "motor",frame*(bay.at as Vector3),wrapf(turn+bay.yaw,-PI,PI))
 		car.settle(campus.ground_at)
 		cars[key] = car
+
+# Put back the one car of a bay.
+func _stock(key: String) -> void:
+	var id := key.get_slice(":",0)
+	_stocked.erase(id)
+	if campus.has(id) or id=="terrace": stock(id,campus.ground if id=="terrace" else campus.parks[id])
+
+## Take over what is parked in a town's street near her, one a frame, and give back what she has left behind.
+func lend(her: Vector3) -> void:
+	if not campus.has(Campus.CARS): return
+	var towns := Towns.held()
+	for id: String in _lent:
+		if _moved.has(id) or cars[id]==driven or cars[id].at.distance_squared_to(her)<GONE*GONE: continue
+		_lent.erase(id)
+		_drop(id)
+		towns.miss(id,false)
+		return
+	for row: Array in towns.parked(Vector2(her.x,her.z),NEAR):
+		if cars.has(row[0]): continue
+		_borrow(row)
+		return
+
+## Whether a map shows it: the campus's own, and of the towns' only what she has moved.
+func kept(car: Motorcar) -> bool:
+	return not _lent.has(car.id) or _moved.has(car.id)
+
+func _borrow(row: Array) -> void:
+	var car := Motorcar.new(row[0],row[1],Vector3.ZERO,(row[2] as Transform3D).basis.get_euler().y)
+	car.at = (row[2] as Transform3D).origin-Basis(Vector3.UP,car.yaw).z*car.spec.aft
+	car.settle(campus.ground_at)
+	cars[car.id] = car
+	_lent[car.id] = true
+	Towns.held().miss(car.id,true)
+
+func _drop(id: String) -> void:
+	cars.erase(id)
+	doors.erase(id)
+	if _rigs.has(id):
+		_rigs[id].queue_free()
+		_rigs.erase(id)
 
 ## What stands in the way of a wheel out there: `at` in the metres of `frame`, each a trunk's x, z and radius.
 func root(at: PackedVector3Array, frame: Transform3D) -> void:
@@ -111,7 +161,7 @@ func walls(p: Vector3, r: float, foot: float, high: float) -> Vector2:
 static func _apart(other: Motorcar, p: Vector3, r: float) -> Vector2:
 	var box: Vector3 = other.spec.box
 	var turn := Basis(Vector3.UP,other.yaw)
-	var q := turn.inverse()*(p-other.at)
+	var q := turn.inverse()*(p-other.middle())
 	var at := Vector2(q.x,q.z)
 	var out := Precinct._push(at,Rect2(-box.x,-box.y,2.*box.x,2.*box.y),r)-at
 	var home := turn*Vector3(out.x,0.,out.y)
@@ -132,7 +182,17 @@ func tick(dt: float) -> void:
 func take(id: String) -> void:
 	driven = cars[id]
 	driven.hand = false
+	if not _moved.has(id) and _moved.size()>=MOST: _forget()
 	_moved[id] = true
+
+# The one furthest from her that she has moved goes back to where it was found.
+func _forget() -> void:
+	var far := ""
+	for id: String in _moved: if far=="" or cars[id].at.distance_squared_to(driven.at)>cars[far].at.distance_squared_to(driven.at): far = id
+	_moved.erase(far)
+	_drop(far)
+	if _lent.erase(far): Towns.held().miss(far,false)
+	else: _stock(far)
 
 func leave() -> void:
 	if driven==null: return
@@ -146,12 +206,12 @@ func leave() -> void:
 
 ## Which side the door she uses is on: the driver's own in a car, the passengers' in a minibus. +1 is the right.
 static func side(car: Motorcar) -> float:
-	return -1. if car.kind=="motor" else 1.
+	return 1. if car.kind=="coach" else -1.
 
 ## Where she stands to get in, or on the `other` side of it.
 static func door(car: Motorcar, other := false) -> Vector3:
 	var box: Vector3 = car.spec.box
-	return car.at+Basis(Vector3.UP,car.yaw)*Vector3(side(car)*(-1. if other else 1.)*(box.x+.42),0.,-.30 if car.kind=="motor" else -.10)
+	return car.at+Basis(Vector3.UP,car.yaw)*Vector3(side(car)*(-1. if other else 1.)*(box.x+.42),0.,-.10 if car.kind=="coach" else -.30-car.spec.mid)
 
 ## The car whose door she is at, or null. `p` is hers.
 func beside(p: Vector3) -> Motorcar:
@@ -173,7 +233,7 @@ func round_her(p: Vector3, frame: Transform3D) -> Array[Array]:
 	for car: Motorcar in cars.values():
 		if car==driven or car.at.distance_squared_to(p)>150.: continue
 		var box: Vector3 = car.spec.box
-		var pose := into*Transform3D(Basis(Vector3.UP,car.yaw),car.at)
+		var pose := into*Transform3D(Basis(Vector3.UP,car.yaw),car.middle())
 		if absf(pose.origin.y-(into*p).y)>2.: continue
 		out.append([Transform2D(Vector2(pose.basis.x.x,pose.basis.x.z),Vector2(pose.basis.z.x,pose.basis.z.z),Vector2(pose.origin.x,pose.origin.z)),Rect2(-box.x,-box.y,2.*box.x,2.*box.y)])
 	return out
@@ -197,12 +257,12 @@ func attend(dt: float, eye: Vector3) -> void:
 		var rig: MotorRig = _rigs[car.id]
 		var held: float = doors.get(car.id,0.)
 		if held>0.: doors[car.id] = held-dt
-		rig.door = move_toward(rig.door,1. if held>0. else 0.,dt*(2.2 if car.kind=="motor" else .75))
+		rig.door = move_toward(rig.door,1. if held>0. else 0.,dt*(.75 if car.kind=="coach" else 2.2))
 		rig.show_(car,far<CLOSE or car==driven,car==driven,dt)
 	var dark := campus.skies.lamps()
 	_head.visible = driven!=null and dark>.05
 	if _head.visible:
-		_head.transform = driven.pose()*Transform3D(Basis(Vector3.RIGHT,-.045),Vector3(0.,.72 if driven.kind=="motor" else .80,-driven.spec.box.y-.02))
+		_head.transform = driven.pose()*Transform3D(Basis(Vector3.RIGHT,-.045),Vector3(0.,.80 if driven.kind=="coach" else .72,driven.spec.mid+driven.spec.aft-driven.spec.box.y-.02))
 		_head.light_energy = 60.*dark
 
 func rig(id: String) -> MotorRig:
@@ -222,6 +282,9 @@ func restore(from: Dictionary) -> void:
 		car.settle(campus.ground_at)
 		cars[row.id] = car
 		_moved[row.id] = true
+		if town(row.id):
+			_lent[row.id] = true
+			Towns.held().miss(row.id,true)
 	if from.driving!="":
 		take(from.driving)
 		for row: Dictionary in from.moved:
@@ -232,6 +295,10 @@ func clear() -> void:
 	driven = null
 	doors.clear()
 	for id: String in _moved: cars.erase(id)
+	for id: String in _lent:
+		cars.erase(id)
+		Towns.held().miss(id,false)
+	_lent.clear()
 	_moved.clear()
 	_stocked.clear()
 	for id: String in _rigs: _rigs[id].queue_free()
@@ -240,14 +307,22 @@ func clear() -> void:
 		if campus.has(id): stock(id,campus.parks[id])
 	stock("terrace",campus.ground)
 
+## Whether a car's id is that of one parked in a town, which Towns.parked made.
+static func town(id: String) -> bool:
+	return id.count(":")==3
+
+static func _known(id: String) -> bool:
+	var bits := id.split(":")
+	for i in range(1,bits.size()): if not bits[i].is_valid_int(): return false
+	return Crescent.STOPS.has(bits[0]) if bits.size()==2 else bits.size()==4 and Towns.QUARTERS.has(bits[0])
+
 static func error(from: Variant) -> String:
 	const BAD := "the cars are malformed."
-	if not from is Dictionary or from.size()!=2 or not from.get("driving") is String or not from.get("moved") is Array or from.moved.size()>64: return BAD
+	if not from is Dictionary or from.size()!=2 or not from.get("driving") is String or not from.get("moved") is Array or from.moved.size()>MOST: return BAD
 	var ids := []
 	for row: Variant in from.moved:
 		if not row is Dictionary or row.size()!=5 or not row.get("id") is String or not Motorcar.KINDS.has(row.get("kind","")): return BAD
-		var stop: String = row.id.get_slice(":",0)
-		if not Crescent.STOPS.has(stop) or not row.id.get_slice(":",1).is_valid_int() or row.id.count(":")!=1 or row.id in ids: return BAD
+		if not _known(row.id) or row.id in ids: return BAD
 		ids.append(row.id)
 		if not row.get("at") is Array or row.at.size()!=3 or not row.at.all(Expedition._number) or not Expedition._number(row.get("yaw")) or not Expedition._number(row.get("pace")): return BAD
 		if absf(row.pace)>60. or not Wayside.dry(Vector3(row.at[0],0.,row.at[2])): return "a car stands in the sea."

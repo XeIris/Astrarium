@@ -613,66 +613,6 @@ DARKER, RUBBER, CHROME = "enamel#1b1d1f", "felt#2b2c2e", "steel#d5dadd"
 # One flat pane a hundred metres off can throw the whole sun back, so a light model's are matt.
 FAR_GLASS = "render#4d5c64"
 
-class Shell:
-    """A car's skin, worked out from the lines of its side and its plan: x forward, z out to its left and right alike. A point of it is told
-    by how far along the car it is and by its row: 0 the sill, 2 to 3 the crease, 5 the foot of the windows, 6 the edge of the roof, 8 its middle."""
-    def __init__(self, long, wide, top, belt, axles, wheel, sill=.20, lean=.17, nose=.62, pinch=.20):
-        self.long, self.wide, self.axles, self.wheel, self.sill, self.lean, self.nose, self.pinch = long, wide, axles, wheel, sill, lean, nose, pinch
-        self.top_, self.belt_ = top, belt; self.tall = max(y for _, y in top)-.93
-    def line(self, pts, x, soft=.07):
-        def one(q):
-            if q <= pts[0][0]: return pts[0][1]
-            for (a, b), (c, d) in zip(pts, pts[1:]):
-                if q <= c: return b+(d-b)*(q-a)/(c-a)
-            return pts[-1][1]
-        return sum(one(x+soft*k/2) for k in range(-2, 3))/5
-    def low(self, x):
-        r = self.wheel+.055; y = self.sill+.05*max(0, abs(x)/(self.long/2)-.75)*4*.5
-        for a in self.axles:
-            if abs(x-a) < r: y = max(y, self.wheel+math.sqrt(r*r-(x-a)**2))
-        return y
-    def rows(self, x):
-        t = max(0., (abs(x)-(self.long/2-self.nose))/self.nose); w = self.wide/2*(1-self.pinch*t**2.6); y0, yb, yt = self.low(x), self.line(self.belt_, x), self.line(self.top_, x)
-        yb = min(yb, yt-.012); y0 = min(y0, yb-.06); h = yt-yb; s = min(1., max(0., (h-.05)/self.tall)); d = yb-y0; r = w-.055-(self.lean-.055)*s-(1-s)*.13
-        return [(y0, w-.035), (y0+d*.28, w-.006), (y0+d*.60, w), (y0+d*.65, w-.014), (yb-.022, w-.030), (yb, w-.052), (yb+h*(.86+.07*s), r), (yb+h*.985, r*.66), (yt, 0.)]
-    def at(self, x, v):
-        rows = self.rows(x); k = min(int(v), 7); (a, b), (c, d) = rows[k], rows[k+1]; f = v-k; return Vector((x, a+(c-a)*f, b+(d-b)*f))
-    def out(self, x, v, off):
-        """The same point `off` metres over the skin."""
-        e = .02; u = self.at(min(x+e, self.long/2), v)-self.at(max(x-e, -self.long/2), v); w = self.at(x, min(v+.12, 8.))-self.at(x, max(v-.12, 0.)); n = u.cross(w)
-        return self.at(x, v)+(n.normalized() if n.length > 1e-9 else Y)*off
-    def stations(self, step, arch_):
-        L = self.long/2; xs = {round(-L+2*L*i/round(2*L/step), 3) for i in range(round(2*L/step)+1)}|{x for x, _ in self.top_ if abs(x) < L}; r = self.wheel+.055
-        xs = {x for x in xs if all(abs(abs(x-a)-r) > .05 and abs(x-a) > r or abs(x) > L-.001 for a in self.axles)}
-        for a in self.axles: xs |= {round(a+r*math.cos(math.pi*i/arch_)*(1. if i else 1.0001), 3) for i in range(arch_+1)}
-        out = []
-        for x in sorted(xs):
-            if abs(x) <= L and (not out or x-out[-1] > .012): out.append(x)
-        return out
-    def loft(self, mat, xs, rows=range(9)):
-        rows = list(rows); faces = []; pts = {(x, k): self.rows(x)[k] for x in xs for k in rows}
-        for a, b in zip(xs, xs[1:]):
-            for k, m in zip(rows, rows[1:]):
-                f = [(a, *pts[a, k]), (b, *pts[b, k]), (b, *pts[b, m]), (a, *pts[a, m])]; faces += [f, [(x, y, -z) for x, y, z in reversed(f)]]
-        # The ends are drawn in a little and closed.
-        for x, s in ((xs[0], -1), (xs[-1], 1)):
-            ring_ = [(y, z) for y, z in (pts[x, k] for k in rows)]; ring_ += [(y, -z) for y, z in reversed(ring_[:-1])]; mid = sum(y for y, _ in ring_)/len(ring_)
-            inner = [(x+s*.045, mid+(y-mid)*.90, z*.94) for y, z in ring_]; outer = [(x, y, z) for y, z in ring_]; n = len(ring_)
-            band_ = [[outer[i], inner[i], inner[(i+1) % n], outer[(i+1) % n]] for i in range(n)]; faces += [f if s > 0 else f[::-1] for f in band_]+[inner[::-1] if s > 0 else inner]
-        p = _part(faces, mat, X, 34.); bmesh.ops.recalc_face_normals(p.bm, faces=p.bm.faces); return p
-    def patch(self, bottom, top, v0, v1, mat, off=.012, nx=4, nv=2, sides=(1, -1), at=None):
-        """A piece of the skin, from `bottom` (x0, x1) on row v0 to `top` on row v1, laid `off` over it. `at` are the shares of its length
-        where it bends, if they are not even."""
-        at = at or [i/nx for i in range(nx+1)]; nx = len(at)-1
-        out = []
-        for s in sides:
-            g = []
-            for j in range(nv+1):
-                t = j/nv; a, b = [bottom[k]+(top[k]-bottom[k])*t for k in (0, 1)]; g.append([self.out(a+(b-a)*at[i], v0+(v1-v0)*t, off) for i in range(nx+1)])
-            f = [[tuple(q) for q in (g[j][i], g[j][i+1], g[j+1][i+1], g[j+1][i])] for j in range(nv) for i in range(nx)]
-            out += f if s > 0 else [[(x, y, -z) for x, y, z in reversed(q)] for q in f]
-        return _part(out, mat, X, 60.)
-
 def wheel(x, z, r, side, spokes=5, wide=.19, cover=False):
     """A road wheel; `side` is the way its face looks."""
     prof = [(r*.62, -wide/2), (r*.93, -wide/2), (r, -wide/2+.025), (r, wide/2-.025), (r*.93, wide/2), (r*.66, wide/2), (r*.62, wide/2-.02)]
@@ -687,76 +627,84 @@ def wheel(x, z, r, side, spokes=5, wide=.19, cover=False):
     for p in out: p.turn(90*side, X).move(x, r, z)
     return out
 
-def plate_(x, y, s, w=.46, h=.10):
-    """A number plate, with something on it that reads as a number from where anybody stands."""
-    p = [box((.012, h, w), (x, y, 0), "enamel#e4e0d2", bevel=.003, segments=1)]; k = -w*.36
-    for wide in (.030, .030, .030, 0, .030, .030, .030): p += [box((.004, h*.55, .012), (x+s*.007, y, k), DARKER, bevel=0), box((.004, .010, wide), (x+s*.007, y+h*(.22 if len(p) % 3 else -.2), k+.012), DARKER, bevel=0)] if wide else []; k += .052
-    return fine(p[1:])+[p[0]]
+PROPS_ = pathlib.Path(__file__).resolve().parents[2]/"assets/campus/props"
+# What of a car she drives is what in the street, and how much of its mesh is left there: near by, and further off.
+WORN = {"motor_paint": ("enamel:accent", .44, .085), "motor_trim": (DARKER, .22, .05), "motor_glass": ("glass", 1., .14), "motor_plate": ("enamel#e4e0d2", 1., 0), "motor_coach": ("enamel#d8d4c8", .5, 0), "motor_head": (CHROME, .30, .06),
+    "motor_tail": ("enamel#9c1a15", .7, .3), "motor_blink_l": ("enamel#b8702a", .7, 0), "motor_blink_r": ("enamel#b8702a", .7, 0), "motor_tyre": (RUBBER, .34, 0), "motor_rim": ("steel#969b9d", .26, 0), "wheel_trim": (DARKER, .30, 0)}
 
-def car(o, windows, screen, back, seams=(), handles=(), lamps=((.33, 3.2, 4.8), (.20, 3.2, 4.85)), roof=None, mirror=None, paint="enamel:accent", bumper=1.05, grille=(.92, .17, .34), extra=()):
-    """`windows` are (bottom, top) along the side, `screen` and `back` the same across the middle."""
-    L, W = o.long/2, o.wide/2; full, few = o.stations(.17, 9), o.stations(.42, 4)
-    body = with_mid(o.loft(paint, full), o.loft(paint, few, (0, 2, 5, 6, 8))); out = [body]
-    for bottom, top in windows:
-        (a, b), (c, d) = bottom, top; e = .028
-        out += fine(o.patch((a-e, b+e), (c-e, d+e), 5.02, 6.0, DARKER, .005, 5, 2))+[with_mid(o.patch(bottom, top, 5.08, 5.93, "glass", .010, 5, 2), o.patch(bottom, top, 5.08, 5.93, FAR_GLASS, .014, 2, 1))]
-    for bottom, top in (screen, back):
-        if not bottom: continue
-        s = 1 if bottom[1] > 0 else -1; e = .03
-        out += fine(o.patch((bottom[0]-e, bottom[1]+e), (top[0]-e, top[1]+e), 6.03, 8., DARKER, .005, 4, 4))+[with_mid(o.patch(bottom, top, 6.14, 8., "glass", .010, 4, 4), o.patch(bottom, top, 6.14, 8., FAR_GLASS, .014, 2, 1))]
-    if roof:
-        bends = lambda xs: [0.]+[(x-roof[0])/(roof[1]-roof[0]) for x in xs if roof[0]+.02 < x < roof[1]-.02]+[1.]
-        out += [with_mid(o.patch(roof, roof, 6., 8., "enamel#e4dfd2", .008, 0, 2, at=bends(full)), o.patch(roof, roof, 6., 8., "enamel#e4dfd2", .020, 0, 1, at=bends(few)))]
-    out += fine([o.patch((x-.004, x+.004), (x2-.004, x2+.004), v0, v1, "felt#0c0d0e", .0035, 1, 8) for x, x2, v0, v1 in seams])
-    # Lamps, bumpers and what is between them.
-    f, r = lamps; out += [with_mid(o.patch((L-f[0], L-.004), (L-f[0]*.8, L-.004), f[1], f[2], CHROME, .008, 4, 2), o.patch((L-f[0], L-.004), (L-f[0]*.8, L-.004), f[1], f[2], CHROME, .012, 1, 1)), with_mid(o.patch((-L+.004, -L+r[0]), (-L+.004, -L+r[0]), r[1], r[2], "enamel#9c1a15", .008, 3, 2), o.patch((-L+.004, -L+r[0]), (-L+.004, -L+r[0]), r[1], r[2], "enamel#9c1a15", .012, 1, 1))]
-    yb = o.rows(L)[0][0]
-    for s in (-1, 1): out += [box((.035, .15, 2*W*.72), (s*(L+.048), yb+.10, 0), "enamel#2c2f32", bevel=.012, segments=1)]
-    out += [box((.03, grille[1], grille[0]), (L+.040, grille[2]+grille[1]/2, 0), DARKER, bevel=.010, segments=1)]+fine([box((.012, .012, grille[0]-.06), (L+.056, grille[2]+grille[1]*k/4, 0), "steel#6d7376", bevel=0) for k in (1, 2, 3)])
-    out += plate_(L+.066, yb+.13, 1)+plate_(-L-.060, max(yb+.30, .52), -1)
-    out += fine(o.patch((o.axles[0]+o.wheel+.09, o.axles[1]-o.wheel-.09), (o.axles[0]+o.wheel+.09, o.axles[1]-o.wheel-.09), .02, .75, "enamel#2c2f32", .006, 6, 1))
-    # Lids of the front lamps, handles, mirrors, wipers and an aerial.
-    for x in handles:
-        for s in (-1, 1): p = o.out(x, 4.0, .018); out += fine(box((.15, .022, .022), (p.x, p.y, s*p.z), paint, bevel=.008, segments=1))
-    if mirror:
-        p = o.at(mirror, 5.2)
-        for s in (-1, 1): out += [box((.10, .12, .17), (p.x+.02, p.y+.075, s*(p.z+.115)), paint, bevel=.03, segments=2)]+fine(box((.05, .03, .10), (p.x+.03, p.y+.02, s*(p.z+.03)), DARKER, bevel=0), box((.004, .085, .13), (p.x-.034, p.y+.075, s*(p.z+.118)), "glass", bevel=0))
-    a = screen[0][1] if screen[0][1] > 0 else 0
-    out += fine([rod(tuple(o.out(a-.02, 8., .02)+Z*z), tuple(o.out(a-.24, 7.4, .022)+Z*(z-.42 if z > 0 else z-.30)), .007, DARKER, 4, mid=0) for z in (.38, .02)])
-    # Wheels in their arches, and a floor that hides the road beyond.
-    for x in o.axles:
+def _read(name):
+    """A model as it was written: the corners and faces of each of its finishes, in the car's own metres."""
+    path = PROPS_/f"{name}.glb"; path = path if path.exists() else PROPS_/f"motor_{name.partition('_')[2]}.glb"
+    bpy.ops.wm.read_factory_settings(use_empty=True); bpy.ops.import_scene.gltf(filepath=str(path)); out = {}
+    for o in bpy.data.objects:
+        if o.type != "MESH": continue
+        me = o.data; at = [o.matrix_world @ v.co for v in me.vertices]
+        for p in me.polygons: out.setdefault(me.materials[p.material_index].name.partition(".")[0], []).append([(at[i].x, at[i].z, -at[i].y) for i in p.vertices])
+    return out
+
+def _thin(faces, share, least):
+    """The same surface in fewer triangles, without its pieces smaller than `least`."""
+    bm = _part(faces, DARKER).bm; bmesh.ops.triangulate(bm, faces=bm.faces); seen, small = set(), []
+    for v in list(bm.verts):
+        if v in seen: continue
+        piece, edge = {v}, [v]
+        while edge:
+            for e in edge.pop().link_edges:
+                for w in e.verts:
+                    if w not in piece: piece.add(w); edge.append(w)
+        seen |= piece
+        if max(max(w.co[i] for w in piece)-min(w.co[i] for w in piece) for i in range(3)) < least: small += piece
+    bmesh.ops.delete(bm, geom=small, context="VERTS")
+    if share < 1. and len(bm.faces) > 12:
+        me = bpy.data.meshes.new("t"); bm.to_mesh(me); o = bpy.data.objects.new("t", me); bpy.context.scene.collection.objects.link(o); m = o.modifiers.new("d", "DECIMATE"); m.ratio = share; m.use_collapse_triangulate = True
+        bpy.context.view_layer.update(); bm.clear(); bm.from_mesh(o.evaluated_get(bpy.context.evaluated_depsgraph_get()).to_mesh()); bpy.data.objects.remove(o)
+    return bm
+
+def parked(kind, radius, axles, middle, wide):
+    """A car that she can drive (street_props.py builds those, and has to be run first) in the street's materials, so that nothing is seen
+    to change when it becomes that. `axles` are where its wheels stand and `middle` where its box does, from the front of its own metres to the back."""
+    hinge = Vector((-.812, .30, -.728)); every = {}
+    def add(name, x=0., y=0., z=0., back=False):
+        for mat, faces in _read(kind+"_"+name).items():
+            if name == "wheel" and mat == "motor_trim": mat = "wheel_trim"
+            every.setdefault(mat, []).extend([[((-a if back else a)+x, b+y, (-c if back else c)+z) for a, b, c in f] for f in faces])
+    add("body"); add("shade"); add("door", *hinge)
+    for z in axles:
+        for s in (-1, 1): add("wheel", s*.73, radius, z, s > 0)
+    # The dark of an arch is made plainer than a thinned one, which would stand out through its edge.
+    every["motor_trim"] = [f for f in every["motor_trim"] if not any(math.hypot(sum(q[2] for q in f)/len(f)-z, sum(q[1] for q in f)/len(f)-.31) < .392 for z in axles)]; out = []
+    for z in axles:
         for s in (-1, 1):
-            out += wheel(x, s*(W-.115), o.wheel, s); R = o.wheel+.055; pts = [(x+R*math.cos(math.pi*i/8), o.wheel+R*math.sin(math.pi*i/8)) for i in range(9)]; z0, z1 = s*(W-.045), s*(W-.30)
-            well = [[(p, q, z0), (p, q, z1), (t, u, z1), (t, u, z0)] for (p, q), (t, u) in zip(pts, pts[1:])]; g = _part(well, "felt#141516", X, 60.); g.bm.normal_update(); mid = Vector((x, o.wheel, 0))
-            bmesh.ops.reverse_faces(g.bm, faces=[f_ for f_ in g.bm.faces if f_.normal.dot(mid-f_.calc_center_median()) < 0]); out += fine(g)
-            disc = [(p, q, z1) for p, q in [(x-R, .12)]+pts[::-1]+[(x+R, .12)]]; h = _part([disc], "felt#141516", X); h.bm.normal_update(); (bmesh.ops.reverse_faces(h.bm, faces=h.bm.faces) if h.bm.faces[:][0].normal.z*s < 0 else None); out += [h]
-    out += [box((2*L-.5, .26, 2*W-.62), (0, .30, 0), "felt#141516", bevel=0)]
-    out += list(extra)
+            pts = [(.31+.378*math.sin(math.radians(a)), z+.378*math.cos(math.radians(a))) for a in range(-14, 200, 26)]; x0, x1 = s*(wide/2-.055), s*.52
+            well = _part([[(x0, *p), (x1, *p), (x1, *q), (x0, *q)] for p, q in zip(pts, pts[1:])]+[[(x1, *p) for p in pts]], "felt#141516", X, 60.); well.bm.normal_update()
+            bmesh.ops.reverse_faces(well.bm, faces=[f for f in well.bm.faces if f.normal.dot(Vector((s*1.6, .31, z))-f.calc_center_median()) < 0]); out.append(well)
+    for name, (mat, near, far) in WORN.items():
+        if name not in every: continue
+        # Of what is dark only what shows: neither what lines the door, nor what is up behind the skin.
+        p = Part(_thin(every[name], near, .10 if name == "motor_trim" else .02), mat, X, 44.)
+        if far: q = Part(_thin(every[name], far, {"motor_trim": .30, "motor_paint": .18}.get(name, .05)), FAR_GLASS if mat == "glass" else mat, X, 50.); q.piece = p.piece; p.mid = q; out.append(p)
+        else: out += fine(p)
+    for z in axles:
+        for s in (-1, 1): out += coarse(_part([[(s*.82, radius+radius*math.sin(-s*math.tau*i/10), z+radius*math.cos(math.tau*i/10)) for i in range(10)]], RUBBER, X), _part([[(s*.825, radius+radius*.62*math.sin(-s*math.tau*i/8), z+radius*.62*math.cos(math.tau*i/8)) for i in range(8)]], "steel#6d7376", X))
+    out += [box((1.2, .20, axles[1]-axles[0]+.9), (0, .32, sum(axles)/2), "felt#141516", bevel=0)]
     # Parked as traffic goes here, on the right: its nose toward -x, its road side at z = 0.
-    return moved(flat(out), 0, 0, -W, 180)
+    for p in flat(out): p.move(0, 0, -middle).turn(90).move(0, 0, -wide/2)
+    return out
 
 @prop
 def car_a():
     """A small hatchback, five years old and looked after."""
-    o = Shell(3.92, 1.74, [(-1.96, .96), (-1.90, 1.02), (-1.42, 1.41), (-.95, 1.455), (-.15, 1.47), (.35, 1.43), (1.06, .985), (1.70, .84), (1.96, .69)], [(-1.96, .90), (-1.2, .945), (.6, .905), (1.05, .905), (1.70, .775), (1.96, .60)], (-1.20, 1.25), .305)
-    return car(o, [((-1.42, -.98), (-1.20, -.94)), ((-.90, -.14), (-.86, -.14)), ((-.06, .76), (-.06, .36))], ((.52, .97), (.45, .97)), ((-1.84, -1.50), (-1.84, -1.50)), seams=((-.10, -.10, .15, 6.0), (.86, .80, .25, 5.0), (-.92, -.90, 2.2, 6.0), (1.07, 1.02, 4.9, 8.)), handles=(-.02+.12, -.76), mirror=.62)
+    return parked("hatch", .31, (-1.24, 1.322), -.025, 1.72)
 
 @prop
 def car_b():
-    """A trader's van with a shop's name on its side."""
-    o = Shell(4.24, 1.80, [(-2.12, 1.74), (-2.06, 1.80), (-1.6, 1.86), (.45, 1.87), (.72, 1.82), (1.36, 1.10), (1.84, .96), (2.12, .78)], [(-2.12, 1.05), (.6, 1.02), (1.34, .99), (1.84, .87), (2.12, .68)], (-1.32, 1.36), .325, .22, .115, .5, .16)
-    name = []
-    for s in (1, -1):
-        side = [sign("shop", -.98, .98, 1.30, 1.49, 0, "enamel:accent").turn(-7, X, (0, 1.30, 0)).move(z=.832), sign("trade", -.13, .13, .70, .96, .908, "enamel:accent")]
-        name += moved(moved(side, -.95*s, 0, 0), 0, 0, 0, 0 if s > 0 else 180)
-    return car(o, [((.05, 1.02), (.05, .66))], ((.80, 1.28), (.80, 1.28)), (None, None), seams=((-.02, -.02, .15, 6.1), (1.12, 1.06, .3, 5.0), (-1.90, -1.90, .8, 6.1), (1.38, 1.34, 4.9, 8.)), handles=(.10, -.16), mirror=.90, lamps=((.30, 3.1, 4.9), (.05, 2.2, 5.4)), grille=(1.0, .20, .42),
-        extra=name+[box((.02, .46, .56), (-2.160, 1.36, s*.36), "glass#2d383c", bevel=.004, segments=1) for s in (-1, 1)]+fine([box((.010, 1.40, .012), (-2.168, 1.02, 0), DARKER, bevel=0), box((.03, .03, .16), (-2.18, .98, .13), DARKER, bevel=.006, segments=1)]+[box((2.3, .02, .03), (-.75, 1.885, s*.62), GALV, bevel=0) for s in (-1, 1)]+[box((.03, .03, 1.30), (-.75+.75*k, 1.905, 0), GALV, bevel=0) for k in (-1, 0, 1)]))
+    """A trader's van."""
+    return parked("van", .325, (-1.24, 1.42), .280, 1.81)
 
 @prop
 def car_c():
-    """A two-seat electric city car, all cabin, with a pale roof."""
-    o = Shell(2.72, 1.52, [(-1.36, 1.00), (-1.31, 1.08), (-1.02, 1.46), (-.55, 1.55), (.10, 1.56), (.42, 1.50), (.98, .97), (1.24, .84), (1.36, .72)], [(-1.36, .90), (-.9, .95), (.5, .90), (.97, .885), (1.24, .77), (1.36, .64)], (-.90, .93), .285, .20, .15, .5, .22)
-    return car(o, [((-.92, -.52), (-.84, -.52)), ((-.44, .74), (-.44, .42))], ((.55, .90), (.50, .90)), ((-1.27, -1.08), (-1.27, -1.08)), seams=((-.48, -.48, .15, 6.0), (.82, .78, .25, 5.0)), handles=(-.34,), roof=(-.96, .38), mirror=.58, lamps=((.24, 3.1, 4.9), (.16, 3.1, 4.9)), grille=(.62, .09, .34))
+    """A two-seat town car, all cabin."""
+    return parked("city", .30, (-1.24, .880), -.187, 1.70)
 
 @prop
 def boat():

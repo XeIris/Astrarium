@@ -8,7 +8,7 @@ const MODELS := {
 	"turbine": ["_turbine",[],PLAIN,8.,8.],
 }
 ## The trams' and their stops' (TramView).
-const ALSO := ["tram_body","tram_skin","tram_glass","tram_leaf","tram_leaf_glass","stop_shelter","stop_glass"]
+const ALSO := ["tram_body","tram_body_end","tram_skin","tram_skin_end","tram_glass","tram_glass_end","tram_fold","tram_leaf","tram_leaf_glass","stop_shelter","stop_glass"]
 
 # Two reactors under domes with a turbine hall across their front, the switchyard toward the island and the pump house toward
 # the sea, whose water cools them. All of it is behind a double fence.

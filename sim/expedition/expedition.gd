@@ -750,7 +750,7 @@ func input(e: InputEvent) -> bool:
 			elif at==At.TABLE: _fade(func(): _to_moon())
 			elif at==At.SCREEN: sighted = (sighted+1)%Crescent.PADS.size()
 			elif at==At.DRIVE: _face_road(not outside)
-			elif trip!=null: _look_from(not outside)
+			elif trip!=null or place==TRAM: _look_from(not outside)
 			elif in_car() and not in_cab(): heading = _another()
 			elif near().get("id","")=="van": sighted = (sighted+1)%Crescent.PADS.size()
 			return true
@@ -790,6 +790,9 @@ func drag(dx: float, dy: float) -> void:
 	elif at==At.SCREEN:
 		aim.x = clampf(aim.x-dx*.002,-.9,.9)
 		aim.y = clampf(aim.y+dy*.0006,0.,.35)
+	elif outside and not tram.is_empty():
+		aim.x = wrapf(aim.x-dx*.0055,-PI,PI)
+		aim.y = clampf(aim.y+dy*.0042,-.24,1.1)
 	elif at in [At.FOOT,At.WINDOW,At.REST]:
 		yaw = wrapf(yaw-dx*.0055,-PI,PI)
 		pitch = clampf(pitch+dy*.0042,-.10 if not outside else -.02,1.15)
@@ -798,7 +801,7 @@ func drag(dx: float, dy: float) -> void:
 func wheel(dy: float) -> void:
 	if walk!=null: walk.wheel(dy)
 	elif at==At.DRIVE: dist = clampf(dist*(1.+dy*.0009),2.,6.)
-	elif outside: far = clampf(far*(1.+dy*.0009),16.,90.)
+	elif outside: far = clampf(far*(1.+dy*.0009),16. if tram.is_empty() else 9.,90. if tram.is_empty() else 60.)
 	elif at in [At.FOOT,At.REST]: dist = clampf(dist*(1.+dy*.0009),1.35,6.)
 
 ## Inside the car of a train or the cable car's cabin, docked or under way.
@@ -825,7 +828,10 @@ func _another() -> String:
 
 ## The spot she is close enough to use, or {}.
 func near() -> Dictionary:
-	if at!=At.FOOT or not errand.is_empty() or place in [TRAIN,CABLE,TRAM]: return {}
+	if at!=At.FOOT or not errand.is_empty() or place in [TRAIN,CABLE]: return {}
+	if place==TRAM:
+		var ahead := Basis(Vector3.UP,yaw).z
+		return TramView.Inside.seat(motion.pos,Vector2(ahead.x,ahead.z).normalized())
 	var best := {}
 	var least := REACH
 	for spot: Dictionary in (SPOTS+ground.spots if place==PLACE else ground.spots):
@@ -875,12 +881,12 @@ func offer() -> Dictionary:
 	if loading: return {"say": "Going down to the Moon", "key": false} if walk==null and place==MOON else {}
 	if fading>0. or not active: return {}
 	match at:
+		At.FOOT,At.REST when place==TRAM: return _tram_offer()
 		At.WINDOW,At.FOOT when outside: return {"say": "Look from inside", "more": [["foot_wait","Skip the ride"]]}
 		At.WINDOW: return {"say": "Stand up", "more": _on_the_way()}
 		At.SCREEN:
 			return {"say": "Step back", "more": [["foot_view","Next pad"]], "note": _pad_name()}
 		At.FOOT:
-			if place==TRAM: return _tram_offer()
 			if place==CABLE: return {"say": "Look from outside", "more": [["foot_wait","Skip the ride"]]}
 			if trip!=null: return {"say": "Sit by the window", "more": _on_the_way()}
 			if in_cab(): return {"say": "Ride %s" % ("down to Research" if place==SUMMIT else "up to the observatory"), "more": [["foot_wait","Go straight there"]]}
@@ -918,7 +924,7 @@ func _pad_name() -> String:
 func use() -> void:
 	match at:
 		At.SEAT: _fade(_step_out)
-		At.WINDOW,At.FOOT when outside: _look_from(false)
+		At.WINDOW,At.FOOT,At.REST when outside: _look_from(false)
 		At.WINDOW: _fade(_stand_up)
 		At.LOCKER,At.TABLE,At.SCREEN: leave_view()
 		At.REST: _fade(_get_up)
@@ -931,7 +937,9 @@ func use() -> void:
 			wait(false)
 			_fade(_climb_down)
 		At.FOOT when place==TRAM:
-			if Trams.standing(tram.line,tram.k,clock)>=0: _fade(_off_tram)
+			var pad := near()
+			if not pad.is_empty(): _fade(_rest.bind(pad))
+			elif Trams.standing(tram.line,tram.k,clock)>=0: _fade(_off_tram)
 		At.FOOT when place==CABLE: _look_from(true)
 		At.FOOT when trip!=null: _fade(_sit_down)
 		At.FOOT when in_car(): _leave_for(_other())
@@ -1036,15 +1044,15 @@ func _next_of(line: Trams.Line, k: int) -> int:
 
 func _on_tram(line: Trams.Line, k: int) -> void:
 	# It may have gone while the view was fading.
-	var at_ := line.tram(k,clock)
-	var there := at_.affine_inverse()*(campus._frame*motion.pos)
+	var there := line.tram(k,clock).affine_inverse()*(campus._frame*motion.pos)
+	var on := clampf(there.z,-11.,11.)
 	tram = {"line": line, "k": k}
 	place = TRAM
 	ground = TramView.Inside.new(line)
 	grounds[TRAM] = ground
-	campus.lay(at_,"")
+	campus.lay(line.aboard(k,clock,on),"")
 	motion.move_to(ground)
-	motion.stand(Vector3(0.,Trams.FLOOR,clampf(there.z,-11.,11.)),0.)
+	motion.stand(Vector3(0.,Trams.FLOOR,on),0.)
 	yaw = PI if line.at(k,clock).side>0 else 0.
 	pitch = .10
 	frame_y = motion.pos.y
@@ -1055,9 +1063,15 @@ func _tram_offer() -> Dictionary:
 	var line: Trams.Line = tram.line
 	var to: String = line.stops[_next_of(line,tram.k)][0]
 	var stand := Trams.standing(line,tram.k,clock)
-	if stand>=0: return {"say": "Get off at %s" % line.stops[stand][0], "more": [["foot_wait","Go straight to %s" % to]]}
 	var left: float = line.next(tram.k,clock)[1]
-	return {"say": "", "key": false, "more": [["foot_wait","Go straight to %s" % to]], "note": "%s, next stop %s in %d:%02d" % [line.name,to,int(left)/60,int(left)%60]}
+	var note := "%s, the doors are open" % line.stops[stand][0] if stand>=0 else "%s, next stop %s in %d:%02d" % [line.name,to,int(left)/60,int(left)%60]
+	var more := [["foot_view","Look from outside"],["foot_wait","Go straight to %s" % to]]
+	if outside: return {"say": "Look from inside", "more": more.slice(1), "note": note}
+	if at==At.REST: return {"say": "Stand up", "more": more, "note": note}
+	# By a seat it is the seat, and by a door the door.
+	if not near().is_empty(): return {"say": "Sit down", "more": more, "note": note}
+	if stand>=0: return {"say": "Get off at %s" % line.stops[stand][0], "more": more}
+	return {"say": "", "key": false, "more": more, "note": note}
 
 func _off_tram() -> void:
 	if tram.is_empty(): return
@@ -1069,6 +1083,7 @@ func _off_tram() -> void:
 	var z := (stand.affine_inverse()*(campus._frame*motion.pos)).z
 	var home := stand*Vector3(1.1,0.,clampf(z,-Trams.STAND.y+1.,Trams.STAND.y-1.))
 	tram = {}
+	outside = false
 	grounds.erase(TRAM)
 	place = ROAD
 	_lay_road(home)
@@ -1091,15 +1106,26 @@ func _next_stop() -> void:
 		while Trams.standing(line,tram.k,clock+by)>=0: by += 1.
 	clock += by
 	clock += line.next(tram.k,clock)[1]+.3
+	_trail = _tram_way()
 
 func _ride_tram() -> void:
 	if tram.is_empty(): return
-	var at_: Transform3D = tram.line.tram(tram.k,clock)
+	# The part of it she is in lies still, and the rest of it bends about her.
+	var at_: Transform3D = tram.line.aboard(tram.k,clock,_along())
 	campus.lay(at_,"")
 	campus.skies.hood = Transform3D.IDENTITY
 	campus.skies.hood_size = Vector3(Trams.BOX.x,Trams.TALL,Trams.BOX.y)
 	_walked = (_walked+1)%8
 	if _walked==0: _round_about(at_.origin)
+
+# How far along the tram she is.
+func _along() -> float:
+	return (seat as Passenger).frame.origin.z if at==At.REST else motion.pos.z
+
+# Which way it goes, about +y on the island.
+func _tram_way() -> float:
+	var out: Vector3 = tram.line.tram(tram.k,clock).basis.z*-float(tram.line.at(tram.k,clock).side)
+	return atan2(out.x,out.z)
 
 # THE TRAIN
 
@@ -1239,8 +1265,17 @@ func _stand_up() -> void:
 	panel.refresh()
 
 func _look_from(beside: bool) -> void:
-	if trip==null: return
+	if trip==null and tram.is_empty(): return
 	outside = beside
+	if not tram.is_empty():
+		_trail = _tram_way()
+		_short = 1.
+		aim = Vector2(-.50,.0)
+		far = 29.
+		yaw = motion.yaw if at==At.FOOT else _beside_seat()
+		pitch = WALK.pitch
+		panel.refresh()
+		return
 	if beside:
 		yaw = PI*.5+.5 if trip.lifted() else (.62 if trip.ahead() else PI-.62)
 		pitch = .10
@@ -1256,12 +1291,17 @@ func _look_from(beside: bool) -> void:
 func _rest(spot: Dictionary) -> void:
 	at = At.REST
 	low = false
-	seat = Passenger.new(Transform3D(Basis(Vector3.UP,spot.yaw),(spot.bench as Transform3D).origin))
+	seat = Passenger.new(Transform3D(Basis(Vector3.UP,spot.yaw),(spot.bench as Transform3D).origin),spot.get("high",Passenger.CUSHION))
 	_came_from = spot.at
-	yaw = spot.yaw+.42
+	yaw = spot.yaw+.42 if place!=TRAM else _beside_seat()
 	pitch = .10
 	_mixed = []
 	panel.refresh()
+
+# Past her and out of the window of a tram, from over the aisle.
+func _beside_seat() -> float:
+	var on: Transform3D = (seat as Passenger).frame
+	return atan2(signf(on.origin.x)*.96,-on.basis.z.z*.28)
 
 func _get_up() -> void:
 	if at!=At.REST: return
@@ -1313,7 +1353,7 @@ func _leave_wheel() -> void:
 	ground.movers = campus.cars.round_her(car.at,campus._frame)
 	var spots: Array[Vector3] = []
 	for other: bool in [false,true]: spots.append(into*Motorpool.door(car,other))
-	for end: float in [1.,-1.]: spots.append(into*(car.pose()*Vector3(0.,0.,end*(car.spec.box.y+.6))))
+	for end: float in [-1.,1.]: spots.append(into*car.middle(end*(car.spec.box.y+.6)))
 	var out := Vector3.INF
 	for p in spots:
 		if out==Vector3.INF and ground.standable(p): out = p
@@ -1564,6 +1604,7 @@ func advance(dt: float) -> void:
 		if tram.is_empty(): campus.skies.hood_size = Vector3.ZERO
 		_walk_on()
 		campus._near_her = motion.pos
+		if tram.is_empty(): campus.cars.lend(campus._frame*motion.pos)
 		if tram.is_empty(): ground.movers = campus.cars.round_her(campus._frame*motion.pos,campus._frame)+campus.trams.round_her(campus._frame*motion.pos,campus._frame,clock)
 	var eye_: Vector3 = campus._frame*main.pipe.model_cam.position
 	campus.trams.attend(dt,clock,eye_)
@@ -1571,7 +1612,7 @@ func advance(dt: float) -> void:
 	campus.ebb(eye_)
 	for town in campus.towns:
 		town.advance(dt,campus.skies.wind.length())
-		town.tend(eye_)
+		town.tend(eye_,dt)
 	campus.cars.attend(dt,campus._frame*main.pipe.model_cam.position)
 	if ground.attend(motion.pos if at!=At.SEAT else Vector3.INF,dt):
 		campus.slide()
@@ -1676,6 +1717,9 @@ func _draw_camera(dt: float) -> void:
 	if at==At.DRIVE:
 		_road_camera(cam,dt)
 		return
+	if outside and not tram.is_empty():
+		_tram_camera(cam,dt)
+		return
 	if outside or at in [At.WINDOW,At.SCREEN]:
 		_long_camera(cam)
 		return
@@ -1752,6 +1796,25 @@ func _long_camera(cam: Camera3D) -> void:
 		cam.position = _in_car(hips,hips-way.z*2.35)
 		cam.look_at(hips+Vector3(-.10,.02,0.))
 		cam.fov = 50.
+
+# From behind the tram she rides and above it. It comes round after the tram does, or a bend would sweep it through the houses.
+func _tram_camera(cam: Camera3D, dt: float) -> void:
+	var into := campus._frame.affine_inverse()
+	var turn := into.basis.get_euler().y
+	_trail = lerp_angle(_trail,_tram_way(),1.-exp(-dt*.9))
+	var way := Basis(Vector3.UP,_trail+aim.x+turn)*Basis(Vector3.RIGHT,.27+aim.y)
+	var home: Vector3 = tram.line.tram(tram.k,clock)*Vector3(0.,2.2,0.)
+	var c := into*home
+	var eye := c-way.z*far
+	var cut := minf(Towns.held().sight(home,campus._frame*eye),Roads.held().sight(home,campus._frame*eye))
+	_short = cut if dt<=0. else minf(cut,move_toward(_short,cut,dt*.6))
+	eye = c.lerp(eye,maxf(_short,.25))
+	eye.y = maxf(eye.y,campus.ground_at(campus._frame*eye)-campus._frame.origin.y+1.)
+	cam.near = .05
+	cam.position = eye
+	cam.look_at(c)
+	cam.fov = 52.
+	she.visible = true
 
 func _cabin_camera(cam: Camera3D) -> void:
 	var cabin: Node3D = campus.cabin()

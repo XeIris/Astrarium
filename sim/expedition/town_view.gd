@@ -3,7 +3,7 @@ extends Node3D
 
 # How the towns are drawn, a quarter at a time and each in tiles: near by the buildings as plain solids (TownKit), further off
 # one box for each part of one, all of a tile's in a single draw. A tile goes from one to the other as a whole, by
-# how far its middle is. What is far enough behind the haze is left out. The few round the eye are models with
+# how far its middle is (_turn_over). What is far enough behind the haze is left out. The few round the eye are models with
 # every window and door in them, which take the plain ones' places one by one (tend).
 
 const Masonry := preload("res://sim/expedition/masonry.gd")
@@ -17,8 +17,12 @@ const SMALL := 330.
 ## Trees nearer than this are models.
 const TRUNK := 55.
 
-# On top of a box's style where its roof is slate (town.gdshader).
-const SLATED := 32
+## Anything as wide as WIDE along its street is drawn as it is so far instead: there are few of them, and people know their roofs.
+const WIDE := 85.
+const LARGE := 2600.
+## How long a tile takes to go over from the one to the other, s, and how much nearer it has to be again to go back, m.
+const TURN := .7
+const BACK := 12.
 ## How much further or nearer than that all of it is, which the graphics settings choose (stretch).
 static var detail := 1.
 ## Whether the buildings round the eye are models. Only the tool that times them turns it off.
@@ -26,6 +30,10 @@ static var modelled := true
 
 var campus: Campus
 var id := ""
+# What goes over from buildings to boxes at a distance: [its middle, that distance, its buildings, its boxes, how far it has gone over
+# from 0 to 1 or -1 before it is first seen].
+var _turns: Array[Array] = []
+var _from := Vector3.INF
 ## Rotors that the wind turns.
 var rotors: Array[Node3D] = []
 var trunks := PackedVector3Array()
@@ -42,12 +50,14 @@ var _stems := {}
 var _grove := {}
 var _tended := Vector2i(1<<20,0)
 # Every building and thing by the patches it stands in, each [name, its place undone, the box it fills, its row of a MultiMesh, the plain
-# model's MultiMesh or null, which one of that it is], and those whose plain model is put away.
+# model's MultiMesh or null, which one of that it is, what it is called if it is a car], and those whose plain model is put away.
 var _stands := {}
 var _about: Array[Array] = []
 var _close := {}
 var _away := {}
 var _paced := Vector3.INF
+# Which of the parked cars were away when it was last looked at (Towns.told).
+var _told := 0
 
 func _init(for_: Campus, id_: String) -> void:
 	campus = for_
@@ -74,7 +84,8 @@ func _tile(q: Towns.Quarter, cells: Array, mat: Material) -> void:
 	var towns := Towns.held()
 	var near := {}
 	var first := _about.size()
-	var far := PackedFloat32Array()
+	# The boxes of the ordinary ones and of the large.
+	var far: Array[PackedFloat32Array] = [PackedFloat32Array(),PackedFloat32Array()]
 	var box := AABB()
 	var leaves := Garden.Thicket.new()
 	var posts := PackedFloat32Array()
@@ -95,10 +106,15 @@ func _tile(q: Towns.Quarter, cells: Array, mat: Material) -> void:
 			_put(rows,pose,Color(style,lot.paint,lot.seed,1.))
 			for mass: Array in shape.masses:
 				var b: AABB = mass[0]
-				var to := pose*Transform3D(Basis.from_scale(b.size),Vector3(b.get_center().x,b.position.y,b.get_center().z))
-				_put(far,to,Color(mass[2]+(SLATED if shape.slate else 0),lot.paint,lot.seed,mass[1]))
+				var turned := Basis(Vector3.UP,PI*.5)*Basis.from_scale(Vector3(b.size.z,b.size.y,b.size.x)) if mass[5] else Basis.from_scale(b.size)
+				var to := pose*Transform3D(turned,Vector3(b.get_center().x,b.position.y,b.get_center().z))
+				var lid: int = mass[4] if mass[4]>0 or not shape.slate else TownKit.SLATED
+				_put(far[1 if _large(lot.id) else 0],to,Color(mass[2]+lid,lot.paint+mass[3],lot.seed,mass[1]))
 				box = box.merge(AABB(to.origin,Vector3(0.,b.size.y+float(mass[1]),0.)))
-		for lot in towns.things(q,cell): _note(lot.id,lot.pose(q),Color(TownKit.row(lot.id)[2],lot.paint,lot.seed,1.),TownKit.model(lot.id).bounds(),null,0)
+		var about := towns.things(q,cell)
+		for n in about.size():
+			var lot := about[n]
+			_note(lot.id,lot.pose(q),Color(TownKit.row(lot.id)[2],lot.paint,lot.seed,1.),TownKit.model(lot.id).bounds(),null,0,Towns.name_of(q,cell,n) if TownStreet.DRIVEN.has(lot.id) else "")
 		for row: Array in towns.trees(q,cell):
 			var at: Vector2 = row[1]
 			var big: float = row[2]
@@ -118,10 +134,14 @@ func _tile(q: Towns.Quarter, cells: Array, mat: Material) -> void:
 		if q.ground[cell]==Towns.PANELS: _panels(q,cell,panels)
 	# What is large is large from further off.
 	var turn := NEAR+maxf(0.,Vector2(box.size.x,box.size.z).length()*.5-190.)*1.3
+	var whole: Array[Array] = [[],[]]
 	for id_: String in near:
-		var many := _many(TownKit.model(id_).mesh,near[id_],box,mat,"Near",0.,turn,true)
+		var many := _many(TownKit.model(id_).mesh,near[id_],box,mat,"Near",0.,0.,true)
 		_plain(first,id_,many)
-	if not far.is_empty(): _many(_box(),far,box,mat,"Far",turn,FAR,false)
+		whole[1 if _large(id_) else 0].append(get_child(-1))
+	for k in 2:
+		if not far[k].is_empty(): _many(_box(),far[k],box,mat,"Far",0.,FAR,false)
+		if not far[k].is_empty() or not whole[k].is_empty(): _turns.append([box.get_center(),[turn,maxf(turn,LARGE)][k],whole[k],null if far[k].is_empty() else get_child(-1),-1.])
 	if not posts.is_empty(): _plain(first,"lamp_post",_many(_post(),posts,box,mat,"Lamps",0.,SMALL,false))
 	if not panels.is_empty(): _many(_panel(),panels,box,mat,"Panels",0.,LEAVES,false)
 	if not leaves.data.is_empty():
@@ -132,6 +152,9 @@ func _tile(q: Towns.Quarter, cells: Array, mat: Material) -> void:
 		node.custom_aabb = box
 		_reach(node,0.,LEAVES)
 		add_child(node)
+
+static func _large(id_: String) -> bool:
+	return TownKit.row(id_)[3]>=WIDE
 
 func _put(into: PackedFloat32Array, t: Transform3D, own: Color) -> void:
 	for i in 3: into.append_array([t.basis.x[i],t.basis.y[i],t.basis.z[i],t.origin[i]])
@@ -160,12 +183,12 @@ func _many(mesh: Mesh, data: PackedFloat32Array, box: AABB, mat: Material, name_
 const POST := AABB(Vector3(-.3,0.,-.3),Vector3(.6,5.1,.6))
 # Remember where something stands that has a model of its own near by, and the numbers that an instance of it has. `plain` is the
 # MultiMesh of its plain one, or a name for that while it is not made yet, and `which` its place in it.
-func _note(id_: String, pose: Transform3D, own: Color, box: AABB, plain: Variant, which: int) -> void:
+func _note(id_: String, pose: Transform3D, own: Color, box: AABB, plain: Variant, which: int, car := "") -> void:
 	var data := PackedFloat32Array()
 	_put(data,pose,own)
 	var at := pose*box
 	var i := _about.size()
-	_about.append([id_,pose.affine_inverse(),box,data,plain,which])
+	_about.append([id_,pose.affine_inverse(),box,data,plain,which,car])
 	for x in range(floori(at.position.x/STEP),floori(at.end.x/STEP)+1):
 		for y in range(floori(at.position.z/STEP),floori(at.end.z/STEP)+1): _stands.get_or_add(Vector2i(x,y),PackedInt32Array()).append(i)
 
@@ -187,8 +210,34 @@ static func _stretch(node: GeometryInstance3D) -> void:
 static func _at(d: float) -> float:
 	return 0. if d==0. else maxf(d*detail,250.)
 
+## Show each tile as buildings (0), as boxes (1), some of each, or by how far it is (-1). Only the picture tool asks for the others.
+static var shown := -1.
+
+# Each tile's buildings or its boxes. One that has just come to its distance goes over in a moment, dot by dot, so that no roof leaps.
+func _turn_over(home: Vector3, dt: float) -> void:
+	# A cut to somewhere else shows what is there at once.
+	var cut := dt<=0. or home.distance_squared_to(_from)>3600.
+	_from = home
+	for row: Array in _turns:
+		var was: float = row[4]
+		var far_: float = home.distance_to(row[0])
+		var goal := shown if shown>=0. else 1. if far_>_at(row[1])-(BACK if was>=.5 else 0.) else 0.
+		if was==goal: continue
+		var now := goal if cut or was<0. or shown>=0. else move_toward(was,goal,dt/TURN)
+		row[4] = now
+		var on := now>0. and now<1.
+		for node: GeometryInstance3D in row[2]:
+			node.visible = now<1.
+			node.material_override = campus.finishes.town_fading if on else campus.finishes.town
+			if on: node.set_instance_shader_parameter("gone_over",now)
+		if row[3]==null: continue
+		row[3].visible = now>0.
+		row[3].material_override = campus.finishes.town_fading if on else campus.finishes.town
+		if on: row[3].set_instance_shader_parameter("gone_over",now-1.)
+
 ## Have the trees and the buildings round an eye at `home` as models.
-func tend(home: Vector3) -> void:
+func tend(home: Vector3, dt := 0.) -> void:
+	_turn_over(home,dt)
 	_draw_near(home)
 	var eye := Vector2(home.x,home.z)
 	var here := Vector2i((eye/STRIDE).floor())
@@ -226,8 +275,10 @@ func tend(home: Vector3) -> void:
 # The buildings whose walls are near an eye at `home` in full, those a little further off lighter, and the plain ones put away
 # that they stand for.
 func _draw_near(home: Vector3) -> void:
-	if home.distance_squared_to(_paced)<PACE*PACE or _about.is_empty(): return
+	var towns := Towns.held()
+	if home.distance_squared_to(_paced)<PACE*PACE and _told==towns.told or _about.is_empty(): return
 	_paced = home
+	_told = towns.told
 	var wide := clampf(detail,.55,1.6)
 	var reach := maxf(LIGHT,ABOUT)*wide+PACE
 	var rows := {}
@@ -239,7 +290,7 @@ func _draw_near(home: Vector3) -> void:
 				if seen.has(i): continue
 				seen[i] = true
 				var row := _about[i]
-				if not modelled or not campus.close.has(row[0]): continue
+				if not modelled or not campus.close.has(row[0]) or towns.missing.has(row[6]): continue
 				var box: AABB = row[2]
 				var p: Vector3 = row[1]*home
 				var gap := p.distance_to(p.clamp(box.position,box.end))

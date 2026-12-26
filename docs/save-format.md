@@ -81,7 +81,8 @@ goal, the target, and the camera.
 **expedition**: its own version, the system, body and place, where the explorer stands
 and faces, the seat she is in, the train she is on (where to, and seconds since its doors
 began to shut, and where she means to get out), the cabin view, the clock of the place, the weather
-and the hour she has asked for, the cars that no longer stand in their own bays and the one she drives, the craft parked
+and the hour she has asked for, the cars that no longer stand where they were found and the one she drives (`place:bay`, or
+`quarter:x:y:n` for the n-th thing about a town's block), the craft parked
 there by id, what she carries, the instruments she has set down with every reading, her
 footprints, and her look (`Appearance`: part ids, palette ids and shape weights, with a
 version). `Expedition.error` refuses an unknown field, a place she could not stand in and

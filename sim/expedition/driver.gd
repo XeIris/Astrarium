@@ -3,6 +3,7 @@ extends "res://sim/character/sitting.gd"
 # At the wheel of a car or a minibus: her hands on its rim, her right foot on one pedal or the other. The seats are
 # the models' (model_sources/campus/motor_props.py), in the car's metres with the nose toward -z.
 
+## The street's cars are the runabout round their driver.
 ## hips: the middle of them; deck: the floor under her heels; wheel: the middle of the steering wheel, how far out its rim's own middle is
 ## and how far its face is turned up; go and stop: the two pedals.
 const SEATS := {
@@ -19,6 +20,9 @@ const UPRIGHT := .03
 ## How far a hand turns about the rim before the thumb would leave it, rad.
 const SWIVEL := .8
 
+static func seat_of(kind: String) -> Dictionary:
+	return SEATS.get(kind,SEATS.motor)
+
 var place: Dictionary
 ## The figure's frame in the car's metres: she faces -z.
 var within: Transform3D
@@ -26,7 +30,7 @@ var turned := 0.
 var _press := 0.
 
 func _init(kind: String) -> void:
-	place = SEATS[kind]
+	place = seat_of(kind)
 	var hip: Vector3 = place.hips
 	# The base takes a craft's seat: +y forward, +z up, +x her right.
 	super({"at": [0.,0.,hip.y-HIPS.y], "recline": place.recline, "deck": place.deck, "stick": [.1,.3,.6], "stickTilt": 0.,

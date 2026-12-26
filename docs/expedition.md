@@ -343,8 +343,9 @@ the other five. Once round is 52 km and about sixteen minutes.
 | Under way | E, V, T | Sit by the window, look from outside, skip the rest |
 | Research: the cable car | E, V, T | Up to the observatory or down, as in the train |
 | A bench, a chair, a picnic table | E | Sit down, and get up |
-| A car or a minibus | E | [Get in and drive](#cars) |
+| A car, a van or a minibus, on the campus or parked in a town | E | [Get in and drive](#cars) |
 | A tram at its stop | walk in, E, T | [Ride it](#the-trams), or go straight to the next stop |
+| In a tram | E by a seat, V | Sit down and get up; look from outside, and from inside again |
 | Anywhere on the island | M | Open or shut [the map](#the-map) |
 | Anywhere outside | N | Choose [the hour and the weather](#the-hour-and-the-weather) |
 | Launch: suit-up | E | Pressure suit and helmet on, or off |
@@ -485,7 +486,8 @@ their windows; she can go into the Airport's terminal, the museum's hall of rock
 - A plot is left empty where a road, a tramway, the line, water or a slope would meet the building.
 - A building is one mesh for all of its kind. The paint, the lit windows and the roof are the instance's own numbers.
 - A tile of 230 m goes from its buildings to one plain box for each part of them as a whole, at 420 m or a little more, and a
-  box keeps its building's paint and roof. The trees within 80 m of the eye are models, one set that is filled anew
+  box keeps its building's paint and roof. What is 85 m wide or more, as at the University, stays whole to 2.6 km. A tile that comes
+  to its distance goes over in 0.7 s, dot by dot (`TownView._turn_over`), so no roof changes at a stroke. The trees within 80 m of the eye are models, one set that is filled anew
   as she goes; the rest are cards.
 - After dark homes light first and go out one by one, offices mostly go dark by ten, and the tall towers keep only their
   dim red beacons, for the observatory's sake. `Skies.at_home` and `Skies.at_work` give the shares by the hour.
@@ -504,6 +506,7 @@ their windows; she can go into the Airport's terminal, the museum's hall of rock
   [the models' notes](../model_sources/campus/AGENTS.md#a-towns-building) name. The Falcon 9's soot is the one pattern still drawn from
   general knowledge.
 - What stands about a street (`TownStreet.about`), such as a bench or a parked car, is drawn only near by but stops her always.
+  A parked car is also one [she can drive](#cars).
 - `campuscheck` with `part=town` holds the streets, plots, solids and heights to each other, and `part=near` the near models
   alone to the plain ones, to what stops her and to their budgets.
 
@@ -514,10 +517,14 @@ at least every five and a half minutes, stands 20 s at each platform and opens i
 
 - Where a tram is follows from the expedition's clock alone (`Trams.Line.at`), so a save holds nothing of them. Made
   aboard one, it has her on the platform of the next stop.
-- She walks in and out through the doors. Aboard she is in the car's own metres, as in the train.
+- She walks in and out through the doors. Aboard she is in the car's own metres, as in the train. **E** by a seat sits her down
+  by the window, and **V** looks at the tram from outside, where the mouse turns the view and the wheel brings it nearer.
+- A tram is three sections, hinged over its two inner bogies' ends with bellows between them, so it goes round a bend as its
+  rails do: `Trams.Line.parts` gives each section's place, and every wheel stays within 0.8 m of its track's middle. The two tracks
+  stand further apart in a bend, where the ends of two trams would touch.
 - Tracks climb 6.2% at most, on banks where the country is steeper, and cross roads on the level. **They do not give way
   to cars**: a tram is a wall that moves, so a car is stopped by it.
-- `campuscheck` with `part=tram` rides them, and holds every platform to its doors.
+- `campuscheck` with `part=tram` rides them, sits down in one, and holds every platform to its doors and every section to its track.
 
 ### The shore
 
@@ -574,7 +581,8 @@ roofs that keep the rain off and the towns' own plots, and its trams are where t
 
 ### Cars
 
-The car parks have a small electric car in most bays, and a minibus waits at each stop. **E** at the
+The car parks have a small electric car in most bays, and a minibus waits at each stop. The hatchbacks, vans and town cars
+that stand along the towns' streets, some 7,500, can be driven too. **E** at the
 driver's door gets in, and out again once it stands still. W, A, S and D drive, C or Space is the handbrake, V
 changes the view, and T puts it back on the road.
 
@@ -582,24 +590,40 @@ changes the view, and T puts it back on the road.
 | --- | --- |
 | How they drive | [motorcar.gd](../sim/expedition/motorcar.gd) |
 | Which stand where, what stops them, what they are saved as | [motorpool.gd](../sim/expedition/motorpool.gd) |
+| Which are parked in the towns | `TownStreet.about`, and `Towns.parked` |
 | The open country she can get out into | [wayside.gd](../sim/expedition/wayside.gd) |
 | Her at the wheel, and how one is drawn | [driver.gd](../sim/expedition/driver.gd), [motor_rig.gd](../sim/expedition/motor_rig.gd) |
 
 - The body stands on four springs, so braking loads the front tyres and a bend the outer ones. Each
   tyre has its load times its grip to spend on driving, braking and cornering together. Wet, grass and
   snow take grip away.
+- Each kind (`Motorcar.KINDS`) drives as it is built:
+
+  | | Mass | 0 to 50 km/h | Top speed | Turns in | Its character |
+  | --- | --- | --- | --- | --- | --- |
+  | Runabout | 1,180 kg | 3.8 s | 119 km/h | 7.6 m | The even one |
+  | Hatchback | 1,040 kg | 3.1 s | 140 km/h | 8.0 m | Low and stiff, pulled by its front wheels, quick to answer |
+  | Town car | 760 kg | 5.0 s | 83 km/h | 4.8 m | Two seats and a short wheelbase: it turns within a lane or two, and bobs |
+  | Van | 1,620 kg | 5.8 s | 101 km/h | 7.6 m | Tall and soft: it leans, answers slowly and pushes wide |
+  | Minibus | 6,400 kg | 7.6 s | 86 km/h | 9.9 m | Heavy, with a long way to stop |
+
+- A town draws its parked cars itself while she is far from them. One she comes within 12 m of on foot is taken over from it as a
+  `Motorcar` (`Motorpool.lend`), in the same place and colour, and given back when she is 18 m off and has left it alone. `Towns.missing`
+  names those that are away, for what is drawn and for what stops her.
+- The three are the runabout with other lines round the same seat, wheel and dash
+  ([their models](../model_sources/campus/AGENTS.md#the-cars)), so one `Driver.SEATS` row fits her in all of them.
 - A key asks for no more lock than the tyres can use at that speed. The handbrake locks the rear
   wheels, which is how to slide it.
 - Her hands stay on the rim, with the wrist in line with the forearm: `Driver.SEATS` holds where each wheel stands,
   which has to be where Blender builds it (`motor_props.py`) and within her reach.
 - It is stopped by what stops her (`Precinct.shove`), and by trunks, the line's piers, bridge
   parapets, other cars and the sea. Nothing may be driven onto the track.
-- Off the road it keeps going, with less grip and more drag. All four wheels drive, and both kinds pull away up the
+- Off the road it keeps going, with less grip and more drag. All four wheels drive, and every kind pulls away up the
   road's own 36% bank on dry grass, so what has rolled off can come back. The guideway is a wall where it runs low,
   and so is the stone foot of a launch pad, where a rocket road ends.
 - She is in an area while the car is on that area's ground, and in open country between them, whose
   metres are begun again every 600 m. The next area is made when the car is nearer to it than to the last.
-- A save holds only the cars that have been moved.
+- A save holds only the cars that have been moved, 64 at most: past that the one furthest off goes back to where it was found.
 
 ### How far off it keeps its detail
 

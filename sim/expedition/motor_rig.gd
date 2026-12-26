@@ -9,6 +9,8 @@ const HINGE := Vector3(-.812,.30,-.728)
 const SWING := 1.05
 ## The colours a car may be.
 const TINTS := ["motor_paint","motor_paint_b","motor_paint_c","motor_paint_d"]
+## What a car of the towns' streets wears: the accents of town_near.gdshaderinc, in their order.
+const STREET := "motor_street_%d"
 ## And the number plate each carries.
 const PLATES := ["motor_plate","motor_plate_b","motor_plate_c","motor_plate_d"]
 ## What a lamp's finish changes to when it is lit.
@@ -42,12 +44,16 @@ var _skins := {}
 var _worn := {}
 var _beat := 0.
 var _tint := ""
+var _plate := ""
 
 func _init(for_: Campus, car: Motorcar) -> void:
 	campus = for_
 	_kind = car.kind
 	name = car.id.replace(":","_")
 	_tint = TINTS[absi(hash(car.id))%TINTS.size()]
+	_plate = PLATES[TINTS.find(_tint)]
+	var own := Towns.held().coloured(car.id) if Motorpool.town(car.id) else -1
+	if own>=0: _tint = STREET % own
 	_part("body")
 	_part("shade",self,false)
 	_part("door")
@@ -65,7 +71,9 @@ func _init(for_: Campus, car: Motorcar) -> void:
 		if it!=null and i%2==1: it.rotation.y = PI
 
 func _part(id: String, into: Node3D = self, shadow := true) -> MeshInstance3D:
+	# What a car has none of its own of is the runabout's.
 	var mesh: Mesh = campus.models.get(_kind+"_"+id)
+	if mesh==null and _kind!="coach": mesh = campus.models.get("motor_"+id)
 	if mesh==null: return null
 	var it := MeshInstance3D.new()
 	it.mesh = mesh
@@ -77,9 +85,9 @@ func _part(id: String, into: Node3D = self, shadow := true) -> MeshInstance3D:
 		if made==null or not (made.resource_name in ["motor_paint","motor_plate"] or LIT.has(made.resource_name)): continue
 		if not _skins.has(made.resource_name): _skins[made.resource_name] = []
 		_skins[made.resource_name].append([it,i])
-	if _kind=="motor":
+	if _kind!="coach":
 		_wear("motor_paint",_tint,true)
-		_wear("motor_plate",PLATES[TINTS.find(_tint)],true)
+		_wear("motor_plate",_plate,true)
 	return it
 
 # Show finish `to` wherever the models say `from`.
@@ -100,7 +108,7 @@ func _open_up() -> void:
 	_helm = Node3D.new()
 	add_child(_helm)
 	_part("helm",_helm,false)
-	for row: Array in SCREENS[_kind]: _screen(row)
+	for row: Array in SCREENS["coach" if _kind=="coach" else "motor"]: _screen(row)
 	if _kind!="coach": return
 	# The strips' light, as one lamp between them.
 	_glow = OmniLight3D.new()
@@ -129,7 +137,7 @@ func show_(car: Motorcar, near: bool, hers: bool, dt: float) -> void:
 	for i in 4:
 		var c := Motorcar.corner(car.spec,i)
 		var turn := car.steer if i<2 else 0.
-		_wheels[i].transform = Transform3D(Basis(Vector3.UP,turn)*Basis(Vector3.RIGHT,-car.spun[i]),Vector3(c.x,car.spec.radius+clampf(car.lift[i],-.09,.09),c.z))
+		_wheels[i].transform = Transform3D(Basis(Vector3.UP,turn)*Basis(Vector3.RIGHT,-car.spun[i]),Vector3(c.x,car.spec.radius+clampf(car.lift[i],-.09,.09),c.z+car.spec.mid))
 	if near and _helm==null: _open_up()
 	if near!=_near:
 		_near = near
@@ -145,7 +153,7 @@ func show_(car: Motorcar, near: bool, hers: bool, dt: float) -> void:
 		_leaves[i].position = Vector3(LEAVES[2]*smoothstep(0.,.3,door),0.,LEAVES[0]+(along if i==1 else -along))
 	_lamps(car,hers,dt)
 	if _helm!=null:
-		var seat: Dictionary = Motorpool.Driver.SEATS[_kind]
+		var seat := Motorpool.Driver.seat_of(_kind)
 		_helm.transform = Transform3D(Basis(Vector3.RIGHT,-seat.tilt)*Basis(Vector3.BACK,car.steer*car.spec.ratio if hers else 0.),seat.wheel)
 
 func _lamps(car: Motorcar, hers: bool, dt: float) -> void:

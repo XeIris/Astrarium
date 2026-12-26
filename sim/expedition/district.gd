@@ -99,6 +99,8 @@ const NEAR_BRIDGE := Rect2(FLIGHT.x,ACROSS.x,FLIGHT.w-FLIGHT.x,ACROSS.y-ACROSS.x
 
 func _footbridge() -> void:
 	pave(TRAM_YARD)
+	# At Trade the stop is a few steps on, past the loop's own bend.
+	if id=="trade": pave(Rect2(TRAM_YARD.end.x,274.,14.,8.))
 	var top := LEVEL+CLEARS
 	block(Vector2(FLIGHT.y,FLIGHT.z),Vector2(top-.42,top),ACROSS,"court_walk",false)
 	floors.append(NEAR_BRIDGE)

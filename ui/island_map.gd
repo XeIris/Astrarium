@@ -351,7 +351,7 @@ class Marks extends Control:
 			draw_polyline(to*(row[0] as PackedVector2Array), how[0], maxf(how[1]/each, how[2]), true)
 		if each < 6.0:
 			for car: Motorcar in ex.campus.cars.cars.values():
-				if car == ex.campus.cars.driven: continue
+				if car == ex.campus.cars.driven or not ex.campus.cars.kept(car): continue
 				var p := to*Vector2(car.at.x, car.at.z)
 				if not frame.has_point(p): continue
 				draw_set_transform(p, turn-car.yaw)

@@ -249,6 +249,54 @@ func name_at(p: Vector2) -> String:
 	var q := near(p,30.)
 	return "" if q==null else str(q.spec.name)
 
+var _parked := {}
+## Which parked cars are not where the town has them, and how often that has changed.
+var missing := {}
+var told := 0
+
+static func name_of(q: Quarter, cell: Vector2i, n: int) -> String:
+	return "%s:%d:%d:%d" % [q.id,cell.x,cell.y,n]
+
+func miss(id: String, gone: bool) -> void:
+	if missing.has(id)==gone: return
+	if gone: missing[id] = true
+	else: missing.erase(id)
+	told += 1
+
+# The cars of a block, each [id (name_of), what it is to a Motorcar, where the middle of its box stands with its nose to -z, its colour].
+func _cars(q: Quarter, cell: Vector2i) -> Array:
+	var key := [q.id,cell]
+	if _parked.has(key): return _parked[key]
+	var out := []
+	var all := things(q,cell)
+	for n in all.size():
+		if not TownStreet.DRIVEN.has(all[n].id): continue
+		var kind: String = TownStreet.DRIVEN[all[n].id]
+		out.append([name_of(q,cell,n),kind,all[n].pose(q)*Transform3D(Basis(Vector3.UP,PI*.5),Vector3(0.,0.,-Motorcar.KINDS[kind].box.x)),int(fposmod(all[n].seed*37.3,1.)*9.999)])
+	_parked[key] = out
+	return out
+
+## The cars parked within `room` metres of p that nobody has taken.
+func parked(p: Vector2, room: float) -> Array:
+	var out := []
+	for q in quarters:
+		if p.distance_squared_to(q.at)>(q.reach+room+20.)**2: continue
+		var c := Vector2i((q.to(p)/q.pitch).round())
+		for x in range(c.x-1,c.x+2):
+			for y in range(c.y-1,c.y+2):
+				if not q.ground.has(Vector2i(x,y)): continue
+				for row: Array in _cars(q,Vector2i(x,y)):
+					if not missing.has(row[0]) and flat((row[2] as Transform3D).origin).distance_squared_to(p)<room*room: out.append(row)
+	return out
+
+## The colour of the car that is called so, one of ten, or -1.
+func coloured(id: String) -> int:
+	var bits := id.split(":")
+	for q in quarters:
+		if q.id!=bits[0] or not q.ground.has(Vector2i(int(bits[1]),int(bits[2]))): continue
+		for row: Array in _cars(q,Vector2i(int(bits[1]),int(bits[2]))): if row[0]==id: return row[3]
+	return -1
+
 var _walls := {}
 # What stands on a block, as rectangles of its quarter's own metres: [what stops her, what stops a view, what is over her head], each [on, from, to].
 func _walled(q: Quarter, cell: Vector2i) -> Array:
@@ -257,16 +305,23 @@ func _walled(q: Quarter, cell: Vector2i) -> Array:
 	var stop := []
 	var hide := []
 	var over := []
-	for lot in lots(q,cell)+things(q,cell):
+	var all := lots(q,cell)
+	var plots := all.size()
+	all.append_array(things(q,cell))
+	for n in all.size():
+		var lot := all[n]
+		# A parked car can be driven away: whose it is goes with its boxes.
+		var id := name_of(q,cell,n-plots) if n>=plots and TownStreet.DRIVEN.has(lot.id) else ""
 		var shape := TownKit.model(lot.id)
 		var r := lot.right(q)
 		for k in 2:
 			for box: AABB in (shape.solids if k==0 else shape.hoods):
 				var a := lot.at+r*box.position.x+lot.face*box.position.z
 				var b := lot.at+r*box.end.x+lot.face*box.end.z
-				var row := [Rect2(a.min(b),(a-b).abs()),lot.y+box.position.y,lot.y+box.end.y]
+				var row := [Rect2(a.min(b),(a-b).abs()),lot.y+box.position.y,lot.y+box.end.y,id]
 				if k==0: stop.append(row)
-				if box.size[box.size.max_axis_index()]>1.8: hide.append(row)
+				# A view goes over a bench, but not through the roof on a wall.
+				if box.size[box.size.max_axis_index()]>1.8 and box.end.y>1.2: hide.append([row[0],row[1],lot.y+shape.bounds().end.y if box.end.y>.5*shape.bounds().end.y else row[2],id])
 				if k==1 and box.position.y>1.9: over.append(row)
 	_walls[key] = [stop,hide,over]
 	return _walls[key]
@@ -289,17 +344,20 @@ func roofs(p: Vector2, room: float) -> Array[Array]:
 
 ## The way out of whatever stands there for a disc of radius `r` at p, whose foot is at `foot` and which is `high` tall.
 func shove(p: Vector2, r: float, foot: float, high := 1.6) -> Vector2:
-	var q := near(p,r+1.)
-	if q==null: return Vector2.ZERO
-	var on := q.to(p)
-	var was := on
-	var c := Vector2i((on/q.pitch).round())
-	if not q.ground.has(c): return Vector2.ZERO
-	var rows: Array = _walled(q,c)[0]
-	for k in 2:
-		for row: Array in rows:
-			if row[1]<foot+high and row[2]>foot+.25: on = Precinct._push(on,row[0],r)
-	return q.along*(on.x-was.x)+q.across*(on.y-was.y)
+	var out := Vector2.ZERO
+	for q in quarters:
+		if p.distance_squared_to(q.at)>(q.reach+60.)**2: continue
+		var on := q.to(p+out)
+		var was := on
+		# What stands in a street belongs to the block on its side of it.
+		var c := Vector2i((on/q.pitch).round())
+		if not q.ground.has(c): continue
+		var rows: Array = _walled(q,c)[0]
+		for k in 2:
+			for row: Array in rows:
+				if row[1]<foot+high and row[2]>foot+.25 and not missing.has(row[3]): on = Precinct._push(on,row[0],r)
+		out += q.along*(on.x-was.x)+q.across*(on.y-was.y)
+	return out
 
 ## How far from a toward b a view gets before a wall, 0 to 1.
 func sight(a: Vector3, b: Vector3) -> float:
@@ -310,11 +368,12 @@ func sight(a: Vector3, b: Vector3) -> float:
 	var to_ := q.to(flat(b))
 	var best := 1.
 	var seen := {}
-	for p: Vector2 in [from,to_]:
+	for p: Vector2 in [from,to_,(from+to_)*.5]:
 		var c := Vector2i((p/q.pitch).round())
 		if seen.has(c) or not q.ground.has(c): continue
 		seen[c] = true
 		for row: Array in _walled(q,c)[1]:
+			if missing.has(row[3]): continue
 			var on: Rect2 = row[0]
 			var box := AABB(Vector3(on.position.x,row[1],on.position.y),Vector3(on.size.x,row[2]-row[1],on.size.y)).grow(.12)
 			var hit: Variant = box.intersects_segment(Vector3(from.x,a.y,from.y),Vector3(to_.x,b.y,to_.y))
