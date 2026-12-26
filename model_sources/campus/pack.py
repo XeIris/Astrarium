@@ -28,4 +28,4 @@ def main(src, dst):
         if not settings.exists(): settings.write_text(SETTINGS)
         print("PACKED", out.name, out.stat().st_size//1024, "KB")
 
-main(*sys.argv[1:3])
+if __name__ == "__main__": main(*sys.argv[1:3])

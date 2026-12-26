@@ -92,6 +92,7 @@ def cyl(a, b, radius, mat="metal", end=None, sides=20, bevel=.002, grain=None):
     a, b = Vector(a), Vector(b); y = b-a; long = y.length; r1 = radius if end is None else end
     e = min(bevel, radius*.4, long*.3)
     prof = [(0, 0), (max(radius-e, 0), 0), (radius, e), (r1, long-e), (max(r1-e, 0), long), (0, long)]
+    prof = [q for q, was in zip(prof, [None]+prof) if q != was]
     p = lathe(prof, mat, sides, grain or y.normalized())
     rot = Vector((0, 1, 0)).rotation_difference(y.normalized()).to_matrix()
     bmesh.ops.rotate(p.bm, verts=p.bm.verts, cent=(0, 0, 0), matrix=rot)

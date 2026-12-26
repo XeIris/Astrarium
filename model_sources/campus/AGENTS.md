@@ -6,13 +6,15 @@ downloaded assets, and nothing taken from another game.
     model_sources/campus/build.sh surfaces [name ...]     shared tiles, from surfaces.py
     model_sources/campus/build.sh maps AREA [name ...]    an area's own tiles, from AREA.py
     model_sources/campus/build.sh props AREA [name ...]   an area's models, from AREA_props.py
+    model_sources/campus/build.sh town tiles|rooms|signs  what the towns are made of: town.py, town_rooms.py, town_signs.py
     python3 model_sources/campus/station_signs.py         the station's lettering and its map of the island
     python3 tools/check.py --timeout 100 --stall 50 --run --headless --path . --import   then import them
 
 Areas and their builders: `academy`, `launch` (with `launch_pads` and `launch_yard`), `works` (Manufacturing),
 `harbour` (Trade & Recreation), `research` (with the observatory), `room`, `station`, `train`, `scenery`, `motor`
 (the car and the minibus). Run `build.sh island` after moving an area, a road or the line in `Crescent`: it shapes
-the country's heights and woods to them.
+the country's heights and woods to them, and works out which shores the swell reaches. A quarter of a town
+(`Towns.QUARTERS`) is levelled by its `ease`, so moving one asks for the same.
 
 ## A finish
 
@@ -51,6 +53,28 @@ made from, how is it joined, what did a hand or a boot wear? Then model that, at
   as the seats against a car's wall. `Part.shift` pins a part to a place on its tile, such as a picture on a sheet.
 - List its id in the area's `PROPS`, which is also what loads it. A worker thread builds Launch and the pads and may
   load nothing, so every file must come through `Finishes.files()`.
+
+## A town's building
+
+What stands in a town is there three times. From far off it is boxes (`Shape.masses`), from some 95 m to 420 m a plain solid whose
+windows the shader draws (`sim/expedition/town_*.gd`), and round the eye a model from `town_*.py` here with every window, door and
+gutter in it. `town_kit.py` is what those models are made with, and its head says how finishes are written.
+
+    model_sources/campus/build.sh town homes [name ...]     the models of town_homes.py, into assets/campus/town/
+
+- A district is a pair of files: `sim/expedition/town_homes.gd` has the rows (`MODELS`), the plain solids and what stops her, and
+  `town_homes.py` the near models of the same names. Change a shape in both, or a street jumps as she walks down it.
+- `Wall(style, wide)` lays windows out by the shader's own numbers. A pane made with it has the same blind down and the same lamp on
+  as the plain model's window. Keep to it wherever the plain model has painted windows.
+- A pane looks into a room (`KINDS`), so a wall behind glass is never needed. One shop front is one room.
+- `fine()` is what only the full model has, within 26 m: glazing bars, louvres, ironwork, knobs. What is left is drawn to 95 m, a
+  hundred times over in a street, and is most of the cost. Look at the `mid` count that the builder prints.
+- Budgets, full and light: a house or an office 16000 and 3300, a street thing 8000 and 1300, a building there is one of 90000 and
+  26000. `campuscheck part=near` holds them, and that the model fills the plain one's box and is solid where she is stopped.
+- A model throws the shadow of the next plainer one, so nothing in the light model may be missing that throws a shadow worth seeing.
+- The house's own colours come from its number: `:wall`, `:accent` for doors and shutters, `:trim` for what is painted pale. A street
+  of one model needs them, or it is one house forty times.
+- What is seen only near by, such as a bench, has no plain solids, only `solids`, and stands where `TownStreet.about` says.
 
 ## Light
 
