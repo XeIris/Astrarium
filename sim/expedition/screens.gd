@@ -36,7 +36,9 @@ func _init(for_: Campus) -> void:
 ## What a material shows from now on: `show` at `px` pixels, for the area `on` when it is one of its own.
 func sheet(show: String, px: Vector2i, on: Precinct = null) -> Sheet:
 	var key := "%s %s %s" % [show,px,"" if on==null or SHOWS.has(show) else on.title]
-	if _sheets.has(key): return _sheets[key]
+	if _sheets.has(key):
+		if on==null: _sheets[key].always = true
+		return _sheets[key]
 	var port := SubViewport.new()
 	port.size = px
 	port.disable_3d = true
@@ -47,6 +49,7 @@ func sheet(show: String, px: Vector2i, on: Precinct = null) -> Sheet:
 	out.size = px
 	out.show = show
 	out.on = on
+	out.always = on==null
 	out.board = self
 	port.add_child(out)
 	add_child(port)
@@ -85,7 +88,7 @@ func hang(on: Precinct, node: Node3D) -> void:
 		it.transform = row.at
 		it.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		node.add_child(it)
-		sheet(row.show,row.px,on).spots.append(row.at.origin)
+		sheet(row.show,row.px,on).spots.append([on,row.at.origin])
 
 ## Look again at what each has to say. `at` is where she is.
 func advance(dt: float, at: Vector3) -> void:
@@ -94,7 +97,7 @@ func advance(dt: float, at: Vector3) -> void:
 	_since = 0.
 	_at = at
 	for one: Sheet in _sheets.values():
-		if one.on!=null and (not _hers(one.on) or not one.spots.any(func(p: Vector3) -> bool: return p.distance_squared_to(at)<NEAR*NEAR)): continue
+		if not one.always and not one.spots.any(func(spot: Array) -> bool: return _hers(spot[0]) and (spot[1] as Vector3).distance_squared_to(at)<NEAR*NEAR): continue
 		var says: Variant = call("_tell_"+one.show) if SHOWS.has(one.show) else one.on.tell(one.show,campus)
 		if one.told!=null and one.told==says: continue
 		one.told = says
@@ -217,17 +220,20 @@ func _paint_map(s: Sheet, d: Dictionary) -> void:
 	var top := _on_map(Vector2(Crescent.SUMMIT.x,Crescent.SUMMIT.y))
 	s.draw_dashed_line(foot,top,INK,3.,9.)
 	s.draw_colored_polygon(PackedVector2Array([top+Vector2(-13.,9.),top+Vector2(13.,9.),top+Vector2(0.,-14.)]),INK)
-	s.words(top+Vector2(18.,-2.),"Observatory",20,INK,-1,700)
+	s.words(top+Vector2(0.,-32.),"Observatory",20,INK,0,700)
 	for id: String in Crescent.stops():
 		var p := _on_map(Crescent.map(Crescent.frame(id)*Crescent.DOCK))
 		var here: bool = id==d.here and not d.riding
 		s.dot(p,14. if here else 11.,ORANGE if here else INK)
 		s.dot(p,6.,PAPER)
 		# Names lie clear of the line and of each other.
-		var side := -1 if id in ["terrace","launch"] else 1
+		var side := -1 if id in ["terrace","launch","air"] else 1
 		var name_: String = Crescent.STOPS[id].name
 		var wide := HudTheme.font("disp",700).get_string_size(name_,HORIZONTAL_ALIGNMENT_LEFT,-1,23).x+18.
 		var box_ := Rect2(p.x+(20. if side<0 else -20.-wide),p.y-17.,wide,34.)
+		# Trade's goes under the bend, or it would run over the Airport, and Research's under the line, off the observatory.
+		if id=="trade": box_.position = Vector2(p.x-34.,p.y+38.)
+		elif id=="research": box_.position = Vector2(p.x+4.,p.y+26.)
 		box_.position.x = clampf(box_.position.x,4.,596.-wide)
 		s.box(box_,PAPER,5.)
 		s.words(box_.position+Vector2(9.,17.),name_,23,INK,-1,700)
@@ -240,13 +246,13 @@ func _paint_map(s: Sheet, d: Dictionary) -> void:
 	s.words(Vector2(556.,42.),"N",22,PAPER,0,700)
 	s.rule(Vector2(556.,28.),Vector2(556.,10.),PAPER,4.)
 	s.words(Vector2(30.,812.),"You are here: "+Crescent.STOPS[d.here].name if not d.riding else "Where this train is",24,INK,-1,700)
-	var y := 848.
+	var y := 845.
 	for id: String in Crescent.stops():
 		if id==d.here: continue
 		var line_ := _quickest(d.here,id)
-		s.words(Vector2(30.,y),Crescent.STOPS[id].name,21,INK)
-		s.words(Vector2(570.,y),line_,21,INK,1)
-		y += 30.
+		s.words(Vector2(30.,y),Crescent.STOPS[id].name,20,INK)
+		s.words(Vector2(570.,y),line_,20,INK,1)
+		y += 26.
 
 func _quickest(from: String, to: String) -> String:
 	var least := INF

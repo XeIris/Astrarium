@@ -88,7 +88,8 @@ version). `Expedition.error` refuses an unknown field, a place she could not sta
 a part this game does not have. It holds no errand or fade under way: saving waits for it.
 On the Moon the lander's row holds the whole flight, as above, and the pin and seed its
 ground was surveyed from, so the same ground is built under it. Versions 1 (the spaceport
-only), 2 (before the train) and 3 (before the other areas, the weather and the cars) still load. While another mode has the stage, a save holds the expedition that waits.
+only), 2 (before the train), 3 (before the other areas, the weather and the cars) and 4 (before the Airport and the trams) still load: a ride that would
+now pass the Airport is put on the leg it was on. A save made aboard a tram has her on the platform of its next stop. While another mode has the stage, a save holds the expedition that waits.
 
 **explore** (Planetary exploration): the world explored (by index), the pin's number
 in its sequence, whether a pin was still to drop, and whether you were standing on it.

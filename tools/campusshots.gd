@@ -6,7 +6,11 @@ extends Node
 # `perf=1` times each view with vsync off instead of only photographing it: median frame,
 # draw calls and primitives, as JSON in the same directory. Needs a window. `quality=` and
 # `lighting=` pick the settings (low|medium|high|ultra, low|medium|high). To try something without
-# editing it: `env.ssao_enabled=true`, `finish.terrazzo.gloss=.1`, `finish.wall.tint=b0a090`.
+# editing it: `env.ssao_enabled=true`, `finish.terrazzo.gloss=.1`, `finish.wall.tint=b0a090`,
+# `shader.town=other` for the material's shader.
+# `at="oldtown,shop_3,2;4.6,1.65,8.4;-1.6,3.7,-1;66"` takes a building of a quarter from a point of its own metres toward another, with
+# a lens so many degrees high; more of them after a `|`, and `name=` what the pictures are called.
+# `lod=1` also times each view with the towns drawn in other ways, and `load=1` how long the island takes to bring in.
 
 const SIZE := Vector2i(1600, 900)
 const BATCH := 24
@@ -335,6 +339,94 @@ const VIEWS := {
 		"pad_south": ["pad-a", Vector3(20.0, 2.0, -52.0), Vector3(40.0, 3.0, -30.0), 62.0, {}],
 		"mirror": ["launch", Vector3(119.6, 1.75, 156.6), Vector3(118.4, 1.35, 151.3), 58.0, {"her": Vector3(118.6, 0, 153.3), "seen": true}],
 	},
+	# The towns, from points of the map: km east and north of Pad A, and metres over the ground there.
+	"town": {
+		"oldtown": ["map", Vector3(-15.150, -4.665, 1.9), Vector3(-15.040, -4.610, 5.0), 62.0, {}],
+		"square": ["map", Vector3(-15.165, -4.655, 2.2), Vector3(-15.110, -4.625, 3.0), 66.0, {}],
+		"roofs": ["map", Vector3(-15.330, -5.020, 90.0), Vector3(-14.700, -4.500, 10.0), 58.0, {}],
+		"downtown": ["map", Vector3(-14.420, -4.525, 2.0), Vector3(-14.200, -4.400, 60.0), 74.0, {}],
+		"concert": ["map", Vector3(-14.360, -4.330, 14.0), Vector3(-14.420, -4.290, 10.0), 62.0, {}],
+		"city": ["map", Vector3(-15.900, -5.500, 260.0), Vector3(-14.300, -4.350, 40.0), 52.0, {}],
+		"southbeach": ["map", Vector3(-14.170, -6.990, 1.9), Vector3(-14.060, -7.150, 4.0), 62.0, {}],
+		"south_up": ["map", Vector3(-15.150, -7.100, 180.0), Vector3(-14.000, -7.000, 0.0), 56.0, {}],
+		"waterline": ["map", Vector3(-14.6085, -7.3075, 1.7), Vector3(-14.660, -7.340, 1.0), 58.0, {}],
+		"eastside": ["map", Vector3(-13.330, -4.520, 24.0), Vector3(-13.050, -4.280, 12.0), 60.0, {}],
+		"university": ["map", Vector3(-0.880, 6.700, 26.0), Vector3(-0.880, 7.200, 14.0), 62.0, {}],
+		"court": ["map", Vector3(-1.030, 7.060, 2.0), Vector3(-1.000, 7.150, 10.0), 70.0, {}],
+		"northshore": ["map", Vector3(-1.150, 9.830, 34.0), Vector3(-0.700, 10.050, 0.0), 58.0, {}],
+		"research": ["map", Vector3(-7.300, 9.900, 30.0), Vector3(-6.900, 10.300, 0.0), 58.0, {}],
+		"museum": ["map", Vector3(-7.960, 0.780, 34.0), Vector3(-8.200, 0.880, 10.0), 62.0, {}],
+		"rockets": ["map", Vector3(-8.180, 0.800, 2.0), Vector3(-8.300, 0.890, 34.0), 76.0, {}],
+		"power": ["map", Vector3(-16.380, 3.900, 60.0), Vector3(-16.800, 4.120, 20.0), 56.0, {}],
+		"wind": ["map", Vector3(-16.300, 0.300, 30.0), Vector3(-16.900, 1.900, 60.0), 58.0, {}],
+		"farms": ["map", Vector3(-14.900, 0.000, 70.0), Vector3(-14.000, 0.800, 0.0), 58.0, {}],
+		"solar": ["map", Vector3(-6.900, -5.200, 30.0), Vector3(-6.500, -5.450, 0.0), 58.0, {}],
+		"village": ["map", Vector3(-5.200, 3.000, 24.0), Vector3(-5.560, 3.200, 0.0), 60.0, {}],
+		"jetty": ["map", Vector3(-5.1354, 3.0748, 3.6), Vector3(-5.1001, 3.0787, 1.0), 62.0, {}],
+		"pier": ["map", Vector3(-5.1319, 3.0827, 3.2), Vector3(-5.0900, 3.0833, 1.6), 62.0, {}],
+		"boats": ["map", Vector3(-5.1152, 3.0795, 3.0), Vector3(-5.1065, 3.0824, 0.6), 60.0, {}],
+		"yards": ["map", Vector3(-10.300, -0.250, 60.0), Vector3(-10.740, -0.660, 0.0), 58.0, {}],
+		"airport": ["air", Vector3(150.0, 95.0, 480.0), Vector3(-90.0, 0.0, 190.0), 60.0, {}],
+		"apron": ["air", Vector3(-70.0, 2.1, 246.0), Vector3(20.0, 9.0, 216.0), 74.0, {}],
+		"terminal": ["air", Vector3(112.0, 2.2, 226.0), Vector3(62.0, 6.0, 206.0), 74.0, {}],
+		"hall": ["air", Vector3(56.0, 2.1, 214.0), Vector3(20.0, 3.6, 205.0), 74.0, {"her": Vector3(52.0, 0.0, 212.0)}],
+		"taxiway": ["air", Vector3(-440.0, 30.0, 180.0), Vector3(-1200.0, 0.0, 420.0), 60.0, {}],
+		"stop": ["tram", ["city", 2, 1], [Vector3(6.0, 1.9, 13.0), Vector3(-2.0, 1.4, -3.0)], 66.0, {}],
+		"street": ["tram", ["city", 4, 1], [Vector3(1.6, 1.6, 26.0), Vector3(-2.0, 1.6, -8.0)], 66.0, {}],
+		"shore": ["tram", ["north", 3, 1], [Vector3(7.0, 2.4, 16.0), Vector3(-2.0, 1.4, 0.0)], 62.0, {}],
+		"lakeside": ["tram", ["lake", 1, 1], [Vector3(9.0, 3.4, 20.0), Vector3(-2.0, 1.4, 0.0)], 62.0, {}],
+		"campus": ["tram", ["north", 0, 1], [Vector3(9.0, 3.4, 20.0), Vector3(-2.0, 1.4, 0.0)], 62.0, {}],
+		"aboard": ["tram", ["city", 4, 1], [Vector3(-1.9, 2.0, -11.0), Vector3(-1.9, 1.6, 4.0)], 76.0, {}],
+		"bridge": ["trade", Vector3(196.0, 7.0, 296.0), Vector3(158.0, 3.0, 262.0), 66.0, {}],
+	},
+	# One building of a quarter, from its own metres: [quarter, model, which one from the middle out], x along its street and z out
+	# to it, from the middle of its front.
+	"lot": {
+		"shophouse": ["lot", ["oldtown", "shop_3", 3], [Vector3(4.6, 1.65, 8.4), Vector3(-1.6, 3.7, -1.0)], 66.0, {}],
+		"arcade": ["lot", ["oldtown", "shop_3", 3], [Vector3(5.0, 1.62, -1.2), Vector3(-6.0, 1.7, -1.5)], 66.0, {}],
+		"shopfront": ["lot", ["oldtown", "shop_3", 3], [Vector3(0.9, 1.6, 0.7), Vector3(-0.3, 1.5, -3.0)], 62.0, {}],
+		"oldstreet": ["lot", ["oldtown", "shop_4", 2], [Vector3(16.0, 1.7, 7.6), Vector3(-30.0, 5.0, 4.0)], 60.0, {}],
+		"terrace": ["lot", ["southbeach", "town_a", 4], [Vector3(6.4, 1.65, 9.6), Vector3(-1.4, 4.2, -1.0)], 66.0, {}],
+		"door": ["lot", ["southbeach", "town_a", 4], [Vector3(0.6, 1.62, 3.6), Vector3(-1.7, 1.7, 0.0)], 56.0, {}],
+		"gable": ["lot", ["southbeach", "town_b", 4], [Vector3(-6.0, 1.65, 11.0), Vector3(1.0, 6.0, -1.0)], 66.0, {}],
+		"mansard": ["lot", ["shore", "town_c", 2], [Vector3(7.0, 1.65, 11.0), Vector3(-1.0, 6.4, -1.0)], 66.0, {}],
+		"semi": ["lot", ["southbeach", "semi", 2], [Vector3(9.0, 1.65, 12.0), Vector3(-1.0, 3.6, -1.0)], 62.0, {}],
+		"villa": ["lot", ["northbeach", "villa", 1], [Vector3(8.0, 1.65, 11.0), Vector3(-0.6, 3.0, -1.0)], 62.0, {}],
+		"cottage": ["lot", ["baywick", "cottage", 1], [Vector3(7.0, 1.65, 9.0), Vector3(-0.6, 2.4, -1.0)], 62.0, {}],
+		"farm": ["lot", ["farms", "farmhouse", 0], [Vector3(6.0, 1.75, 14.0), Vector3(-4.0, 3.4, -14.0)], 70.0, {}],
+		"flats": ["lot", ["eastside", "flats_5", 1], [Vector3(16.0, 1.65, 17.0), Vector3(-3.0, 6.0, -1.0)], 68.0, {}],
+		"flats_foot": ["lot", ["eastside", "flats_5", 1], [Vector3(7.0, 1.65, 6.4), Vector3(-4.0, 2.2, 0.0)], 66.0, {}],
+		"point": ["lot", ["eastside", "flats_12", 0], [Vector3(20.0, 1.65, 26.0), Vector3(0.0, 16.0, -6.0)], 72.0, {}],
+		"office": ["lot", ["downtown", "mid_10", 2], [Vector3(16.0, 1.65, 17.0), Vector3(-6.0, 7.0, -2.0)], 72.0, {}],
+		"lobby": ["lot", ["downtown", "mid_10", 2], [Vector3(6.0, 1.65, 6.4), Vector3(-5.0, 2.2, -2.0)], 66.0, {}],
+		"tower": ["lot", ["downtown", "tower_c", 0], [Vector3(20.0, 1.7, 22.0), Vector3(-2.0, 36.0, -18.0)], 80.0, {}],
+		"tower_foot": ["lot", ["downtown", "tower_a", 0], [Vector3(12.0, 1.65, 9.0), Vector3(-6.0, 3.6, 0.0)], 68.0, {}],
+		"skyline": ["lot", ["downtown", "tower_d", 0], [Vector3(-260.0, 40.0, 420.0), Vector3(10.0, 80.0, -40.0)], 58.0, {}],
+		"hotel": ["lot", ["downtown", "hotel", 0], [Vector3(30.0, 1.7, 26.0), Vector3(-10.0, 14.0, -20.0)], 74.0, {}],
+		"concert": ["lot", ["downtown", "concert", 0], [Vector3(38.0, 1.7, 26.0), Vector3(-6.0, 12.0, -30.0)], 74.0, {}],
+		"hospital": ["lot", ["eastside", "hospital", 0], [Vector3(30.0, 1.7, 20.0), Vector3(-4.0, 9.0, -30.0)], 74.0, {}],
+		"market": ["lot", ["oldtown", "market", 0], [Vector3(12.0, 1.65, 7.0), Vector3(-4.0, 2.0, -9.0)], 70.0, {}],
+		"stalls": ["lot", ["oldtown", "market", 0], [Vector3(3.4, 1.62, -8.8), Vector3(-9.0, 1.1, -12.0)], 66.0, {}],
+		"bench": ["lot", ["oldtown", "bench", 0], [Vector3(1.6, 1.4, 2.4), Vector3(0.0, 0.4, -0.3)], 56.0, {}],
+		"fountain": ["lot", ["oldtown", "fountain", 0], [Vector3(8.0, 1.65, 6.0), Vector3(0.0, 1.2, -6.0)], 60.0, {}],
+		"bandstand": ["lot", ["downtown", "bandstand", 0], [Vector3(9.0, 1.65, 9.0), Vector3(0.0, 2.2, -4.5)], 60.0, {}],
+		"school": ["lot", ["southbeach", "school", 0], [Vector3(24.0, 1.7, 9.0), Vector3(-6.0, 4.0, -30.0)], 72.0, {}],
+		"clinic": ["lot", ["shore", "clinic", 0], [Vector3(20.0, 1.7, 9.0), Vector3(-6.0, 3.0, -14.0)], 72.0, {}],
+		"quad": ["lot", ["university", "quad", 0], [Vector3(12.0, 1.65, 12.0), Vector3(-4.0, 7.0, 0.0)], 74.0, {}],
+		"court": ["lot", ["university", "quad", 0], [Vector3(20.0, 1.65, -24.0), Vector3(-20.0, 6.0, -70.0)], 74.0, {}],
+		"hall": ["lot", ["university", "great_hall", 0], [Vector3(30.0, 1.7, -6.0), Vector3(0.0, 14.0, -44.0)], 76.0, {}],
+		"library": ["lot", ["university", "library", 0], [Vector3(16.0, 1.7, 4.0), Vector3(-6.0, 9.0, -24.0)], 74.0, {}],
+		"union": ["lot", ["university", "union", 0], [Vector3(20.0, 1.7, -4.0), Vector3(-10.0, 5.0, -30.0)], 74.0, {}],
+		"lab": ["lot", ["research", "lab_a", 0], [Vector3(20.0, 1.7, 13.0), Vector3(-10.0, 5.0, -2.0)], 72.0, {}],
+		"shed": ["lot", ["research", "works", 0], [Vector3(16.0, 1.7, 13.0), Vector3(-6.0, 3.6, -2.0)], 72.0, {}],
+		"museum_in": ["lot", ["museum", "museum", 0], [Vector3(-46.0, 1.7, -24.0), Vector3(-58.0, 5.0, -90.0)], 76.0, {}],
+		"museum_front": ["lot", ["museum", "museum", 0], [Vector3(-20.0, 1.7, 14.0), Vector3(-50.0, 10.0, -20.0)], 76.0, {}],
+		"garden": ["lot", ["museum", "museum", 0], [Vector3(-90.0, 1.7, -140.0), Vector3(-40.0, 24.0, -200.0)], 80.0, {}],
+		"moonyard": ["lot", ["moonyard", "moon", 0], [Vector3(-44.0, 1.7, -138.0), Vector3(-62.0, 3.0, -152.0)], 66.0, {}],
+		"marsyard": ["lot", ["marsyard", "mars", 0], [Vector3(-30.0, 1.7, -108.0), Vector3(-60.0, 4.0, -150.0)], 70.0, {}],
+		"reactor": ["lot", ["power", "power", 0], [Vector3(10.0, 1.8, 12.0), Vector3(-40.0, 22.0, -200.0)], 72.0, {}],
+		"switchyard": ["lot", ["power", "power", 0], [Vector3(-60.0, 1.8, -104.0), Vector3(-90.0, 8.0, -160.0)], 72.0, {}],
+	},
 	"scenery": {
 		"green": ["terrace", Vector3(-1.6, 2.0, 22.0), Vector3(2.0, 1.6, 60.0), 55.0, {}],
 		"trees": ["terrace", Vector3(-6.0, 1.7, 44.0), Vector3(6.0, 3.0, 58.0), 60.0, {}],
@@ -383,7 +475,16 @@ func _ready() -> void:
 	ex = main.expedition
 	main._start("expedition", true)
 	while ex.building or ex.campus == null: await get_tree().process_frame
-	var areas: Array = Array(args.area.split(",")) if args.has("area") else VIEWS.keys()
+	if args.get("load", "0") == "1": await _brought_in()
+	if args.has("at"):
+		var rows_: PackedStringArray = str(args.at).split("|")
+		for i in rows_.size():
+			var told := rows_[i].split(";")
+			var which := told[0].split(",")
+			var point := func(k: int) -> Vector3: return str_to_var("Vector3(%s)" % told[k])
+			var row := ["lot", [which[0], which[1], int(which[2])], [point.call(1), point.call(2)], float(told[3]), {}]
+			for sky: String in str(args.get("skies", "")).split(","): await take_row("lot", "%s%d" % [args.get("name", which[1]), i], row, sky)
+	var areas: Array = [] if args.has("at") else Array(args.area.split(",")) if args.has("area") else VIEWS.keys()
 	var only: Array = Array(args.view.split(",")) if args.has("view") else []
 	for area: String in areas:
 		for view: String in VIEWS.get(area, {}):
@@ -400,6 +501,7 @@ func _ready() -> void:
 func tried() -> void:
 	for key: String in args:
 		var part := key.split(".")
+		if part[0] == "shader": ex.campus.finishes[part[1]].shader = load("res://shaders/expedition/%s.gdshader" % args[key])
 		if part[0] not in ["env", "finish"]: continue
 		var value: Variant = str_to_var(args[key])
 		if value == null: value = Color(args[key])
@@ -407,13 +509,35 @@ func tried() -> void:
 		elif part[0] == "finish": ex.campus.finishes[part[1]].set_shader_parameter(part[2], value)
 
 func take(area: String, view: String, sky := "") -> void:
-	var row: Array = VIEWS[area][view]
+	await take_row(area, view, VIEWS[area][view], sky)
+
+func take_row(area: String, view: String, row: Array, sky: String) -> void:
 	var place: String = row[0]
 	var options: Dictionary = row[4]
+	if place == "tram":
+		var line := Trams.line(row[1][0])
+		var t := 0
+		while Trams.standing(line, 0, t) != row[1][1] or line.at(0, t).side != row[1][2]: t += 1
+		ex.clock = t+6.0
+		var stand := Trams.platform(line, row[1][1], row[1][2])
+		await _on_map(area, view, [place, stand*(row[2][0] as Vector3), stand*(row[2][1] as Vector3), row[3]], sky)
+		return
+	if place == "lot":
+		var pose := _lot(row[1])
+		await _on_map(area, view, ["tram", pose*(row[2][0] as Vector3), pose*(row[2][1] as Vector3), row[3]], sky)
+		return
+	if place == "map":
+		await _on_map(area, view, row, sky)
+		return
 	var stop: String = options.get("near", {"train": "launch", "cable": "summit"}.get(place, place))
 	if place != "terrace" or area == "academy":
 		ex._build_around(stop)
 		while not ex.campus._due.is_empty() or ex.campus._raising != null: ex.campus.attend(true)
+	await take_laid(area, view, row, sky)
+
+func take_laid(area: String, view: String, row: Array, sky: String) -> void:
+	var place: String = row[0]
+	var options: Dictionary = row[4]
 	ex.trip = null
 	ex.outside = false
 	ex.she.show_head(true)
@@ -425,7 +549,7 @@ func take(area: String, view: String, sky := "") -> void:
 	elif place == "cable":
 		ex._go_to("cable")
 		ex.trip = Expedition.Trip.new("research", "summit", float(options.ride))
-	else: ex._go_to(place)
+	elif place != "road": ex._go_to(place)
 	ex.motion.move_to(ex.ground)
 	ex._doors_of_train()
 	# Out of the picture, but somewhere she can stand.
@@ -456,22 +580,143 @@ func take(area: String, view: String, sky := "") -> void:
 	get_viewport().get_texture().get_image().save_png(str(args.shots).path_join("%s-%s%s.png" % [area, view, "" if sky == "" else "-"+sky.replace(":", "-")]))
 	var out := {"view": area+"-"+view+("" if sky == "" else "-"+sky.replace(":", "-")), "draws": RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME),
 		"primitives": RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME)}
-	if args.get("perf", "0") == "1":
-		# macOS holds a presented window to the display's rate, so draw without presenting and end each
-		# batch by reading the picture back, which waits for the GPU.
-		var spent := []
-		for batch in 7:
-			var t := Time.get_ticks_usec()
-			for i in BATCH:
-				main.pipe.prepare_frame(null, main.state.time)
-				RenderingServer.force_draw(false)
-			main.pipe.model_vp.get_texture().get_image()
-			if batch > 0: spent.append((Time.get_ticks_usec()-t)/1000.0/BATCH)
-		spent.sort()
-		out.ms = snappedf(spent[spent.size()/2], .001)
-		out.spread = snappedf(spent[-1]-spent[0], .001)
+	if args.get("perf", "0") == "1": out.merge(timed())
 	rows.append(out)
 	print("CAMPUSSHOTS ", out)
+	if args.get("lod", "0") == "1": _otherwise(out.view)
+
+# What a frame takes now. macOS holds a presented window to the display's rate, so draw without presenting and end each batch by
+# reading the picture back, which waits for the GPU.
+func timed(batches := 7) -> Dictionary:
+	var spent := []
+	for batch in batches:
+		var t := Time.get_ticks_usec()
+		for i in BATCH:
+			main.pipe.prepare_frame(null, main.state.time)
+			RenderingServer.force_draw(false)
+		main.pipe.model_vp.get_texture().get_image()
+		if batch > 0: spent.append((Time.get_ticks_usec()-t)/1000.0/BATCH)
+	spent.sort()
+	return {"ms": snappedf(spent[spent.size()/2], .001), "spread": snappedf(spent[-1]-spent[0], .001)}
+
+# The same view with the towns drawn in other ways: none of them, all as they are from near by, all as boxes, and at each of the
+# distances the settings offer. Each is timed next to the usual way, since a machine that warms up slows down.
+func _otherwise(view: String) -> void:
+	var towns: Array = ex.campus.towns
+	var parts := func(name_: String) -> Array: return towns.reduce(func(all: Array, t: TownView) -> Array: return all+t.get_children().filter(func(n: Node) -> bool: return n is GeometryInstance3D and n.get_meta("part", "Tree") == name_), [])
+	var swell: Variant = ex.campus.island.sea.material_override.get_shader_parameter("open_")
+	var shade: float = ex.campus.sun.directional_shadow_max_distance
+	var usual := func() -> void:
+		TownView.detail = 1.0
+		TownView.modelled = true
+		ex.campus.sun.directional_shadow_max_distance = shade
+		ex.campus.island.sea.material_override.set_shader_parameter("open_", swell)
+		ex.campus._settle()
+		for t: TownView in towns:
+			t.visible = true
+			for n in t.get_children(): if n is GeometryInstance3D: n.visible = true
+			t.stretch()
+			t.tend(ex.campus._frame*main.pipe.model_cam.position)
+	var ways := {
+		"no near models": func() -> void:
+			TownView.modelled = false
+			for t: TownView in towns:
+				t.stretch()
+				t.tend(ex.campus._frame*main.pipe.model_cam.position),
+		"no towns": func() -> void: for t: TownView in towns: t.visible = false,
+		"buildings whole at any distance": func() -> void:
+			for n: GeometryInstance3D in parts.call("Near"): n.visibility_range_end = 20000.0
+			for n: GeometryInstance3D in parts.call("Far"): n.visible = false,
+		"boxes only": func() -> void:
+			for n: GeometryInstance3D in parts.call("Near"): n.visible = false
+			for n: GeometryInstance3D in parts.call("Far"): n.visibility_range_begin = 0.0,
+		"no trees": func() -> void: for n: GeometryInstance3D in parts.call("Leaves")+parts.call("Tree"): n.visible = false,
+		"half as far": func() -> void:
+			TownView.detail = .5
+			for t: TownView in towns: t.stretch(),
+		"twice as far": func() -> void:
+			TownView.detail = 2.0
+			for t: TownView in towns: t.stretch(),
+		"boxes to 5 km": func() -> void: for n: GeometryInstance3D in parts.call("Far"): n.visibility_range_end = 5000.0,
+		"other places as outlines": _places_to.bind(0.0),
+		"places to 1.2 km": _places_to.bind(1200.0),
+		"every place whole": _places_to.bind(1e6),
+		"no breakers": func() -> void: ex.campus.island.sea.material_override.set_shader_parameter("open_", null),
+		"shadows to 140 m": func() -> void: ex.campus.sun.directional_shadow_max_distance = 140.0,
+	}
+	for name_: String in ways:
+		if args.has("way") and name_ not in str(args.way).split(","): continue
+		usual.call()
+		var before: Dictionary = timed(4)
+		ways[name_].call()
+		var with: Dictionary = timed(4)
+		print("CAMPUSLOD ", {"view": view, "way": name_, "usual": before.ms, "ms": with.ms, "saves": snappedf(before.ms-with.ms, .01), "draws": RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME), "primitives": RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME)})
+	usual.call()
+
+# Where the so-many-th building of a kind stands in a quarter, counted from its middle.
+func _lot(which: Array) -> Transform3D:
+	var towns := Towns.held()
+	for q in towns.quarters:
+		if q.id != which[0]: continue
+		var found := []
+		for cell: Vector2i in q.ground:
+			for lot in towns.lots(q, cell)+towns.things(q, cell):
+				if lot.id == which[1]: found.append([snappedf(lot.at.length(), .1), lot.at.x, lot.pose(q)])
+		found.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0] if a[0] != b[0] else a[1] < b[1])
+		return found[mini(which[2], found.size()-1)][2]
+	return Transform3D.IDENTITY
+
+func _places_to(reach: float) -> void:
+	var campus: Campus = ex.campus
+	for key: String in campus.areas: campus.areas[key].visible = key == campus.place or campus.areas[key].position.distance_to(campus.eye) < reach
+	for far: Dictionary in [campus.island.far_pads, campus.island.far_areas]:
+		for key: String in far: far[key].visible = not campus.areas.has(key) or not campus.areas[key].visible
+
+# How long all of it takes to bring in while she could be walking, and what of that holds up a frame.
+func _brought_in() -> void:
+	var began := Time.get_ticks_usec()
+	var held := {}
+	var holds := {}
+	var last := Performance.get_monitor(Performance.MEMORY_STATIC)
+	if args.get("towns", "1") == "0": ex.campus._due = ex.campus._due.filter(func(id: String) -> bool: return not id.begins_with(Campus.TOWN) and not id.begins_with(Campus.TRAMS) and id != Campus.STREETS)
+	var count: int = ex.campus._due.size()
+	var before := [Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED), Performance.get_monitor(Performance.MEMORY_STATIC)]
+	while not ex.campus._due.is_empty() or ex.campus._raising != null:
+		var id: String = ex.campus._raising.id if ex.campus._raising != null else ex.campus._due[0]
+		var t := Time.get_ticks_usec()
+		ex.campus.attend()
+		held[id] = maxf(held.get(id, 0.0), (Time.get_ticks_usec()-t)/1000.0)
+		var now := Performance.get_monitor(Performance.MEMORY_STATIC)
+		holds[id] = holds.get(id, 0.0)+(now-last)/1048576.0
+		last = now
+		await get_tree().process_frame
+	var large := holds.keys()
+	large.sort_custom(func(a: String, b: String) -> bool: return holds[a] > holds[b])
+	var slow := held.keys()
+	slow.sort_custom(func(a: String, b: String) -> bool: return held[a] > held[b])
+	print("CAMPUSLOAD ", {"pieces": count, "places": ex.campus.areas.keys(), "seconds": snappedf((Time.get_ticks_usec()-began)/1e6, .01), "slowest ms": slow.slice(0, 8).map(func(k: String) -> String: return "%s %.1f" % [k, held[k]]),
+		"largest MB": large.slice(0, 8).map(func(k: String) -> String: return "%s %.1f" % [k, holds[k]]), "video MB": snappedf((Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED)-before[0])/1048576.0, .1), "memory MB": snappedf((Performance.get_monitor(Performance.MEMORY_STATIC)-before[1])/1048576.0, .1), "all video MB": snappedf(Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED)/1048576.0, 1.0)})
+
+# From one point of the map toward another, standing in the open country under it.
+func _on_map(area: String, view: String, row: Array, sky: String) -> void:
+	var on := func(p: Vector3) -> Vector3:
+		if row[0] == "tram": return p
+		var at := Crescent.at(p.x, p.y)
+		at.y = maxf(Country.held().at(Vector2(at.x, at.z)), Crescent.WATER)+p.z
+		return at
+	var eye: Vector3 = on.call(row[1])
+	ex.trip = null
+	ex._round_about(eye)
+	# She stands in the open near by, on nobody's own ground, or she would take the view into it with her.
+	var her := eye
+	for k in 200:
+		her = eye+Vector3(cos(k*2.4), 0.0, sin(k*2.4))*k*12.0
+		if ex.campus.area_at(her) == "" and Wayside.dry(her) and Towns.held().clear(Vector2(her.x, her.z)) > 1.0: break
+	ex._lay_road(her)
+	while not ex.campus._due.is_empty() or ex.campus._raising != null: ex.campus.attend(true)
+	var into := ex.campus._frame.affine_inverse()
+	var laid := ["road", into*eye, into*(on.call(row[2]) as Vector3), row[3], {"her": Vector3.ZERO, "near": ""}]
+	await take_laid(area, view, laid, sky)
 
 func _drive(options: Dictionary) -> void:
 	ex._take_wheel(options.drive)

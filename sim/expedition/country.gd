@@ -15,6 +15,8 @@ var size := Vector2i.ZERO
 var step := 64.
 var tall := PackedFloat32Array()
 var cover := PackedByteArray()
+## How open the water there is to the swell.
+var swell := PackedByteArray()
 ## The terrace's metres to metres east and south of the grid's north-pointing first corner.
 var into := Transform3D.IDENTITY
 
@@ -33,6 +35,7 @@ func _init() -> void:
 	var corner := Vector2(head.decode_float(12),head.decode_float(16))
 	tall = f.get_buffer(size.x*size.y*4).to_float32_array()
 	cover = f.get_buffer(size.x*size.y*4)
+	swell = f.get_buffer(size.x*size.y)
 	var out := Transform3D(Basis(Crescent.bearing(90.),Vector3.UP,Crescent.bearing(180.)).orthonormalized(),Crescent.at(corner.x,corner.y))
 	into = out.affine_inverse()
 
@@ -59,6 +62,9 @@ func draw(mat: ShaderMaterial, sea: ShaderMaterial) -> Node3D:
 	var heights := ImageTexture.create_from_image(Image.create_from_data(size.x,size.y,false,Image.FORMAT_RF,tall.to_byte_array()))
 	mat.set_shader_parameter("tall",heights)
 	sea.set_shader_parameter("tall",heights)
+	var open_ := ImageTexture.create_from_image(Image.create_from_data(size.x,size.y,false,Image.FORMAT_R8,swell))
+	sea.set_shader_parameter("open_",open_)
+	mat.set_shader_parameter("open_",open_)
 	# The map's metres to the grid's texture.
 	var g := Transform3D(Basis.from_scale(Vector3(1./(step*size.x),1.,-1./(step*size.y))),Vector3(.5/size.x,0.,.5/size.y))*into
 	sea.set_shader_parameter("country_x",Vector3(g.basis.x.x,g.basis.z.x,g.origin.x))

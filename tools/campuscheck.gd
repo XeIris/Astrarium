@@ -3,7 +3,8 @@ extends "res://tools/expeditioncheck.gd"
 # The campus beyond the terrace: the map and its line, the walk to the station, a whole
 # ride, one skipped, one saved half way, and the Launch area with its pads. State and
 # distances, so headless; `shots=/abs/dir` in a window writes a frame of each stop.
-# `part=ride`, `round`, `places`, `sky`, `drive` and `ground` need nothing of each other.
+# `part=ride`, `round`, `places`, `sky`, `drive`, `ground`, `town` and `tram` need nothing of each other. `near` is the last of `town`:
+# its near models against their plain ones, in seconds.
 #   Godot --headless --path . res://tools/campuscheck.tscn -- settings=default title=0 part=ride
 
 const Shed := preload("res://sim/expedition/shed.gd")
@@ -70,6 +71,22 @@ func _ready() -> void:
 		await under_the_line()
 		at_the_pads()
 		await the_map()
+	if part in ["", "town"]:
+		streets()
+		far_off()
+		await begin()
+		await house_walls()
+		await out_of_the_rain()
+		await without_a_hitch()
+		at_night()
+	if part in ["", "town", "near"]: near_by()
+	if part in ["", "tram"]:
+		timetable()
+		older()
+		await begin()
+		await by_tram()
+		await over_the_line()
+		await airside()
 	check("her boots stayed on the floor", worst_boot < .012, "%.1f mm off at %s" % [1000.0*worst_boot, worst_boot_at])
 	check("her body stayed out of the walls", worst_wall < .004, "%.1f mm in at %s" % [1000.0*worst_wall, worst_wall_at])
 	check("every door was open when she went through it", narrowest > .7, "%.2f open" % narrowest)
@@ -174,7 +191,7 @@ func the_line() -> void:
 		check("%s: bends included" % name_, worst.side < .8 and worst.lean < 12.5, "%.2f m/s2, %.1f deg" % [worst.side, worst.lean])
 		check("%s: clear of the ground each pad empties before a launch" % name_, worst.clear > 150.0, "%.0f m to spare" % worst.clear)
 		check("%s: and of the country it crosses" % name_, worst.low > .5, "%.1f m" % worst.low)
-	check("once round takes a quarter of an hour", sum > 780.0 and sum < 900.0, "%.0f s" % sum)
+	check("once round takes a quarter of an hour", sum > 840.0 and sum < 960.0, "%.0f s" % sum)
 	var there := Crescent.frame("launch")*Vector3(100, 0, 215)
 	for id: String in Crescent.PADS:
 		var pad: Dictionary = Crescent.PADS[id]
@@ -722,6 +739,7 @@ func from_car() -> float:
 	return (ex.campus._frame*ex.motion.pos).distance_to(ex.campus.cars.driven.at)
 
 # Keep to the right of the road for `seconds_`, as one who looks 14 m ahead would. The most it strayed, m.
+var strayed_at := ""
 func along_road(seconds_: float, way: int, fast: float) -> float:
 	var car := ex.campus.cars.driven
 	var worst := 0.0
@@ -736,7 +754,9 @@ func along_road(seconds_: float, way: int, fast: float) -> float:
 		press("foot_back", car.pace() > fast+2.0)
 		await frames(1)
 		var now := Roads.held().near(Vector2(car.at.x, car.at.z))
-		worst = maxf(worst, absf(now.get("off", 99.0)-1.8*way))
+		var by: float = absf(now.get("off", 99.0)-1.8*way)
+		if by > worst: strayed_at = "%.1f m off %.0f m along, at %s, %.1f m/s, %s" % [by, now.get("s", 0.0), Crescent.map(car.at), car.pace(), ex.campus.cars.walls(car.at, 1.6, car.at.y, 1.5)]
+		worst = maxf(worst, by)
 	for key in ["foot_left", "foot_right", "foot_forward", "foot_back"]: press(key, false)
 	return worst
 
@@ -807,6 +827,8 @@ func drives() -> void:
 	check("W drives it off", car.pace() > 2.0 and from_car() < .1, "%.1f m/s, she is %.2f m from it" % [car.pace(), from_car()])
 	await halt()
 	check("S stops it", car.still())
+	# Pointing a little the way the road runs, or square to it either lane would do.
+	car.yaw = lerp_angle(car.yaw, Roads.held().pose(Roads.held().nearest(Vector2(car.at.x, car.at.z))).basis.get_euler().y, .3)
 	tap("foot_wait")
 	await fade()
 	var on := Roads.held().near(Vector2(car.at.x, car.at.z))
@@ -814,7 +836,7 @@ func drives() -> void:
 	var began := Time.get_ticks_usec()
 	var strayed: float = await along_road(30.0, 1, 19.0)
 	var cost := (Time.get_ticks_usec()-began)/1000.0/(30.0/DT)
-	check("the keys can hold it to its side of the road at 70", strayed < 1.9, "%.2f m off" % strayed)
+	check("the keys can hold it to its side of the road at 70", strayed < 1.9, strayed_at)
 	print("     a driven frame takes %.2f ms here" % cost)
 	check("its wheels are on the road", absf(car.at.y-ex.campus.ground_at(car.at)) < .10, "%.2f m" % (car.at.y-ex.campus.ground_at(car.at)))
 	# The rest of the way out of the area is more of the same.
@@ -1162,7 +1184,10 @@ func _rooted() -> void:
 			var shrub: bool = int(b[o+16]) in Garden.KINDS.shrub_a.cells
 			tally.trees += 1
 			var road := Roads.held().near(Vector2(at.x, at.z))
-			if campus.hard_at(at) and not by_hand or not road.is_empty() and absf(road.off) < Roads.VERGE: tally["laid on"].append(at)
+			# A town's stand along its streets, on the pavement.
+			if node.get_parent() is TownView:
+				if indoors(at) > 0.0 or Trams.clear(Towns.flat(at)) < .5: tally["laid on"].append(at)
+			elif campus.hard_at(at) and not by_hand or not road.is_empty() and absf(road.off) < Roads.VERGE: tally["laid on"].append(at)
 			var foot: float = at.y-campus.ground_at(at)
 			if not by_hand and (foot > .13 or foot < (-.7 if shrub else -.4)): tally["off the ground"].append([at, foot])
 			# In a raised bed the whole bed stops them.
@@ -1248,9 +1273,8 @@ func uphill() -> void:
 					if rise > steepest:
 						steepest = rise
 						steepest_at = "%s %s to %s" % [id, was, ahead]
-				if k == 372:
-					last = ex.motion.pos
-					feet = ex.motion.feet.map(func(f): return f.sole.origin)
+				if k == 300: last = ex.motion.pos
+				if k == 372: feet = ex.motion.feet.map(func(f): return f.sole.origin)
 			if ex.motion.pos.distance_to(last) > .05: up += 1
 			else:
 				stood += 1
@@ -1428,6 +1452,7 @@ func under_the_line() -> void:
 	var tried := 0
 	var inside := 0
 	var leap := 0.0
+	var leapt_at := ""
 	var over := 0
 	for i in range(0, line.points.size(), 13):
 		if tried == 5: break
@@ -1455,7 +1480,9 @@ func under_the_line() -> void:
 			var at := line.near(Vector2(eye.x, eye.z))
 			if not at.is_empty() and absf(at.off) < Roads.BEAM and eye.y > at.y and eye.y < at.y+Roads.DEEP: inside += 1
 			var off := eye-car.at
-			if last != Vector3.INF: leap = maxf(leap, off.distance_to(last))
+			if last != Vector3.INF and off.distance_to(last) > leap:
+				leap = off.distance_to(last)
+				leapt_at = "frame %d at %s, from %s to %s, car at %.1f m/s" % [k, Crescent.map(car.at), last.snappedf(.01), off.snappedf(.01), car.pace()]
 			last = off
 		if (car.at-foot).dot(right) > 8.0: over += 1
 		ex.campus.cars.leave()
@@ -1463,7 +1490,7 @@ func under_the_line() -> void:
 		ex.at = Expedition.At.FOOT
 	check("a car goes through under the line", tried == 5 and over == 5, "%d of %d" % [over, tried])
 	check("the view from behind it stays out of the beam", inside == 0, "%d frames" % inside)
-	check("and does not leap as it passes under", leap < .35, "%.2f m in a frame" % leap)
+	check("and does not leap as it passes under", leap < .35, "%.2f m in a frame, %s" % [leap, leapt_at])
 
 # The rocket road ends at the stone foot of each pad.
 func at_the_pads() -> void:
@@ -1536,3 +1563,438 @@ func nothing_left() -> void:
 		counts.append([Performance.get_monitor(Performance.OBJECT_COUNT), Performance.get_monitor(Performance.OBJECT_NODE_COUNT),
 			Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT), Performance.get_monitor(Performance.OBJECT_RESOURCE_COUNT)])
 	check("the whole campus, opened and closed, leaves nothing behind", counts[2] == counts[1], str(counts))
+
+# THE TOWNS
+
+# What is planned: every building on dry and nearly level ground, clear of what runs through the country and of the next one, and the
+# streets that are painted the same as those that are walked.
+func streets() -> void:
+	var towns := Towns.held()
+	var roads := Roads.held()
+	var many := 0
+	var steep := 0.0
+	var steepest := ""
+	var wet := 0
+	var near := [INF, ""]
+	var over := 0
+	var on_line := 0
+	var in_road := 0
+	for q in towns.quarters:
+		for cell: Vector2i in q.ground:
+			var boxes: Array[Rect2] = []
+			for lot in towns.lots(q, cell):
+				many += 1
+				var shape := TownKit.model(lot.id)
+				var to := lot.pose(q)
+				var whole := Rect2()
+				var lo := INF
+				var hi := -INF
+				for b in shape.solids:
+					if b.position.y > 2.0: continue
+					var r := Rect2(b.position.x, b.position.z, b.size.x, b.size.z)
+					whole = r if whole.size == Vector2.ZERO else whole.merge(r)
+				for corner: Vector2 in [whole.position, whole.end, Vector2(whole.position.x, whole.end.y), Vector2(whole.end.x, whole.position.y)]:
+					var p := to*Vector3(corner.x, 0, corner.y)
+					var at := Vector2(p.x, p.z)
+					var y := Country.held().at(at)
+					lo = minf(lo, y)
+					hi = maxf(hi, y)
+					if y < Crescent.WATER+.6 and lot.id != "power": wet += 1
+					var gap := minf(roads.clear(at), Trams.clear(at))
+					if gap < near[0]: near = [gap, "%s %s in %s" % [lot.id, cell, q.id]]
+					if gap < 0.0: on_line += 1
+				# The large works are on ground of their own, which is level.
+				if hi-lo > steep and whole.get_area() < 4000.0:
+					steep = hi-lo
+					steepest = "%s %s in %s" % [lot.id, cell, q.id]
+				var there := Rect2(q.to(Vector2((to*Vector3(whole.position.x, 0, whole.position.y)).x, (to*Vector3(whole.position.x, 0, whole.position.y)).z)), Vector2.ZERO)
+				for corner: Vector2 in [whole.end, Vector2(whole.position.x, whole.end.y), Vector2(whole.end.x, whole.position.y)]:
+					var p := to*Vector3(corner.x, 0, corner.y)
+					there = there.expand(q.to(Vector2(p.x, p.z)))
+				for other in boxes: if other.grow(-.06).intersects(there): over += 1
+				boxes.append(there)
+		if q.streets == Towns.STREETS:
+			for cell: Vector2i in q.ground:
+				for row: Array in towns.trees(q, cell): if Towns._gap(q, row[1]) > 3.4: in_road += 1
+	check("no tree of a town stands in its carriageway", in_road == 0, str(in_road))
+	check("the towns are built", many > 11000 and many < 14000, str(many))
+	check("no building stands on a road, the line, a runway or a tramway", on_line == 0, "%.1f m, %s" % near)
+	check("no building stands in the water", wet == 0, str(wet))
+	check("no building stands in another", over == 0, str(over))
+	check("every house stands on ground that is nearly level", steep < 4.6, "%.2f m under %s" % [steep, steepest])
+	# The picture the ground is painted from.
+	var told := towns.picture()
+	var country := Country.held()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5
+	var wrong := 0
+	var tried_ := 0
+	for i in 6000:
+		var q: Towns.Quarter = towns.quarters[rng.randi()%towns.quarters.size()]
+		var p := q.at+Vector2.from_angle(rng.randf()*TAU)*q.reach*sqrt(rng.randf())
+		var g := country.into*Vector3(p.x, 0, p.y)
+		var pixel := Vector2i((Vector2(g.x, -g.z)/Towns.FINE).floor())
+		if pixel.x < 0 or pixel.y < 0 or pixel.x >= told.index.get_width() or pixel.y >= told.index.get_height(): continue
+		var which := roundi(told.index.get_pixelv(pixel).r*255.0)-1
+		var on := towns.near(p, 0.0)
+		if on == null: continue
+		tried_ += 1
+		if which < 0:
+			wrong += 1
+			continue
+		var from: Vector4 = told.from[which]
+		var kind: Vector4 = told.kind[which]
+		var cell := on.cell(p)
+		var at := cell-Vector2i(int(from.z), int(from.w))
+		var ground := 0
+		if at.x >= 0 and at.y >= 0 and at.x < int(kind.z) and at.y < int(kind.w): ground = roundi(told.blocks.get_pixel(int(from.x)+at.x, int(from.y)+at.y).r*255.0)
+		if towns.quarters[which] != on or ground != on.ground.get(cell, 0): wrong += 1
+	check("the streets are painted where they are walked", tried_ > 1500 and wrong <= tried_/200, "%d of %d differ" % [wrong, tried_])
+
+# From far off a building is a box or two. They stand where the model does and as high, or it would jump as she came near.
+func far_off() -> void:
+	var bad := []
+	for id: String in TownKit.names():
+		var shape := TownKit.model(id)
+		if id == "turbine" or shape.points.is_empty(): continue
+		var all := AABB()
+		for row: Array in shape.masses:
+			var b: AABB = row[0]
+			b.size.y += float(row[1])
+			all = b if all.size == Vector3.ZERO else all.merge(b)
+		# Of what is taller than she is. A yard's wall is not missed either.
+		var real := AABB()
+		for p in shape.points: if p.y > 2.6: real = AABB(p, Vector3.ZERO) if real.size == Vector3.ZERO and real.position == Vector3.ZERO else real.expand(p)
+		var off := maxf(absf(all.position.x-real.position.x), absf(all.end.x-real.end.x))
+		off = maxf(off, maxf(absf(all.position.z-real.position.z), absf(all.end.z-real.end.z)))
+		# A chimney or a mast is not missed.
+		if real.get_volume() < 60000.0: off = maxf(off, real.end.y-all.end.y-3.2)
+		if off > 3.0 and id not in ["museum", "power", "moon", "mars", "bandstand", "fountain", "goals"]: bad.append("%s %.1f" % [id, off])
+	check("a building is as large from far off", bad.is_empty(), str(bad))
+
+# Near by a building is a model (model_sources/campus/town_kit.py) in the place of its plain solids. It fills the same box, what she would walk
+# into is where the solids stop her, and it keeps to its budget of triangles, in full and in the lighter one.
+const LARGE: Array[String] = ["quad", "library", "great_hall", "union", "museum", "power", "concert", "hotel", "hospital", "school", "moon", "mars", "tower_a", "tower_b", "tower_c", "tower_d", "farmhouse", "market"]
+func near_by() -> void:
+	var out := []
+	var loose := []
+	var bare := []
+	var heavy := []
+	var none := []
+	for id: String in TownKit.names():
+		var shape := TownKit.model(id)
+		if not ResourceLoader.exists(TownKit.NEAR+id+".glb"):
+			none.append(id)
+			continue
+		var scene: Node = (load(TownKit.NEAR+id+".glb") as PackedScene).instantiate()
+		var thing := shape.points.is_empty()
+		for node: MeshInstance3D in scene.find_children("*", "MeshInstance3D", true, false):
+			var full := str(node.name).begins_with("near")
+			var points := PackedVector3Array()
+			var corners := 0
+			for i in node.mesh.get_surface_count():
+				var rows: Array = node.mesh.surface_get_arrays(i)
+				points.append_array(rows[Mesh.ARRAY_VERTEX])
+				corners += (rows[Mesh.ARRAY_INDEX] as PackedInt32Array).size()
+			var most: int = (90000 if full else 26000) if id in LARGE or id.begins_with("tower_") else ((8000 if full else 1300) if thing else (16000 if full else 3300))
+			if corners/3 > most: heavy.append("%s %s %d of %d" % [id, "near" if full else "mid", corners/3, most])
+			if not full: continue
+			var box := shape.bounds()
+			var real := node.mesh.get_aabb()
+			var off := maxf(maxf(maxf(box.position.x-real.position.x, real.end.x-box.end.x), maxf(box.position.z-real.position.z, real.end.z-box.end.z)), real.end.y-box.end.y-1.2)
+			if off > (.45 if thing else 1.4): out.append("%s %.2f" % [id, off])
+			# At the height that she walks into things.
+			var astray := 0
+			var worst := 0.0
+			for p in points:
+				if p.y < .35 or p.y > 1.7: continue
+				var away := INF
+				for b in shape.solids: if b.position.y < p.y+.1 and b.end.y > p.y-.35: away = minf(away, Vector2(p.x, p.z).distance_to(Vector2(clampf(p.x, b.position.x, b.end.x), clampf(p.z, b.position.z, b.end.z))))
+				if away > .28:
+					astray += 1
+					worst = maxf(worst, minf(away, 99.0))
+			if astray > 0: loose.append("%s %d corners, %.2f m" % [id, astray, worst])
+			for b in shape.solids:
+				if b.position.y > .4 or b.end.y < 1.0 or minf(b.size.x, b.size.z) < .3: continue
+				var inside := AABB()
+				for p in points:
+					if p.y < b.end.y+.4 and p.x > b.position.x-.4 and p.x < b.end.x+.4 and p.z > b.position.z-.4 and p.z < b.end.z+.4:
+						inside = AABB(p, Vector3.ZERO) if inside.size == Vector3.ZERO and inside.position == Vector3.ZERO else inside.expand(p)
+				if inside.size.x < b.size.x*.8-.2 or inside.size.z < b.size.z*.8-.2: bare.append("%s %s" % [id, b])
+		scene.free()
+	check("every building has its near model", none.is_empty(), str(none))
+	check("a near model fills the box of the plain one", out.is_empty(), str(out))
+	check("what she would walk into in a near model stops her", loose.is_empty(), str(loose))
+	check("what stops her shows in the near model", bare.is_empty(), str(bare.slice(0, 12)))
+	check("near models keep to their budgets", heavy.is_empty(), str(heavy))
+
+func to_town(home: Vector3) -> void:
+	ex.trip = null
+	ex.outside = false
+	ex._round_about(home)
+	ex.place = "road"
+	ex._lay_road(home)
+	while not ex.campus._due.is_empty() or ex.campus._raising != null:
+		ex.campus.attend(true)
+		await get_tree().process_frame
+	ex.motion.move_to(ex.ground)
+	ex.motion.stand(ex.campus._frame.affine_inverse()*home, 0.0)
+
+# She runs down a street of near models, which are chosen anew every few metres, and no frame waits for it.
+func without_a_hitch() -> void:
+	var towns := Towns.held()
+	for id: String in ["oldtown", "southbeach", "downtown"]:
+		var q: Towns.Quarter = null
+		for one in towns.quarters: if one.id == id: q = one
+		var cells := q.ground.keys().filter(func(c: Vector2i) -> bool: return not towns.lots(q, c).is_empty())
+		var to := (towns.lots(q, cells[cells.size()/2])[0] as Towns.Lot).pose(q)
+		await to_town(to*Vector3(0, 0, 4))
+		var spent := PackedFloat32Array()
+		for i in 30:
+			var began := Time.get_ticks_usec()
+			for view in ex.campus.towns: view._draw_near(to*Vector3(7.0*i, 1.6, 4))
+			spent.append((Time.get_ticks_usec()-began)/1000.0)
+		spent.sort()
+		check("the near models of %s are chosen within a frame" % id, spent[28] < 6.0, "%.1f ms, %.1f at most" % [spent[15], spent[29]])
+
+# In the rain the towns' roofs keep it off: the museum's hall, an arcade and a tram stop, and not the street beside them.
+func out_of_the_rain() -> void:
+	var towns := Towns.held()
+	var pose := func(which: String, id: String) -> Transform3D:
+		for q in towns.quarters:
+			if q.id != which: continue
+			for cell: Vector2i in q.ground:
+				for lot in towns.lots(q, cell): if lot.id == id: return lot.pose(q)
+		return Transform3D.IDENTITY
+	var museum: Transform3D = pose.call("museum", "hall_roof")
+	var shop: Transform3D = pose.call("oldtown", "shop_3")
+	var stop := Trams.platform(Trams.lines()[0], 1, 1)
+	ex.campus.skies.ask("rain", "noon")
+	for row: Array in [["the museum's hall", museum*Vector3(0, 0, TownSights.MIDDLE), museum*Vector3(0, 0, 12)], ["an arcade", shop*Vector3(0, 0, -1.2), shop*Vector3(0, 0, 5)], ["a tram stop's shelter", stop*Vector3(1.4, 0, 0), stop*Vector3(1.4, 0, 14)]]:
+		await to_town(row[2])
+		await frames(2)
+		var map := ex.campus._shed.get_image()
+		var at: Vector4 = ex.campus._shed_map
+		var top := func(home: Vector3) -> float:
+			var p := ex.campus._frame.affine_inverse()*home
+			return map.get_pixel(int((p.x-at.x)*2.0), int((p.z-at.y)*2.0)).r-p.y
+		check("%s keeps the rain off" % row[0], top.call(row[1]) > 1.9 and top.call(row[1]) < 40.0, "%.1f m over" % top.call(row[1]))
+		check("and beside it there is none", top.call(row[2]) < -100.0, "%.1f m" % top.call(row[2]))
+	# She walks through a town in the rain, and this is done again every fourteen metres.
+	var home := shop*Vector3(0, 0, 5)
+	var took := Time.get_ticks_usec()
+	for i in 8:
+		ex.campus._shed_at = Vector3.INF
+		ex.campus.shelter(home)
+	check("which takes no time to speak of", Time.get_ticks_usec()-took < 8*12000, "%.1f ms" % ((Time.get_ticks_usec()-took)/8000.0))
+	ex.campus.skies.ask("", "natural")
+
+var _lots := {}
+# What stands at a point of the island: how deep it is inside of a building that begins on the ground.
+func indoors(home: Vector3) -> float:
+	var deep := 0.0
+	var at := Vector2(home.x, home.z)
+	var q := Towns.held().near(at, 40.0)
+	if q == null: return 0.0
+	for x in 3:
+		for y in 3:
+			var cell := q.cell(at)+Vector2i(x-1, y-1)
+			if not q.ground.has(cell): continue
+			if not _lots.has([q.id, cell]): _lots[[q.id, cell]] = Towns.held().lots(q, cell).map(func(lot: Towns.Lot) -> Array: return [lot.pose(q).affine_inverse(), TownKit.model(lot.id).solids])
+			for lot: Array in _lots[[q.id, cell]]:
+				var p: Vector3 = lot[0]*home
+				if absf(p.x) > 80.0 or absf(p.z) > 110.0: continue
+				for b: AABB in lot[1]:
+					if b.position.y > 1.2 or b.end.y < .7: continue
+					deep = maxf(deep, minf(minf(p.x-b.position.x, b.end.x-p.x), minf(p.z-b.position.z, b.end.z-p.z)))
+	return deep
+
+func house_walls() -> void:
+	var towns := Towns.held()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 12
+	for id: String in ["oldtown", "downtown", "southbeach", "research", "museum"]:
+		var q: Towns.Quarter = null
+		for one in towns.quarters: if one.id == id: q = one
+		check("there is a %s" % id, q != null)
+		var cells := q.ground.keys().filter(func(c: Vector2i) -> bool: return not towns.lots(q, c).is_empty())
+		var cell: Vector2i = cells[cells.size()/2]
+		var lot: Towns.Lot = towns.lots(q, cell)[0]
+		var to := lot.pose(q)
+		var start := to*Vector3(TownKit.model(lot.id).mesh.get_aabb().get_center().x+1.0, 0, {"museum": 30.0, "southbeach": 7.0}.get(id, 3.0))
+		await to_town(start)
+		worst_boot = 0.0
+		check("she stands in the street in %s" % q.spec.name, indoors(ex.campus._frame*ex.motion.pos) <= 0.0)
+		var named := towns.name_at(Towns.flat(to.origin))
+		# Straight at the house, and then along whatever is there, for as long as she likes.
+		var deepest := 0.0
+		var went := 0.0
+		for turn_ in 6:
+			var way := ex.campus._frame.basis.inverse()*(to.basis*Vector3(0, 0, -1).rotated(Vector3.UP, turn_*1.05))
+			ex.yaw = atan2(way.x, way.z)
+			var from := ex.motion.pos
+			press("foot_forward", true)
+			press("foot_run", true)
+			for i in 60:
+				await frames(1)
+				deepest = maxf(deepest, indoors(ex.campus._frame*ex.motion.pos))
+			went = maxf(went, from.distance_to(ex.motion.pos))
+		press("foot_forward", false)
+		press("foot_run", false)
+		check("her boots are on its ground", worst_boot < .012, "%.1f mm at %s, %s" % [1000.0*worst_boot, worst_boot_at, Crescent.map(ex.campus._frame*worst_boot_at)])
+		check("its walls stop her", deepest < .02 and went > 4.0, "%.2f m in, %.1f m gone" % [deepest, went])
+		var home := ex.campus._frame*ex.motion.pos
+		check("and she is on its ground", absf(home.y-drawn(Vector2(home.x, home.z))) < .05, "%.3f m" % (home.y-drawn(Vector2(home.x, home.z))))
+		check("its name is given", named == q.spec.name, named)
+	# A car is stopped by the same walls.
+	var worst := 0.0
+	for i in 40:
+		var q: Towns.Quarter = towns.quarters[i%6]
+		var cells := q.ground.keys()
+		var lots := towns.lots(q, cells[rng.randi()%cells.size()])
+		if lots.is_empty(): continue
+		var lot: Towns.Lot = lots[rng.randi()%lots.size()]
+		var b: AABB = TownKit.model(lot.id).solids[0]
+		if b.end.y < 2.0 or b.position.y > .8: continue
+		var home := lot.pose(q)*Vector3(b.get_center().x, 0, b.end.z-.4)
+		var push := towns.shove(Vector2(home.x, home.z), 1.0, lot.y, 1.5)
+		worst = maxf(worst, indoors(home+Vector3(push.x, 0, push.y)))
+	check("a car that has got into a wall is put out of it", worst < .3, "%.2f m" % worst)
+
+# The observatory's sky: by the time it is dark enough to look, hardly a window of a tower is lit.
+func at_night() -> void:
+	check("offices are lit in the working day", Skies.at_work(10.0) > .5)
+	check("and dark by the time the observatory opens", Skies.at_work(21.0) < .08 and Skies.at_work(23.0) < .03 and Skies.at_work(2.0) < .03)
+	check("homes are lit in the evening and dark in the night", Skies.at_home(20.0) > .5 and Skies.at_home(3.0) < .05)
+	var jump := 0.0
+	for i in 2400: jump = maxf(jump, maxf(absf(Skies.at_home(i*.01)-Skies.at_home(fposmod(i*.01+.01, 24.0))), absf(Skies.at_work(i*.01)-Skies.at_work(fposmod(i*.01+.01, 24.0)))))
+	check("and no light goes on or off by the hundred", jump < .02, "%.3f" % jump)
+
+# THE TRAMS
+
+func timetable() -> void:
+	for line in Trams.lines():
+		var longest := 0.0
+		for i in line.stops.size():
+			for side: int in ([1] if line.loop else [1, -1]):
+				if not line.loop and (i == 0 and side < 0 or i == line.stops.size()-1 and side > 0): continue
+				var last: Array = line.wait(i, side, 0.0)
+				for t in range(0, int(line.period), 7): longest = maxf(longest, line.wait(i, side, t)[0])
+				check("a tram comes to %s" % line.stops[i][0], is_finite(last[0]))
+		check("the %s runs often" % line.name, longest < 330.0, "%.0f s" % longest)
+		var jump := 0.0
+		var steepest := 0.0
+		var near := INF
+		var fastest := 0.0
+		var was: Array = []
+		for t in range(0, int(line.period)):
+			var now := range(line.count).map(func(k: int) -> Transform3D: return line.tram(k, t))
+			for k in line.count:
+				if not was.is_empty(): jump = maxf(jump, (now[k] as Transform3D).origin.distance_to(was[k].origin))
+				steepest = maxf(steepest, absf((now[k] as Transform3D).basis.z.y))
+				for j in k: near = minf(near, (now[k] as Transform3D).origin.distance_to(now[j].origin))
+			was = now
+		for t in range(0, 400): fastest = maxf(fastest, line.at(0, t).pace)
+		check("its trams go from place to place", jump < Trams.LINES[line.id].top/3.6+1.0, "%.1f m in a second" % jump)
+		check("up nothing a tram cannot climb", steepest < .085, "%.3f" % steepest)
+		check("and never into each other", near > Trams.APART*2.0-.1, "%.1f m" % near)
+	# A platform is beside the tram that stands there: near enough to step over, and clear of it.
+	var gaps := []
+	for line in Trams.lines():
+		for i in line.stops.size():
+			for side: int in ([1] if line.loop else [1, -1]):
+				if not line.loop and (i == 0 and side < 0 or i == line.stops.size()-1 and side > 0): continue
+				var row: Array = line.wait(i, side, 0.0)
+				var tram := line.tram(row[1], row[0]+3.0)
+				for z: float in [-8.0, 0.0, 8.0]:
+					var p := tram.affine_inverse()*(Trams.platform(line, i, side)*Vector3(0, 0, z))
+					gaps.append(absf(p.x)-Trams.BOX.x)
+					gaps.append(absf(p.y-Trams.RAISED)*.3)
+	check("a tram stands by its platform", gaps.min() >= 0.0 and gaps.max() < .30, "%.2f to %.2f m" % [gaps.min(), gaps.max()])
+
+# A save from before the airport, on the leg that is now two.
+func older() -> void:
+	for row: Array in [["make", "trade"], ["trade", "make"]]:
+		var old := {"version": 4, "ride": {"from": row[0], "to": row[1], "bound": row[1], "clock": 300.0}}
+		var now := Expedition.upgraded(old)
+		check("an old ride from %s goes on by the airport" % row[0], now.version == Expedition.VERSION and now.ride.to == "air" and now.ride.bound == row[1] and Expedition._rides(now.ride, false), str(now.ride))
+
+func by_tram() -> void:
+	var line := Trams.line("city")
+	var stop := 1
+	var stand := Trams.platform(line, stop, 1)
+	var row: Array = line.wait(stop, 1, ex.clock)
+	await to_town(stand*Vector3(1.2, 0, 2.7))
+	var home := ex.campus._frame*ex.motion.pos
+	check("she waits on the platform", absf(home.y-stand.origin.y) < .06, "%.3f m" % (home.y-stand.origin.y))
+	check("nothing to board until it comes", not str(ex.offer().get("say", "")).begins_with("Board"))
+	ex.clock += line.wait(stop, 1, ex.clock)[0]-6.0
+	await seconds(11.0)
+	home = ex.campus._frame*ex.motion.pos
+	check("a tram pulls in and does not touch her", home.distance_to(stand*Vector3(1.2, 0, 2.7)) < .1, "%.2f m" % home.distance_to(stand*Vector3(1.2, 0, 2.7)))
+	var offer: Dictionary = ex.offer()
+	check("and she can board it", str(offer.get("say", "")).contains(line.stops[stop+1][0]), str(offer.get("say", "")))
+	ex.use()
+	await fade()
+	check("she is aboard", ex.place == Expedition.TRAM and not ex.tram.is_empty())
+	var brow := ex.motion.pos+Vector3.UP*1.4
+	var out := 0
+	for i in 24:
+		for up: float in [-.1, .15, .5]: if absf((brow+(Vector3(sin(i*TAU/24), up, cos(i*TAU/24))*3.6)*ex.ground.sight(brow, brow+Vector3(sin(i*TAU/24), up, cos(i*TAU/24))*3.6)).x) > Trams.BOX.x-.05: out += 1
+	check("the view stays in the tram with her", out == 0, "%d of 72 ways go out through a window" % out)
+	check("standing in it", ex.ground.standable(ex.motion.pos) and absf(ex.motion.pos.y-Trams.FLOOR) < .02, str(ex.motion.pos))
+	var from := ex.campus._frame.origin
+	await seconds(30.0)
+	check("it takes her with it", ex.campus._frame.origin.distance_to(from) > 60.0, "%.0f m" % ex.campus._frame.origin.distance_to(from))
+	press("foot_forward", true)
+	await seconds(3.0)
+	press("foot_forward", false)
+	check("and she can walk about in it", absf(ex.motion.pos.x) < Trams.BOX.x and absf(ex.motion.pos.z) < Trams.BOX.y, str(ex.motion.pos))
+	var s := ex.capture()
+	check("a save made there is a good one", Expedition.error(s) == "", Expedition.error(s))
+	check("and has her at the next stop", s.place == "road" and Vector2(s.at[0], s.at[1]).distance_to(Towns.flat(line.point(line.stops[stop+1][1]))) < 12.0)
+	ex._next_stop()
+	await seconds(1.0)
+	check("she can go straight to the next stop", Trams.standing(line, ex.tram.k, ex.clock) == stop+1)
+	check("and is told where she is", str(ex.offer().get("say", "")).contains(line.stops[stop+1][0]), str(ex.offer()))
+	ex.use()
+	await fade()
+	home = ex.campus._frame*ex.motion.pos
+	var there := Trams.platform(line, stop+1, 1).affine_inverse()*home
+	check("she gets off on its platform", ex.place == "road" and there.x > 0.0 and there.x < Trams.STAND.x and absf(there.z) < Trams.STAND.y and absf(there.y) < .06, str(there))
+	await seconds(1.0)
+	check("and stays there as it leaves", (ex.campus._frame*ex.motion.pos).distance_to(home) < .2)
+
+# From the street outside a station to the trams on the far side of the line, and back.
+func over_the_line() -> void:
+	for id: String in ["trade", "air", "make"]:
+		ex._build_around(id)
+		while not ex.campus._due.is_empty() or ex.campus._raising != null:
+			ex.campus.attend(true)
+			await get_tree().process_frame
+		ex._go_to(id)
+		ex.motion.move_to(ex.ground)
+		ex.motion.stand(Vector3(127.0, 0, 264.0), 0.0)
+		var up := 0.0
+		var there := await along([Vector3(127.0, 0, 270.1), Vector3(139.0, 0, 270.1)])
+		up = ex.motion.pos.y
+		there = there and await along([Vector3(168.0, 0, 270.1), Vector3(182.5, 0, 270.1)])
+		check("the footbridge at %s takes her over the line" % id, there and up > Crescent.LEVEL+5.2, "%s, %.1f m up" % [ex.motion.pos, up])
+		var home := ex.campus._frame*ex.motion.pos
+		var gap := INF
+		for line in Trams.lines():
+			for i in line.stops.size(): gap = minf(gap, home.distance_to(line.point(line.stops[i][1])))
+		check("to the trams", gap < 45.0, "%.0f m" % gap)
+		check("and back", await along([Vector3(168.0, 0, 270.1), Vector3(139.0, 0, 270.1), Vector3(127.0, 0, 270.1)]))
+
+func airside() -> void:
+	ex._go_to("air")
+	ex.motion.move_to(ex.ground)
+	ex.motion.stand(Vector3(118.0, 0, 212.0), -PI*.5)
+	check("she walks through the terminal to the airliners", await along([Vector3(70.0, 0, 212.0), Vector3(58.0, 0, 212.0), Vector3(52.0, 0, 206.0), Vector3(36.0, 0, 208.5), Vector3(27.0, 0, 212.0), Vector3(12.0, 0, 212.0), Vector3(2.0, 0, 236.0), Vector3(-60.0, 0, 236.0)]), str(ex.motion.pos))
+	var taxi := Roads.held().taxi
+	var steep := 0.0
+	for i in taxi.points.size()-1: steep = maxf(steep, absf(taxi.tall[i+1]-taxi.tall[i])/taxi.points[i].distance_to(taxi.points[i+1]))
+	check("the taxiway is one an airliner can climb", steep < .045, "%.3f" % steep)
+	var ends := [taxi.tall[0]-(Crescent.frame("air").origin.y+Crescent.LEVEL), taxi.tall[-1]-Roads.held().strip_top()]
+	check("and meets the apron and the runway", absf(ends[0]) < .05 and absf(ends[1]) < .05, str(ends))

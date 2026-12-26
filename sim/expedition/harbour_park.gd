@@ -896,6 +896,7 @@ func height(x: float, z: float) -> float:
 	var p := Vector2(x,z)
 	var s := _slope(p)
 	if s!=null: return s.at(p)
+	if p.x>=FLIGHT.x: return super(x,z)
 	if paved(p) and not STEPS.has_point(p): return LEVEL
 	var y := ground(p)
 	if not SAND.has_point(p): return y
@@ -905,6 +906,7 @@ func height(x: float, z: float) -> float:
 func support(x: float, z: float) -> float:
 	var p := Vector2(x,z)
 	var s := _slope(p)
+	if s==null: return super(x,z)
 	return height(x,z) if s==null or s.steps<13 and s.steps>2 else s.at(p,true)
 
 func vehicles() -> Array:

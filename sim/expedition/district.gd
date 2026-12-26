@@ -70,6 +70,7 @@ func _init(which: String) -> void:
 	_back = Crescent.frame(id)
 	_up = about.up
 	_arrive()
+	if tracked: _footbridge()
 	_lay()
 	# What is built on is not grown on.
 	for hall in sheds: hard.append(hall.plot.area(Vector2(-hall.half,hall.half),Vector2(0.,hall.deep)))
@@ -87,6 +88,60 @@ func _arrive() -> void:
 const DOCK_LOW := 166.
 const DOCK_HIGH := 258.
 
+## The footbridge over the line, from the street outside the station to the trams on the other side: how it lies along z, where each
+## stair begins and ends, and how high its deck is over the paving, which a train's roof clears.
+const ACROSS := Vector2(268.4,271.8)
+const FLIGHT := Vector4(128.6,137.6,170.4,179.4)
+const CLEARS := 5.4
+const TREADS := 29
+const TRAM_YARD := Rect2(179.4,252.,21.,30.)
+const NEAR_BRIDGE := Rect2(FLIGHT.x,ACROSS.x,FLIGHT.w-FLIGHT.x,ACROSS.y-ACROSS.x)
+
+func _footbridge() -> void:
+	pave(TRAM_YARD)
+	var top := LEVEL+CLEARS
+	block(Vector2(FLIGHT.y,FLIGHT.z),Vector2(top-.42,top),ACROSS,"court_walk",false)
+	floors.append(NEAR_BRIDGE)
+	for side: float in [-1.,1.]:
+		for i in TREADS:
+			var a := lerpf(FLIGHT.x if side<0. else FLIGHT.w,FLIGHT.y if side<0. else FLIGHT.z,float(i)/TREADS)
+			var b := lerpf(FLIGHT.x if side<0. else FLIGHT.w,FLIGHT.y if side<0. else FLIGHT.z,float(i+1)/TREADS)
+			var y := LEVEL+CLEARS*(i+1)/TREADS
+			block(Vector2(minf(a,b),maxf(a,b)),Vector2(maxf(LEVEL-.3,y-.6),y),ACROSS,"court_walk",false,false)
+	# Its walls stand on the ground, so that nobody walks in under a stair, and are glass where they are above her knees.
+	for z: Vector2 in [Vector2(ACROSS.x-.16,ACROSS.x),Vector2(ACROSS.y,ACROSS.y+.16)]:
+		for run: Vector4 in [Vector4(FLIGHT.x,FLIGHT.y,LEVEL,top),Vector4(FLIGHT.z,FLIGHT.w,top,LEVEL)]:
+			const N := 6
+			for i in N:
+				var x := Vector2(lerpf(run.x,run.y,float(i)/N),lerpf(run.x,run.y,float(i+1)/N))
+				var hi := maxf(lerpf(run.z,run.w,float(i)/N),lerpf(run.z,run.w,float(i+1)/N))
+				block(x,Vector2(LEVEL-.3,hi+1.06),z,"court_wall")
+		block(Vector2(FLIGHT.y,FLIGHT.z),Vector2(top-.42,top+.12),z,"court_frame",true,false)
+		block(Vector2(FLIGHT.y,FLIGHT.z),Vector2(top+.12,top+1.1),Vector2(z.x+.06,z.x+.10),"glass",true,false)
+		block(Vector2(FLIGHT.y,FLIGHT.z),Vector2(top+1.1,top+1.16),z,"court_steel",true,false)
+	for x: float in [FLIGHT.y+.3,FLIGHT.z-.3]:
+		for z: float in [ACROSS.x+.3,ACROSS.y-.3]: block(Vector2(x-.2,x+.2),Vector2(LEVEL-.4,top-.42),Vector2(z-.2,z+.2),"court_frame",false,false)
+	lamp_post(TRAM_YARD.position.x+3.,TRAM_YARD.position.y+3.)
+	lamp_post(TRAM_YARD.position.x+3.,TRAM_YARD.end.y-3.)
+
+## Her body goes up its stairs as if they were a ramp.
+func support(x: float, z: float) -> float:
+	return _step(x,true) if tracked and NEAR_BRIDGE.has_point(Vector2(x,z)) else height(x,z)
+
+# How high she stands on what every station has on the far side of its line: the bridge to it, and a tram's platform on
+# the paving there. -INF anywhere else.
+func _beyond(p: Vector2) -> float:
+	if not tracked or p.x<FLIGHT.x: return -INF
+	if NEAR_BRIDGE.has_point(p): return _step(p.x)
+	if p.x<FLIGHT.z or not paved(p): return -INF
+	var home := _back*Vector3(p.x,0.,p.y)
+	return Trams.bed(Vector2(home.x,home.z),LEVEL+_up)-_up
+
+# How high the footbridge is at x along it.
+func _step(x: float, smooth_ := false) -> float:
+	var t := 1. if x>=FLIGHT.y and x<=FLIGHT.z else clampf((x-FLIGHT.x)/(FLIGHT.y-FLIGHT.x) if x<FLIGHT.y else (FLIGHT.w-x)/(FLIGHT.w-FLIGHT.z),0.,1.)
+	return LEVEL+CLEARS*(t if smooth_ else minf(floorf(t*TREADS)+1.,TREADS)/TREADS)
+
 ## An area's own places.
 func _lay() -> void:
 	pass
@@ -98,17 +153,19 @@ func frame() -> Transform3D:
 func height(x: float, z: float) -> float:
 	var p := Vector2(x,z)
 	if pit.has_point(p): return LEVEL if Gondola.AFLOAT.has_point(p) else LEVEL-Gondola.DEEP
-	return LEVEL if paved(p) else ground(p)
+	return maxf(LEVEL if paved(p) else -INF if NEAR_BRIDGE.has_point(p) and tracked else ground(p),_beyond(p))
 
 ## The ground as it is drawn, with the road over it.
 func ground(p: Vector2) -> float:
 	var y := land(p) if field==null else field.at(p)
 	if not tracked: return y
 	var home := _back*Vector3(p.x,0.,p.y)
+	# Toward its rim the country is drawn through it, in larger pieces.
+	if _rim(p)<120.: y = maxf(y,Country.held().at(Vector2(home.x,home.z))-_up)
 	return Roads.held().over(Vector2(home.x,home.z),y+_up)-_up
 
 func built(p: Vector2) -> bool:
-	return paved(p)
+	return paved(p) or tracked and NEAR_BRIDGE.has_point(p)
 
 func paved(p: Vector2) -> bool:
 	for r in hard: if r.has_point(p): return true
@@ -206,6 +263,15 @@ func land(p: Vector2) -> float:
 	var aside := absf(p.x-STREET) if tracked else 1e9
 	if aside<30.: y = lerpf(LEVEL-.30-.7*smoothstep(90.,480.,absf(p.y-Crescent.DOCK.z)),y,smoothstep(7.,30.,aside))
 	if gap<8.: y = minf(y,lerpf(-1.35,y,smoothstep(3.6,8.,gap)))
+	# So do the airport's taxiway and a tram's.
+	if id=="air" and p.x<-430.:
+		var home := _back*Vector3(p.x,0.,p.y)
+		var strip := Roads.held().taxi.near(Vector2(home.x,home.z))
+		if not strip.is_empty(): y = lerpf(strip.y-_up-.6,y,smoothstep(Roads.TAXI+1.,Roads.TAXI+34.,absf(strip.off)))
+	if tracked and p.x>FLIGHT.z:
+		var home := _back*Vector3(p.x,0.,p.y)
+		var tram := Trams.course().near(Vector2(home.x,home.z))
+		if not tram.is_empty(): y = lerpf(tram.y-_up-.05,y,smoothstep(Trams.BED+1.,Trams.BED+16.,absf(tram.off)))
 	var rim := _rim(p)
 	return lerpf(natural(p)+.06-.6*(1.-smoothstep(0.,8.,rim)),y,smoothstep(12.,90.,rim)) if rim<90. else y
 

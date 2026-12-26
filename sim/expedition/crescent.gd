@@ -34,9 +34,11 @@ const STOPS := {
 	"terrace": {"name": "Academic", "own": Rect2(-420.,-78.,940.,622.)},
 	"launch": {"name": "Launch", "own": Rect2(-370.,-268.,960.,960.)},
 	"make": {"name": "Manufacturing", "at": Vector2(-6.2,-1.9), "heads": 275., "up": 0., "own": Rect2(-460.,-260.,1000.,940.), "core": Rect2(-310.,30.,470.,385.)},
-	"trade": {"name": "Trade & Recreation", "at": Vector2(-15.61,-4.82), "heads": 333., "up": 0., "own": Rect2(-330.,-260.,860.,940.), "core": Rect2(-170.,-110.,330.,480.)},
+	# The runway is on its seaward side, and the City on the other.
+	"air": {"name": "Airport", "at": Vector2(-11.7,-4.56), "heads": 233., "up": 0., "own": Rect2(-660.,-260.,1200.,940.), "core": Rect2(-520.,-90.,690.,620.)},
+	"trade": {"name": "Trade & Recreation", "at": Vector2(-15.61,-4.82), "heads": 333., "up": 0., "own": Rect2(-330.,-260.,650.,940.), "core": Rect2(-170.,-110.,330.,480.)},
 	# Its axis points at the summit, so the cable car leaves straight up the middle of the area.
-	"research": {"name": "Research", "at": Vector2(-7.7,10.3), "heads": 1.245, "up": 45., "own": Rect2(-430.,-260.,960.,940.), "core": Rect2(-44.,30.,204.,375.)},
+	"research": {"name": "Research", "at": Vector2(-7.7,10.3), "heads": 1.245, "up": 45., "own": Rect2(-430.,-260.,760.,940.), "core": Rect2(-44.,30.,204.,375.)},
 }
 ## Where else she can go that has ground of its own. The summit's metres have Research's axes, so that the
 ## cable car's cabin is at the same place in both.
@@ -44,19 +46,21 @@ const SIGHTS := {"summit": {"name": "The observatory", "up": 1800., "own": Rect2
 ## The middle of the summit's terrace in its own metres, which stands on SUMMIT.
 const TOP := Vector2(-66.,212.)
 ## How the line gets from one to the next: the corners it rounds, km, with how wide it may go round
-## each, m, and where it climbs: from and to in metres along (from the far end if below 0), and how far up.
+## each, m, and where it climbs: from and to in metres along (from the far end if below 0), and how far up. The country
+## climbs with it, but for a viaduct's (true), which stands clear of it so that a tram can go under.
 const LEGS := {
 	"terrace": {"rises": [[500.,1900.,9.],[3300.,5000.,-9.]]},
 	"launch": {"run": [1.3,1.4], "wide": [900.,1500.], "rises": [[700.,1500.,6.],[-2300.,-1500.,-6.]]},
-	"make": {"run": [1.6,1.7], "via": [Vector2(-12.6,-5.2)], "wide": [5000.,6000.,1700.]},
+	"make": {"run": [1.6,1.0], "wide": [5000.,8000.]},
+	"air": {"run": [1.0,2.2], "wide": [8000.,1700.], "rises": [[570.,1000.,5.6,true],[-1000.,-570.,-5.6,true]]},
 	"trade": {"run": [2.2,2.3], "via": [Vector2(-13.4,4.6)], "wide": [5000.,8000.,5000.], "rises": [[-2600.,-420.,45.]]},
-	"research": {"run": [1.5,2.2], "via": [Vector2(-3.9,10.4)], "wide": [1700.,3200.,3200.], "rises": [[420.,2600.,-45.]]},
+	"research": {"run": [1.5,2.2], "via": [Vector2(-3.9,10.4)], "wide": [1700.,3200.,3200.], "rises": [[420.,2600.,-45.],[-2300.,-1800.,5.6,true],[-1000.,-570.,-5.6,true]]},
 }
 
 ## The road's middle is this far on the seaward side of the track where it passes a station, m. In open
 ## country it wanders further off by up to WANDER, but for the legs where the sea is close.
 const ASIDE := 32.
-const WANDER := {"launch": 60., "make": 210., "trade": 0., "research": 160.}
+const WANDER := {"launch": 60., "make": 210., "air": 0., "trade": 0., "research": 160.}
 ## Where it begins, on the way out to the pads, and ends, behind the green: metres from the station.
 const ROAD_FROM := Vector2(25.,184.)
 const ROAD_TO := Vector2(122.,286.)
@@ -195,7 +199,7 @@ static func road() -> Way:
 
 static func _beside() -> Way:
 	var pts := PackedVector2Array()
-	for id: String in ["launch","make","trade","research"]:
+	for id: String in ["launch","make","air","trade","research"]:
 		var line := leg(id)
 		var n := line.points.size()-1
 		for i in range(0 if id=="launch" else 1,n+1,2):
@@ -529,10 +533,11 @@ class Line extends Way:
 		var i := mini(floori(u),speeds.size()-2)
 		return sqrt(lerpf(speeds[i]**2,speeds[i+1]**2,u-i))
 
-	## Height of the car's floor.
-	func height(s: float) -> float:
+	## Height of the car's floor, or of what the country keeps level with, without its viaducts.
+	func height(s: float, viaducts := true) -> float:
 		var y := ends.x
 		for rise: Array in rises:
+			if rise.size()>3 and not viaducts: continue
 			var a: float = rise[0] if rise[0]>=0. else length+rise[0]
 			var b: float = rise[1] if rise[1]>=0. else length+rise[1]
 			y += rise[2]*smoothstep(a,b,s)

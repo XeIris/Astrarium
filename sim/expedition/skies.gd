@@ -85,6 +85,7 @@ func _init(for_: Campus) -> void:
 func _exit_tree() -> void:
 	RenderingServer.global_shader_parameter_set("crescent_air",Vector4(1.6,1.,0.,1.))
 	RenderingServer.global_shader_parameter_set("crescent_rain",Vector4.ZERO)
+	RenderingServer.global_shader_parameter_set("crescent_town",Vector4.ZERO)
 	RenderingServer.global_shader_parameter_set("crescent_roof_at",Vector4(1e6,1e6,.001,.001))
 
 func hour() -> float:
@@ -158,6 +159,7 @@ func _strike(dt: float) -> void:
 func show_() -> void:
 	RenderingServer.global_shader_parameter_set("crescent_air",Vector4(wind.x,wind.z,_phase,wind.length()/1.89))
 	RenderingServer.global_shader_parameter_set("crescent_rain",Vector4(wet,puddles,now.rain,lying))
+	RenderingServer.global_shader_parameter_set("crescent_town",Vector4(lamps(),at_home(hour()),at_work(hour()),0.))
 	sun_way = Campus.SUN.normalized().rotated(_axis,-deg_to_rad(15.)*(hour()-START))
 	high = asin(clampf(sun_way.y,-1.,1.))
 	var up := rad_to_deg(high)
@@ -256,6 +258,17 @@ func _round(at: Vector3, eye: Vector3) -> void:
 func lamps() -> float:
 	var lit := smoothstep(4.,-5.,rad_to_deg(high))
 	return maxf(lit,.5) if now.grey>.8 and now.gloom<.6 else lit
+
+## The share of a town's windows that are lit, from hour to hour. Homes go dark as people go to bed. Offices are
+## emptied by eight, and from then on their towers show next to nothing, so that the observatory has its sky.
+static func at_home(hour_: float) -> float:
+	return _by_hour([[0.,.09],[1.5,.025],[5.,.03],[6.6,.34],[8.5,.14],[16.5,.20],[18.5,.52],[21.,.58],[22.5,.34],[24.,.09]],hour_)
+static func at_work(hour_: float) -> float:
+	return _by_hour([[0.,.012],[5.5,.02],[7.5,.45],[9.,.62],[17.5,.60],[19.,.30],[20.,.10],[22.,.03],[24.,.012]],hour_)
+static func _by_hour(rows: Array, hour_: float) -> float:
+	for i in rows.size()-1:
+		if hour_<=rows[i+1][0]: return lerpf(rows[i][1],rows[i+1][1],(hour_-rows[i][0])/(rows[i+1][0]-rows[i][0]))
+	return rows[-1][1]
 
 ## A roof that moves, over whoever is under it: its metres in the place's, half its width and length, and its
 ## height. No rain falls through it.

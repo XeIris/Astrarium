@@ -129,6 +129,39 @@ func _init() -> void:
 	mid.y = country.at(_flat(mid))+STRIP_UP
 	_runway = Transform3D(Basis.looking_at(Crescent.bearing(Crescent.RUNWAY.heads)),mid)
 	_off_runway = _runway.affine_inverse()
+	_taxiway()
+
+## The taxiway, from the end of the airport's apron to the near end of the runway: half as wide as it is, how far its bank
+## runs out and how far down that goes, m.
+const TAXI := 11.5
+const TAXI_BANK := 15.
+const TAXI_FALL := 3.
+var taxi := Course.new()
+
+func _taxiway() -> void:
+	var home := Crescent.frame("air")
+	var from := home*Vector3(AirPark.APRON.position.x,Crescent.LEVEL,230.)
+	var to := _runway*Vector3(0.,0.,(-.5 if (_runway*Vector3(0.,0.,-1600.)).distance_to(from)<(_runway*Vector3(0.,0.,1600.)).distance_to(from) else .5)*Crescent.RUNWAY.long)
+	var in_ := (_runway.origin-to).normalized()
+	var a := _flat(from)
+	var b := _flat(from-home.basis.x*480.)
+	var c := _flat(to-in_*520.)
+	var d := _flat(to)
+	const N := 112
+	var points := PackedVector2Array()
+	for i in N+1: points.append(a.bezier_interpolate(b,c,d,float(i)/N))
+	var raw := PackedFloat64Array()
+	var long := 0.
+	for i in N+1:
+		raw.append(Country.held().at(points[i])+.5)
+		if i>0: long += points[i].distance_to(points[i-1])
+	for k in 3: raw = Crescent.Way._smooth(raw,14)
+	raw = _over(points,raw,TAXI,.16)
+	var tall := PackedFloat32Array()
+	for i in N+1:
+		var end := lerpf(from.y-.01,_runway.origin.y-.01,smoothstep(.4,.6,float(i)/N))
+		tall.append(lerpf(end,raw[i],smoothstep(0.,12.,i)*smoothstep(0.,12.,N-i)))
+	taxi.add(points,tall,long)
 
 # Heights along a way, lifted wherever the country beside its middle comes to within `spare` of them. That is drawn in
 # flat pieces 64 m across, whose creases an eased height knows nothing of.
@@ -173,10 +206,14 @@ func nearest(p: Vector2) -> float:
 func clear(p: Vector2) -> float:
 	var q := _off_runway*Vector3(p.x,0.,p.y)
 	var room := maxf(absf(q.x)-.5*Crescent.RUNWAY.wide,absf(q.z)-.5*Crescent.RUNWAY.long)
-	for row: Array in [[road,VERGE],[beds,BED],[line,BEAM]]:
+	for row: Array in [[road,VERGE],[beds,BED],[taxi,TAXI],[line,BEAM]]:
 		var here: Dictionary = row[0].near(p)
 		if not here.is_empty(): room = minf(room,absf(here.off)-row[1])
 	return room
+
+## The same, of the towns and the tramways too, for who plants.
+func spare(p: Vector2) -> float:
+	return minf(clear(p),minf(Towns.held().clear(p),Trams.clear(p)))
 
 ## What is underfoot at p when the ground there is at `y`: the road, its verge or its bank, the rocket road, the runway,
 ## or that ground.
@@ -192,7 +229,11 @@ func over(p: Vector2, y: float) -> float:
 	if not bed.is_empty():
 		var off := absf(bed.off)-BED
 		if off<BED_BANK: y = maxf(y,bed.y-BED_FALL*maxf(off,0.)/BED_BANK)
-	return maxf(y,runway(p))
+	var strip := taxi.near(p)
+	if not strip.is_empty():
+		var off := absf(strip.off)-TAXI
+		if off<TAXI_BANK: y = maxf(y,strip.y-TAXI_FALL*maxf(off,0.)/TAXI_BANK)
+	return maxf(maxf(y,runway(p)),Trams.bed(p,y))
 
 ## Height of the runway or its bank at p, or -INF.
 func runway(p: Vector2) -> float:
@@ -406,6 +447,16 @@ func _strip(campus: Campus, node: Node3D) -> void:
 		for side_: float in [-1.,1.]: bank.call(Vector2(side_*wide,-half+i*half/8.),Vector2(side_*wide,-half+(i+1)*half/8.))
 	for end: float in [-1.,1.]: bank.call(Vector2(-wide,end*half),Vector2(wide,end*half))
 	for i in 52: lay.call(-half+60.+i*60.,-half+90.+i*60.,-.45,.45,1.24,"court_line")
+	var beside := func(i: int, off: float, drop: float) -> Vector3:
+		var to := (taxi.points[mini(i+1,taxi.points.size()-1)]-taxi.points[maxi(i-1,0)]).normalized().orthogonal()*-off
+		return Vector3(taxi.points[i].x+to.x,taxi.tall[i]-drop,taxi.points[i].y+to.y)
+	for i in taxi.points.size()-1:
+		out.batch("road_runway").quad(beside.call(i,-TAXI,0.),beside.call(i,TAXI,0.),beside.call(i+1,TAXI,0.),beside.call(i+1,-TAXI,0.),Vector3.UP)
+		out.batch("works_yellow").quad(beside.call(i,-.2,-.04),beside.call(i,.2,-.04),beside.call(i+1,.2,-.04),beside.call(i+1,-.2,-.04),Vector3.UP)
+		for side_: float in [-1.,1.]:
+			var p: Array[Vector3] = [beside.call(i,side_*TAXI,0.),beside.call(i,side_*(TAXI+TAXI_BANK),TAXI_FALL),beside.call(i+1,side_*(TAXI+TAXI_BANK),TAXI_FALL),beside.call(i+1,side_*TAXI,0.)]
+			var n := (p[2]-p[0]).cross(p[1]-p[0]).normalized()
+			out.batch("land").quad(p[0],p[1],p[2],p[3],n if n.y>0. else -n)
 	for end: float in [-1.,1.]:
 		for k in 8: lay.call(end*(half-12.),end*(half-42.),-wide+3.+k*5.4,-wide+5.+k*5.4,1.24,"court_line")
 	_place(node,out,campus,"Runway",16000.)

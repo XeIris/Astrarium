@@ -428,7 +428,7 @@ static func _plan(s: Sheet, d: Dictionary) -> void:
 		s.dot(p,6.,S.INK)
 		s.dot(p,2.5,S.PAPER)
 		if id=="launch": continue
-		var by: Array = {"terrace": [12.,-10.,-1], "research": [-13.,-2.,1], "trade": [-22.,41.,-1]}.get(id,[0.,21.,0])
+		var by: Array = {"terrace": [12.,-10.,-1], "research": [-13.,-2.,1], "trade": [-22.,41.,-1], "air": [11.,2.,-1]}.get(id,[0.,21.,0])
 		s.words(p+Vector2(by[0],by[1]),Crescent.STOPS[id].name,18,S.INK,by[2],700)
 	var train: Vector2 = to.call(d.train)
 	s.dot(train,6.,S.PAPER)

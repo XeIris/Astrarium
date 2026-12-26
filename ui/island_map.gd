@@ -30,6 +30,7 @@ const NAMES := {
 	"terrace": [["Planning room", 0.0, 12.5], ["Shuttle", 20.6, 0.0], ["Library", 86.0, 74.0], ["Planetarium", -72.0, 62.0], ["Lecture hall", -74.0, 118.0], ["Her room", 127.0, 88.0], ["Station", 146.0, 212.0], ["Car park", 80.0, 284.0], ["The green", 22.0, 122.0]],
 	"launch": [["Launch control", 86.0, 158.0], ["Suit-up", 120.0, 159.0], ["Station", 146.0, 212.0], ["Rocket garden", 101.0, 97.0], ["Car park", 42.0, 150.0], ["Overlook", 66.0, 230.0]],
 	"make": [["Assembly hall", -188.0, 212.0], ["Station", 146.0, 212.0], ["Machine shop", 65.0, 100.0], ["Payload hall", 68.0, 316.0], ["Hangar", -82.0, 69.0], ["Canteen", -4.0, 262.0], ["Car park", 105.0, 366.0]],
+	"air": [["Terminal", 39.0, 212.0], ["Station", 146.0, 212.0], ["Control tower", 34.0, 346.0], ["Hangars", -245.0, -6.0], ["Apron", -180.0, 230.0], ["Car park", 105.0, 332.0]],
 	"trade": [["Market", 62.0, 132.0], ["Station", 146.0, 212.0], ["Exhibition hall", 66.0, 296.0], ["Harbour", -100.0, 300.0], ["Café", -22.0, 243.0], ["Beach", -22.0, -40.0], ["Lighthouse", -202.0, 257.0], ["Car park", 105.0, 366.0]],
 	"research": [["Field lab", 66.0, 121.0], ["Station", 146.0, 212.0], ["Instrument shop", 66.0, 300.0], ["Ground station", 88.0, 52.0], ["Cable car", -19.0, 212.0], ["Pine court", 62.0, 193.0], ["Car park", 105.0, 366.0]],
 	"summit": [["Observatory", -90.0, 206.0], ["Refuge", -62.0, 258.0], ["Lookout", 14.6, 296.0], ["Cable car", -20.0, 212.0]],
@@ -53,6 +54,11 @@ var _north := 0.0
 # Parts of the ways near enough to show, and what they were picked for.
 var _ways: Array = []
 var _picked := Vector3.INF
+# The buildings of each block of a town that has been near enough to draw, and the blocks still to be drawn.
+var _town := Node2D.new()
+var _blocks := {}
+var _wanted: Array = []
+var _told := false
 
 func _init() -> void:
 	clip_contents = true
@@ -61,6 +67,7 @@ func _init() -> void:
 	_land.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_marks.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_marks.map = self
+	_world.add_child(_town)
 	for part: CanvasItem in [_land, _world, _marks]: add_child(part)
 	_land.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_marks.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -123,6 +130,7 @@ func follow(dt: float) -> void:
 	var turn := _north if wide else -PI*.5-atan2(ahead.z, ahead.x)
 	_world.transform = Transform2D(turn, Vector2.ONE/each, 0.0, mid)*Transform2D(0.0, -at)
 	_plan(at, each)
+	_build(each)
 	_ground(at, each, turn, mid)
 	_pick(at, each)
 	_marks.each = each
@@ -147,6 +155,10 @@ func _forget() -> void:
 	_campus = expedition.campus
 	for id: String in _plans: _plans[id].queue_free()
 	_plans.clear()
+	for key: Array in _blocks: _blocks[key].queue_free()
+	_blocks.clear()
+	_wanted.clear()
+	_told = false
 	_beds.clear()
 	_bed = ""
 	_picked = Vector3.INF
@@ -156,6 +168,7 @@ func _forget() -> void:
 	for key: String in ["tall", "covers"]: mat.set_shader_parameter(key, country.get_shader_parameter(key))
 	for key: String in ["country_x", "country_z"]: mat.set_shader_parameter(key, _campus.water.get_shader_parameter(key))
 	mat.set_shader_parameter("level", Crescent.WATER)
+	mat.set_shader_parameter("country_step", Country.held().step)
 	_land.material = mat
 
 # The floors and roofs of each place that is there.
@@ -173,6 +186,62 @@ func _plan(at: Vector2, each: float) -> void:
 			_world.add_child(plan)
 			break
 		_plans[id].visible = each < 24.0 and _plans[id].position.distance_to(at) < 900.0+size.length()*each
+
+# A town's streets come with the ground they are painted on, and its buildings a few blocks at a time.
+const HOUSES := 3.4
+func _build(each: float) -> void:
+	if not _told and _campus.finishes.country.get_shader_parameter("town_index") != null:
+		_told = true
+		for key: String in ["index", "blocks", "step", "at", "size", "from", "kind"]: _land.material.set_shader_parameter("town_"+key, _campus.finishes.country.get_shader_parameter("town_"+key))
+	_town.visible = each < HOUSES
+	if not _town.visible: return
+	for i in mini(3, _wanted.size()):
+		var key: Array = _wanted.pop_back()
+		var block := Block.new()
+		block.draw_of(key[0], key[1])
+		_blocks[key] = block
+		_town.add_child(block)
+
+# What is within reach and not drawn yet, the nearest of it last.
+func _want(at: Vector2, reach: float) -> void:
+	_wanted.clear()
+	for q in Towns.held().quarters:
+		if q.at.distance_to(at) > q.reach+reach: continue
+		for cell: Vector2i in q.ground:
+			var gap := q.middle(cell).distance_to(at)
+			if gap < reach and not _blocks.has([q, cell]): _wanted.append([q, cell, gap])
+	_wanted.sort_custom(func(a: Array, b: Array) -> bool: return a[2] > b[2])
+	for i in _wanted.size(): _wanted[i] = [_wanted[i][0], _wanted[i][1]]
+
+# The buildings of one block from above, as one list of triangles.
+class Block extends Node2D:
+	var _points := PackedVector2Array()
+	var _tones := PackedColorArray()
+	var _index := PackedInt32Array()
+
+	func draw_of(q: Towns.Quarter, cell: Vector2i) -> void:
+		for lot in Towns.held().lots(q, cell):
+			var to := lot.pose(q)
+			for mass: Array in TownKit.model(lot.id).masses:
+				var box: AABB = mass[0]
+				if box.end.y < 2.4: continue
+				var first := _points.size()
+				for p: Vector3 in [box.position, Vector3(box.end.x, 0.0, box.position.z), box.end, Vector3(box.position.x, 0.0, box.end.z)]:
+					var home := to*p
+					_points.append(Vector2(home.x, home.z))
+					_tones.append(ROOF.darkened(.40-.38*clampf(box.end.y/70.0, 0.0, 1.0)))
+				for k: int in [0, 1, 2, 0, 2, 3]: _index.append(first+k)
+		if q.ground[cell] != Towns.PANELS and q.ground[cell] != Towns.FIELD:
+			for row: Array in Towns.held().trees(q, cell):
+				if row[0] == "shrub_a": continue
+				var first := _points.size()
+				for k in 6:
+					_points.append((row[1] as Vector2)+Vector2.from_angle(TAU*k/6.0)*2.4)
+					_tones.append(LEAF)
+				for k in 4: _index.append_array([first, first+k+1, first+k+2])
+
+	func _draw() -> void:
+		if not _index.is_empty(): RenderingServer.canvas_item_add_triangle_array(get_canvas_item(), _index, _points, _tones)
 
 static func flat(t: Transform3D) -> Transform2D:
 	return Transform2D(Vector2(t.basis.x.x, t.basis.x.z), Vector2(t.basis.z.x, t.basis.z.z), Vector2(t.origin.x, t.origin.z))
@@ -219,8 +288,13 @@ func _pick(at: Vector2, each: float) -> void:
 	for row: Array in roads.rockets: _take(row[0].points, step, at, reach*1.5, [Color("8f8263"), 40.0, 2.0])
 	_take(roads.way.points, step, at, reach*1.5, [ROAD, 7.4, 2.4])
 	for leg: Array in Crescent.legs(): _take(leg[1].points, step, at, reach*1.5, [LINE, 2.9, 2.0])
+	for line in Trams.lines(): _take(line.way.points, step, at, reach*1.5, [tone(line.id), 2.4 if line.loop else 5.6, 1.4])
+	if each < HOUSES: _want(at, reach)
 	var cable := Crescent.lift()
 	_take(PackedVector2Array([_flat(cable.a), _flat(cable.b)]), 1, at, INF, [LINE, 1.0, 1.0])
+
+static func tone(line: String) -> Color:
+	return (TramView.COLOURS[line] as Color).linear_to_srgb().lightened(.18)
 
 func _take(points: PackedVector2Array, step: int, at: Vector2, reach: float, how: Array) -> void:
 	var run := PackedVector2Array()
@@ -301,17 +375,51 @@ class Marks extends Control:
 
 	func _whereabouts() -> String:
 		var ex := map.expedition
+		if not ex.tram.is_empty(): return "%s to %s" % [ex.tram.line.name, ex.tram.line.stops[ex._next_of(ex.tram.line, ex.tram.k)][0]]
+		if ex.at == Expedition.At.DRIVE or ex.place == Expedition.ROAD:
+			var town := Towns.held().name_at(IslandMap._flat(map.here().origin))
+			if town != "": return town
 		if ex.trip != null: return "To %s" % Expedition.Trip.name_of(ex.trip.bound)
 		return ex.ground.title if ex.ground.title != "" else "Launch"
 
 	# The stops and the pads by name, and close to, what is at each.
 	func _places(to: Transform2D, frame: Rect2) -> void:
+		var ex := map.expedition
 		for id: String in Crescent.STOPS:
 			var p := to*IslandMap._flat(Crescent.stand(id).origin)
 			if each > 2.0: _spot(p, Crescent.STOPS[id].name, frame, 13 if map.wide else 11, true)
+		if each < 14.0:
+			for line in Trams.lines():
+				for stop: Array in line.stops:
+					var p := to*IslandMap._flat(line.point(stop[1]))
+					if not frame.has_point(p): continue
+					draw_circle(p, 3.4, Color(0.0, 0.0, 0.0, .5), true, -1.0, true)
+					draw_circle(p, 2.4, IslandMap.tone(line.id).lightened(.35), true, -1.0, true)
+				for k in line.count:
+					var tram := line.tram(k, ex.clock)
+					var p := to*IslandMap._flat(tram.origin)
+					if not frame.has_point(p): continue
+					draw_set_transform(p, turn-tram.basis.get_euler().y)
+					var half := Vector2(maxf(Trams.BOX.x/each, 1.8), maxf(Trams.BOX.y/each, 4.5))
+					draw_rect(Rect2(-half, half*2.0).grow(.8), Color(.02, .03, .04, .6))
+					draw_rect(Rect2(-half, half*2.0), IslandMap.tone(line.id).lightened(.2))
+					draw_set_transform(Vector2.ZERO)
 		if each > 2.0: _spot(to*IslandMap._flat(Crescent.at(Crescent.SUMMIT.x, Crescent.SUMMIT.y)), "The observatory", frame, 11, true)
 		for id: String in Crescent.PADS:
 			if each < 24.0: _spot(to*IslandMap._flat(Crescent.frame(id).origin), Crescent.PADS[id].name, frame, 11, true)
+		# Each town by name, once, though it may have two sets of streets.
+		var named := {}
+		if each > 1.4:
+			for q in Towns.held().quarters:
+				if named.has(q.spec.name) or each > 32.0 and q.reach < 700.0: continue
+				named[q.spec.name] = true
+				_spot(to*q.at, q.spec.name, frame, 12 if map.wide else 11, false)
+		if each < 7.0:
+			for line in Trams.lines():
+				for stop: Array in line.stops:
+					if named.has(stop[0]): continue
+					named[stop[0]] = true
+					_spot(to*IslandMap._flat(line.point(stop[1])), stop[0], frame, 10, false)
 		if each > 4.5: return
 		for id: String in NAMES:
 			if not map._plans.has(id) or not map._plans[id].visible: continue

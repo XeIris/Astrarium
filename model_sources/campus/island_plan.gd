@@ -15,7 +15,7 @@ func _init() -> void:
 		var line: Crescent.Line = row[1]
 		var points := []
 		var n := line.points.size()-1
-		for i in range(0,n+1,6): points.append(_row(line.points[i],line.height(line.length*i/n)))
+		for i in range(0,n+1,6): points.append(_row(line.points[i],line.height(line.length*i/n,false)))
 		out.legs.append({"from": row[0], "points": points, "km": line.length/1000., "time": line.duration, "top": Array(line.speeds).max()*3.6})
 	var road := Crescent.road()
 	out.road = Array(road.points).map(func(p: Vector2) -> Array: return _row(p,0.))
@@ -29,6 +29,20 @@ func _init() -> void:
 		out.stops.append({"id": id, "at": [middle.x,middle.y], "left": [left.x,left.y], "up": home.origin.y, "own": corner.call(row.own), "core": corner.call(row.get("core",row.own))})
 	for id: String in Crescent.PADS: out.pads.append([Crescent.PADS[id].at.x,Crescent.PADS[id].at.y])
 	for way: Crescent.Way in Crescent.rockets(): out.rockets.append(Array(way.points).map(func(p: Vector2) -> Array: return _row(p,0.)))
+	# The ground a town stands on, which is eased, and how much of its own rise and fall it keeps.
+	out.towns = []
+	for id: String in Towns.QUARTERS:
+		var spec: Dictionary = Towns.QUARTERS[id]
+		var corners := []
+		if spec.has("poly"):
+			for i in spec.poly.size()/2: corners.append([spec.poly[2*i],spec.poly[2*i+1]])
+		else:
+			var u := Vector2(sin(deg_to_rad(spec.heads)),cos(deg_to_rad(spec.heads)))
+			var wide: Vector2 = Vector2(spec.plan.size(),str(spec.plan[0]).length())*(spec.block+Vector2.ONE*spec.street)*.0005
+			for k: Vector2 in [Vector2(-1.,-1.),Vector2(1.,-1.),Vector2(1.,1.),Vector2(-1.,1.)]:
+				var p: Vector2 = spec.at+u*k.x*wide.x+Vector2(u.y,-u.x)*k.y*wide.y
+				corners.append([p.x,p.y])
+		out.towns.append({"id": id, "corners": corners, "ease": spec.ease, "clear": id!="farms"})
 	var f := FileAccess.open(to,FileAccess.WRITE)
 	f.store_string(JSON.stringify(out))
 	quit()

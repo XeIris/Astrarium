@@ -20,16 +20,29 @@ func height(x: float, z: float) -> float:
 	return campus.ground_at(middle+Vector3(x,0.,z))
 
 func plant(at: Vector3, yaw: float) -> Transform3D:
+	var q := Vector2(middle.x+at.x,middle.z+at.z)
+	# Flat on a pavement or a platform, whose edge is a step and no slope.
+	if Towns.held().hard(q) or Trams.raised(q): return Transform3D(Basis(Vector3.UP,yaw),Vector3(at.x,height(at.x,at.z),at.z))
 	return lay(at,yaw)
 
 func limit(p: Vector3, from: Vector3) -> Vector3:
 	var out := super(p,from)
 	# Under the maglev where it is high enough for her.
 	var push := Roads.held().beam(Vector2(middle.x+out.x,middle.z+out.z),BODY,height(out.x,out.z)+1.75)+Roads.pad(Vector2(middle.x+out.x,middle.z+out.z),BODY)
+	push += _walls(out,BODY)
 	return roam(out+Vector3(push.x,0.,push.y),from)
 
+func landing(p: Vector3, from: Vector3) -> Vector3:
+	var out := super(p,from)
+	var push := _walls(out,BOOT)
+	return out+Vector3(push.x,0.,push.y)
+
+# Out of what a town has standing there.
+func _walls(p: Vector3, r: float) -> Vector2:
+	return Towns.held().shove(Vector2(middle.x+p.x,middle.z+p.z),r,height(p.x,p.z))
+
 func sight(a: Vector3, b: Vector3) -> float:
-	return minf(super(a,b),Roads.held().sight(middle+a,middle+b))
+	return minf(super(a,b),minf(Roads.held().sight(middle+a,middle+b),Towns.held().sight(middle+a,middle+b)))
 
 ## Whether a point of the island is out of the water, by what is there before anything is built.
 static func dry(home: Vector3) -> bool:

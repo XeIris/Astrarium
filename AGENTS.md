@@ -159,6 +159,7 @@ before anything else builds one. See [the campus](docs/expedition.md#what-is-bui
 A board, clock or display there is a live `Sheet` that `Screens` draws from what is true now (`SHOWS`, `_tell_X` and
 `_paint_X`): never print one. Weather and the hour are `Skies`, and only what the clock and a request say decides them. An
 outdoor shader calls `soak()` and, if it can bend, `lean()`; a roof made only of a model goes in `Precinct.shelters`. A
+town's streets, plots and trees come from `Towns` and a tram's place from `Trams` and the clock: ask them, never keep a second list. A
 car is `Motorcar` (SI, no scene access), stopped by `Precinct.shove` and so by what stops her; keep a paved way at
 least 6 m wide between a car park and the road. See [the weather](docs/expedition.md#the-hour-and-the-weather) and
 [cars](docs/expedition.md#cars).
@@ -319,7 +320,7 @@ frozen numeric reference must be explained, never hidden by wider tolerances.
 - saved games, their slots, the save card, the title menus or Planetary exploration's
   world map: `tools/gamesavecheck.tscn` (`-- settings=default`)
 - the Expedition, its place, locker, seat or save: `tools/expeditioncheck.tscn` (`-- settings=default title=0`);
-  the campus beyond the terrace, its map, train, Launch area and pads: `tools/campuscheck.tscn` (the same, with `part=ride`, `round`, `places`, `sky`, `drive` or `ground`); how the car and the minibus drive: `tools/motorcheck.gd`; how it looks and what a frame of it costs: `tools/campusshots.tscn` (`shots=/abs/dir perf=1`, in a window);
+  the campus beyond the terrace, its map, train, Launch area and pads: `tools/campuscheck.tscn` (the same, with `part=ride`, `round`, `places`, `sky`, `drive`, `ground`, `town`, `near` (a town's near models alone) or `tram`); how the car and the minibus drive: `tools/motorcheck.gd`; how it looks and what a frame of it costs: `tools/campusshots.tscn` (`shots=/abs/dir perf=1`, in a window);
   its lander on the Moon, her walk, what she sets down, and what survives a look elsewhere: `tools/mooncheck.tscn` (the same);
   the explorer's mesh, outfits, motion or head: `tools/portraitcheck.gd`, `tools/wardrobecheck.gd` and
   `tools/fieldcheck.gd`; her fit in the shuttle's seat: `tools/seatcheck.gd`, with and without `assets=0`

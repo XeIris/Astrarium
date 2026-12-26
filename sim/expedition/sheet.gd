@@ -8,7 +8,9 @@ var show := ""
 var on: RefCounted = null
 var told: Variant = null
 ## Where it hangs, in its area's metres.
-var spots: Array[Vector3] = []
+var spots: Array[Array] = []
+## Kept right wherever she is, as in a station.
+var always := false
 ## What draws it otherwise.
 var board: Node
 

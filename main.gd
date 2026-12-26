@@ -2340,12 +2340,12 @@ func _init_render_settings() -> void:
 	var clouds_available := FlightCloudPass.available()
 	hud.set_shown("metalFX", metalfx_available)
 	hud.set_shown("flightClouds", clouds_available)
-	if not metalfx_available and not clouds_available: return
 	var saved := JsonFile.read_dict(AppIcon.file_path)
 	var data: Dictionary = saved.data if saved.error == OK else {}
 	if metalfx_available:
 		var requested := str(_cmd.get("metalfx", data.get("metalfx", "off")))
 		set_metalfx(requested if RenderPipeline.METALFX_SCALES.has(requested) else "off", false)
+	set_island_view(str(_cmd.get("islandview", data.get("island_view", "auto"))), false)
 	if clouds_available:
 		var requested := str(_cmd.get("flightclouds", data.get("flight_clouds", "full")))
 		set_flight_clouds(requested == "fast", false)
@@ -2363,6 +2363,16 @@ func set_flight_clouds(fast: bool, persist := true) -> void:
 	hud.set_active("[data-flight-clouds=full]", not fast)
 	hud.set_active("[data-flight-clouds=fast]", fast)
 	if persist: _save_render_option("flight_clouds", "fast" if fast else "full", "Flight clouds")
+
+## How far the Expedition's island keeps its detail: a share of what is usual, or by the rendering quality.
+const ISLAND_VIEWS := {"auto": 0.0, "near": 0.5, "standard": 1.0, "far": 2.0}
+var island_view := "auto"
+
+func set_island_view(reach: String, persist := true) -> void:
+	island_view = reach if ISLAND_VIEWS.has(reach) else "auto"
+	for key: String in ISLAND_VIEWS: hud.set_active("[data-island-view=%s]" % key, key == island_view)
+	Campus.set_reach(ISLAND_VIEWS[island_view] if island_view != "auto" else ISLAND_VIEWS[{"low": "near", "ultra": "far"}.get(render_quality, "standard")])
+	if persist: _save_render_option("island_view", island_view, "Island view distance")
 
 func _save_render_option(key: String, value: String, label: String) -> void:
 	var saved := JsonFile.read_dict(AppIcon.file_path)
@@ -2393,6 +2403,7 @@ func set_render_quality(q: String) -> void:
 	hud.set_slider("renderScale", settings.render, "%sx" % U.fixed(eff, 2))
 	pipe.lens.set_scale(settings.lens)
 	_apply_shadow_quality(q == "ultra")
+	set_island_view(island_view, false)
 	hud.set_slider("lensScale", settings.lens, "%sx" % U.fixed(settings.lens, 2))
 	for row in FX_ROWS: _set_fx(row[0], settings[row[1]], true)
 	_sync_render_quality()
@@ -2613,6 +2624,7 @@ func _bind_hud() -> void:
 	hud.render_quality_chosen.connect(set_render_quality)
 	hud.metalfx_chosen.connect(set_metalfx)
 	hud.flight_clouds_chosen.connect(set_flight_clouds)
+	hud.island_view_chosen.connect(set_island_view)
 	hud.lighting_quality_chosen.connect(set_lighting_quality)
 	hud.lighting_effect_chosen.connect(_toggle_lighting_effect)
 	hud.sky_solo.connect(_on_sky_solo)

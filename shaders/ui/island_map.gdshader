@@ -5,6 +5,8 @@ uniform sampler2D tall : filter_nearest, repeat_disable;
 uniform sampler2D covers : filter_linear, repeat_disable;
 uniform vec3 country_x;
 uniform vec3 country_z;
+uniform float country_step = 64.;
+#include "res://shaders/expedition/town.gdshaderinc"
 // The ground of the area it is nearest to, in that area's own metres, and how the map's become those.
 uniform sampler2D bed : filter_linear, repeat_disable;
 uniform vec4 bed_at = vec4(0.,0.,1.,1.);
@@ -53,6 +55,22 @@ void fragment(){
 	land = mix(land,vec3(.310,.295,.270),smoothstep(.35,.75,length(fall)));
 	land = mix(land,vec3(.60,.61,.63),smoothstep(1100.,1750.,y));
 	land = mix(vec3(.430,.395,.305),land,smoothstep(level+.3,level+2.4,y));
+	int quarter, ground;
+	float gap;
+	vec2 cell, in_, e;
+	if(town_find((c*vec2(textureSize(tall,0))-.5)*country_step,quarter,gap,ground,cell,in_,e)){
+		int how = int(town_kind[quarter].x);
+		float street = town_size[quarter].z-town_size[quarter].x;
+		// Far out the streets are finer than a pixel, and a town is one tone.
+		float fine = smoothstep(26.,7.,each);
+		if(gap<=0.){
+			vec3 own = ground==1 ? vec3(.395,.395,.375) : ground==5 ? mix(vec3(.300,.310,.170),vec3(.350,.305,.170),town_dice(cell)) : ground==6 ? vec3(.120,.150,.215) :
+				ground==7 ? vec3(.40,.40,.40) : ground==8 ? vec3(.42,.26,.19) : ground==9 ? vec3(.36,.36,.355) : vec3(.235,.315,.205);
+			land = how==0 ? mix(vec3(.355,.350,.330),own,.35+.65*fine) : own;
+		}
+		else if(how<2) land = mix(how==0 ? vec3(.355,.350,.330) : land,how==0 ? vec3(.500,.505,.500) : vec3(.44,.42,.36),fine);
+		else if(how==2) land = mix(land,vec3(.36,.32,.25),fine*step(abs(gap-street*.5),2.4));
+	}
 	vec3 sea = mix(vec3(.050,.110,.155),vec3(.105,.225,.270),exp(-max(level-y,0.)*.22));
 	float wide = max(fwidth(y),.04);
 	COLOR = vec4(mix(sea,land*lit,smoothstep(-wide,wide,y-level)),1.);

@@ -38,14 +38,51 @@ func _init(finish_: Callable, water: ShaderMaterial) -> void:
 	for id: String in Crescent.PADS: _pad(id)
 
 func _sea(water: ShaderMaterial) -> void:
-	var plane := PlaneMesh.new()
-	plane.size = Vector2(60000.,60000.)
-	sea.mesh = plane
+	sea.mesh = _water()
+	sea.custom_aabb = AABB(Vector3(-32000.,-3.,-32000.),Vector3(64000.,6.,64000.))
 	sea.name = "Sea"
 	sea.position.y = WATER
 	sea.material_override = water
 	sea.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(sea)
+
+## How far apart its corners are round the eye, m, where its waves break (sea.gdshader).
+const FACET := 1.5
+# A sheet to the horizon that is fine in the middle and ever coarser outward.
+static func _water() -> ArrayMesh:
+	var ticks := PackedFloat32Array([0.])
+	var step := FACET
+	while ticks[-1]<30000.:
+		if ticks[-1]>=120.: step *= 1.28
+		ticks.append(ticks[-1]+step)
+	var line := PackedFloat32Array()
+	for i in range(ticks.size()-1,0,-1): line.append(-ticks[i])
+	line.append_array(ticks)
+	var n := line.size()
+	var points := PackedVector3Array()
+	points.resize(n*n)
+	var index := PackedInt32Array()
+	index.resize((n-1)*(n-1)*6)
+	var k := 0
+	for j in n:
+		for i in n:
+			points[j*n+i] = Vector3(line[i],0.,line[j])
+			if i==0 or j==0: continue
+			var at := j*n+i
+			index[k] = at-n-1
+			index[k+1] = at-n
+			index[k+2] = at
+			index[k+3] = at-n-1
+			index[k+4] = at
+			index[k+5] = at-1
+			k += 6
+	var rows := []
+	rows.resize(Mesh.ARRAY_MAX)
+	rows[Mesh.ARRAY_VERTEX] = points
+	rows[Mesh.ARRAY_INDEX] = index
+	var out := ArrayMesh.new()
+	out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,rows)
+	return out
 
 # What is left of the line a long way off: a flat ribbon inside the beam's own depth.
 func _ribbons() -> void:
@@ -213,7 +250,7 @@ func belt(id: String) -> Node3D:
 			if in_place: continue
 			var road := roads.near(q)
 			var beside: float = absf(road.off) if not road.is_empty() else INF
-			if roads.clear(q)<2.6: continue
+			if roads.spare(q)<2.6: continue
 			var wooded := country.woods(q)
 			var kind := "shrub_a"
 			# The hills round the terrace run out over the country's edge.

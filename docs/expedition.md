@@ -292,7 +292,8 @@ aging and a life simulation are outside the initial plan.
 
 Agreed on 24 December 2026: five separate areas, far apart, joined by a maglev,
 on **the Crescent**, one island round a bay with a launch island across it. All five
-are [in the game](#what-is-built), with the observatory above them.
+are [in the game](#what-is-built), with the observatory above them. On 26 December the land between them was
+agreed too: a city, a university town, an airport and more, [in low poly first](#the-towns).
 
 Positions are kilometres east and north of Pad A.
 
@@ -300,7 +301,8 @@ Positions are kilometres east and north of Pad A.
 | --- | --- | --- | --- |
 | Academic | −1.2 E, 6.1 N | 7.9 km, 2:27 | The terrace and planning room, the green, library, lecture hall, planetarium, her own room |
 | Launch | −2.2 E, −1.5 N | 4.3 km, 1:53 | Suit-up building, launch control, forecourt, rocket garden, three pads |
-| Manufacturing | −6.2 E, −1.9 N | 11.1 km, 3:06 | Assembly hall, payload hall, machine shop, canteen, hangar, yard, runway |
+| Manufacturing | −6.2 E, −1.9 N | 6.3 km, 2:10 | Assembly hall, payload hall, machine shop, canteen, hangar, yard, runway |
+| Airport | −11.7 E, −4.6 N | 5.1 km, 2:09 | Terminal, forecourt, apron and airliners, control tower, hangars, on the same runway |
 | Trade & Recreation | −15.6 E, −4.8 N | 18.5 km, 3:52 | Square, market, exhibition hall, café, harbour, lighthouse, beach |
 | Research | −7.7 E, 10.3 N | 9.9 km, 3:05 | Field lab, instrument shop, ground station, pine court, cable car |
 | The observatory | −12.3 E, 10.4 N, 1,800 m up | | The dome and its telescope, a refuge with a stove, a lookout, by cable car from Research |
@@ -333,7 +335,7 @@ Saturn V on Pad A, 6.1 km away, stands about 1° tall in her view.
 
 The planning room has a back door. Behind it a green with an armillary sphere runs
 260 m to the Academic station, where a train always waits. From there it goes to any of
-the other four.
+the other five. Once round is 52 km and about sixteen minutes.
 
 | Where | Key | Effect |
 | --- | --- | --- |
@@ -342,6 +344,7 @@ the other four.
 | Research: the cable car | E, V, T | Up to the observatory or down, as in the train |
 | A bench, a chair, a picnic table | E | Sit down, and get up |
 | A car or a minibus | E | [Get in and drive](#cars) |
+| A tram at its stop | walk in, E, T | [Ride it](#the-trams), or go straight to the next stop |
 | Anywhere on the island | M | Open or shut [the map](#the-map) |
 | Anywhere outside | N | Choose [the hour and the weather](#the-hour-and-the-weather) |
 | Launch: suit-up | E | Pressure suit and helmet on, or off |
@@ -358,6 +361,8 @@ the other four.
 | Manufacturing | [works_park.gd](../sim/expedition/works_park.gd), `works_dress`, `works_boards` |
 | Trade & Recreation | [harbour_park.gd](../sim/expedition/harbour_park.gd), `harbour_dress`, `harbour_boards` |
 | Research and the observatory | [research_park.gd](../sim/expedition/research_park.gd), [summit_park.gd](../sim/expedition/summit_park.gd), `research_dress`, `research_sky` |
+| The Airport | [air_park.gd](../sim/expedition/air_park.gd) |
+| [The towns](#the-towns) and [the trams](#the-trams) | [towns.gd](../sim/expedition/towns.gd), `town_kit`, `town_view`; [trams.gd](../sim/expedition/trams.gd), `tram_view` |
 | The train's car, the cable car, and one ride in either | [carriage.gd](../sim/expedition/carriage.gd), [gondola.gd](../sim/expedition/gondola.gd), [trip.gd](../sim/expedition/trip.gd) |
 | Every clock, board and display | [screens.gd](../sim/expedition/screens.gd), [sheet.gd](../sim/expedition/sheet.gd) |
 | Sea, coast, summit and guideway, seen from everywhere | [island.gd](../sim/expedition/island.gd) |
@@ -453,6 +458,75 @@ decides (`Skies.due`). Fair weather comes first.
 - The sun is not an ephemeris. It turns about the pole of the island's latitude, from where it stood
   when the terrace was painted.
 
+### The towns
+
+Between the areas are some 13,900 buildings, and the grounds that go with them. They are outsides with rooms painted behind
+their windows; she can go into the Airport's terminal, the museum's hall of rockets, the market and the colleges' courts.
+
+| Where | What |
+| --- | --- |
+| Round Trade | Old town (shophouses over arcades), Quayside, Downtown (glass and stone towers), Southbeach and Northbeach (terraces and houses by the sea), Eastside and the hospital |
+| North of the terrace | The University (quads and a bell tower), its colleges, North Shore and East Shore |
+| Research | A campus of low timber and glass |
+| The island's middle | The museum of spaceflight by the lake, a Moon yard and a Mars yard, and the villages Baywick, Northwick, Westwick and Southwick, with farms |
+| Power | A nuclear station on the west coast, a wind farm north of it, and a field of solar panels |
+
+| Part | Where |
+| --- | --- |
+| Where each quarter is, its streets, and what stands on each plot | [towns.gd](../sim/expedition/towns.gd) |
+| The buildings, as flat walls with their solids and their plain boxes | `sim/expedition/town_{homes,centre,college,sights,works,street}.gd`, on [town_kit.gd](../sim/expedition/town_kit.gd) |
+| The same near by, as models | `model_sources/campus/town_*.py`, on [town_kit.py](../model_sources/campus/town_kit.py) |
+| How a quarter is drawn, near and far | [town_view.gd](../sim/expedition/town_view.gd) |
+| Windows, doors, brick, tiles and lit rooms, worked out per pixel | [town.gdshader](../shaders/expedition/town.gdshader) |
+| Streets, pavements, squares and lawns, painted on the ground | [town.gdshaderinc](../shaders/expedition/town.gdshaderinc) |
+
+- A quarter is a grid (`Towns.Quarter`), and a street, a plot, a tree or a lamp follows from it. What is drawn, what
+  stops her, what the map shows and what cars steer round all ask `Towns`, so none can differ.
+- A plot is left empty where a road, a tramway, the line, water or a slope would meet the building.
+- A building is one mesh for all of its kind. The paint, the lit windows and the roof are the instance's own numbers.
+- A tile of 230 m goes from its buildings to one plain box for each part of them as a whole, at 420 m or a little more, and a
+  box keeps its building's paint and roof. The trees within 80 m of the eye are models, one set that is filled anew
+  as she goes; the rest are cards.
+- After dark homes light first and go out one by one, offices mostly go dark by ten, and the tall towers keep only their
+  dim red beacons, for the observatory's sake. `Skies.at_home` and `Skies.at_work` give the shares by the hour.
+- The power station stands by the sea that cools it, 3.8 km from the nearest farmhouse, 4.8 km from the nearest street and
+  3.0 km from the maglev.
+- Within some 95 m of the eye a building is a model of its own, made in Blender from `model_sources/campus/town_*.py`, with
+  every window, door and gutter in it, and within 26 m that model in full. `TownView` puts the plain one away meanwhile. How
+  far both reach follows the graphics detail. See [a town's building](../model_sources/campus/AGENTS.md#a-towns-building).
+- A pane near by looks into a room: one of sixteen pictures of a shop, a home, an office or a hall, set back behind the glass
+  so that it shifts as she passes. The rooms have no geometry, and the shop's sign says what its window shows.
+- A building stands with its front level with the street, no end of it more than a step deep. The University, Research, the
+  museum and the power station lie on ground that `island.py` makes level; the heights are 64 m apart, so no single plot can be.
+- Rain asks what is over her head. In an area that is its roofs, and in a town `Campus.shelter` draws those within 48 m of
+  her again as she goes: a shape's `hoods` over 1.9 m and the tram stops' shelters.
+- The museum's rockets are to scale. Some of their paint is from memory: the Saturn V's roll pattern, the colours of Vostok
+  and Ariane 5, and the V-2's chequers.
+- What stands about a street (`TownStreet.about`), such as a bench or a parked car, is drawn only near by but stops her always.
+- `campuscheck` with `part=town` holds the streets, plots, solids and heights to each other, and `part=near` the near models
+  alone to the plain ones, to what stops her and to their budgets.
+
+### The trams
+
+Five lines run by the clock with no driver: City (a loop from Trade), Airport link, North, Lake and Yards. A tram comes
+at least every five and a half minutes, stands 20 s at each platform and opens its doors.
+
+- Where a tram is follows from the expedition's clock alone (`Trams.Line.at`), so a save holds nothing of them. Made
+  aboard one, it has her on the platform of the next stop.
+- She walks in and out through the doors. Aboard she is in the car's own metres, as in the train.
+- Tracks climb 6.2% at most, on banks where the country is steeper, and cross roads on the level. **They do not give way
+  to cars**: a tram is a wall that moves, so a car is stopped by it.
+- `campuscheck` with `part=tram` rides them, and holds every platform to its doors.
+
+### The shore
+
+Swell breaks on the coasts that face open sea, runs up the sand and drains back. The bay and the lakes stay calm.
+
+- How open each stretch of water is to the swell is baked with the country's heights (`island.py`), from the sea room
+  between west and north-east. `sea.gdshader` moves the water by it within 120 m of the eye, and further off only paints the
+  breakers. The wind makes them higher.
+- The same number makes a shore sand, where it is flat. A sheltered one is shingle.
+
 ### Off the paths
 
 She may leave the paving anywhere but at the summit, and an area altogether.
@@ -494,8 +568,8 @@ them, and run level through both stations.
 
 A map 160 m across stays in the corner while she is about, turned the way the view looks. It widens with a car's
 speed and on the train. **M** opens the whole island, north up: drag to move it, scroll to zoom, **M** or Esc to shut it.
-It shows and does not move her. Its ground is shaded from the heights she walks on, and its buildings are the
-roofs that keep the rain off, so neither is drawn a second time by hand. Only the names (`IslandMap.NAMES`) are.
+It shows and does not move her. Its ground is shaded from the heights she walks on, its buildings are the
+roofs that keep the rain off and the towns' own plots, and its trams are where they are now, so none is drawn a second time by hand. Only the names (`IslandMap.NAMES`) are.
 
 ### Cars
 
@@ -525,6 +599,37 @@ changes the view, and T puts it back on the road.
 - She is in an area while the car is on that area's ground, and in open country between them, whose
   metres are begun again every 600 m. The next area is made when the car is nearer to it than to the last.
 - A save holds only the cars that have been moved.
+
+### How far off it keeps its detail
+
+Settings › Render › Island view distance: Near, Standard or Far, or Auto, by the rendering quality (`main.set_island_view`,
+`Campus.set_reach`). It moves where buildings become boxes, how far trees and lamps are drawn, and where an area becomes an
+outline, and the reach of the towns' near models with it. Measured on 26 December 2026 on one Apple GPU at 1600 × 900, medium quality,
+with `campusshots lod=1 perf=1`, over the roofs of the Old town, before the near models:
+
+| Drawn how | Frame, ms | Triangles |
+| --- | --- | --- |
+| As it is (Standard) | 2.41 | 582 k |
+| No towns at all | 2.16 | 423 k |
+| Near, half as far | 2.29 | 530 k |
+| Far, twice as far | 2.78 | 735 k |
+| Every building whole, however far | 3.13 | 949 k |
+| Every area whole, however far | 3.67 | 1,274 k |
+
+- Plain boxes far off save the most: 0.6 to 1.0 ms of a frame. Areas as outlines save up to 1.3 ms.
+- Leaving out what is behind the haze saves nothing that can be measured, nor does a calm sea, so neither is a setting.
+- The near models cost most down in a street, and nothing from a roof. With them, and what of a frame they are:
+
+  | Frame, ms | Low | Medium | High | Ultra |
+  | --- | --- | --- | --- | --- |
+  | Old town's street | 2.07 (0.87) | 4.46 (1.60) | 5.99 (2.01) | 11.31 (2.75) |
+  | A terrace in Southbeach | 2.14 (0.67) | 4.57 (1.20) | 6.39 (1.72) | 13.66 (3.02) |
+  | Among the market's stalls | 1.79 (0.73) | 3.82 (1.29) | 5.33 (1.71) | 10.28 (2.66) |
+  | A college | 2.81 (0.44) | 5.07 (0.80) | 6.61 (0.98) | 11.93 (1.40) |
+
+- All of it is built on a worker thread in some six seconds, after she can already walk about. No frame waits more than
+  10 ms for it, and none for the towns more than 2. The towns and trams hold some 120 MB, and 30 of the graphics card's besides
+  the 77 of their four sheets.
 
 ## Stage 1: the lead and the walk
 

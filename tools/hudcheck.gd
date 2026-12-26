@@ -441,6 +441,20 @@ func _check_flight_cloud_settings() -> void:
 	await _click(_find("[data-flight-clouds=full]"))
 	check("Full-resolution clouds restored", not main.pipe.fast_clouds)
 
+func _check_island_view_settings() -> void:
+	await _click(_find("[data-island-view=near]"))
+	check("Near view distance selected", main.island_view == "near" and Campus.reach == 0.5 and TownView.detail == 0.5)
+	main.set_island_view("auto", false)
+	main._init_render_settings()
+	check("Island view distance reloads the saved option", main.island_view == "near" and Campus.reach == 0.5)
+	await _click(_find("[data-island-view=auto]"))
+	var by := []
+	for q: String in ["low", "medium", "high", "ultra"]:
+		main.set_render_quality(q)
+		by.append(Campus.reach)
+	main.set_render_quality("medium")
+	check("Auto view distance follows the rendering quality: %s" % [by], by == [0.5, 1.0, 1.0, 2.0])
+
 func _click(c: Control) -> bool:
 	if c == null or not c.is_visible_in_tree():
 		if args.get("hverbose", "0") == "1":
@@ -668,6 +682,7 @@ func _interaction_walk() -> void:
 	check("selecting Medium matches startup MSAA and flight detail", main.render_quality == "medium" and main.flight.local.render_quality == "medium" and main.pipe.local_vp.msaa_3d == Viewport.MSAA_2X and main.pipe.model_vp.msaa_3d == Viewport.MSAA_2X and main.flight.local.cloud_shape != null)
 	await _check_metalfx_settings()
 	await _check_flight_cloud_settings()
+	await _check_island_view_settings()
 	await _click(_find("[data-set=controls]"))
 	var bb: Control = hud.binding_buttons.get("pause")
 	await _click(bb)

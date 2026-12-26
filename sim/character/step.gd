@@ -166,6 +166,8 @@ func advance(t: float, p: Vector3, yaw: float, speed: float, period: float,
 		weight = minf(weight,.044/maxf(.044,travel))
 		weight = minf(weight,.162/maxf(.162,angle))
 	target = target.interpolate_with(next,weight)
+	# Between two treads is no height to stand at, so it settles on the one it is over.
+	target.origin.y = lerpf(target.origin.y,ground.height(target.origin.x,target.origin.z),smoothstep(.40,.90,u))
 	extended = -.31*amount*(1.-drive)*(1.-crouch)
 	if ground.steep(target.origin): extended *= .34
 	var rise := target.origin.y-anchor.origin.y

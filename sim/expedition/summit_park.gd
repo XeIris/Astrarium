@@ -436,7 +436,10 @@ func _rose(node: Node3D, out: RefCounted) -> void:
 	for id: String in Crescent.STOPS:
 		var far := into*(Crescent.frame(id)*Crescent.DOCK)
 		rows.append([Crescent.STOPS[id].name,Vector3(far.x-DIAL.x,0.,far.z-DIAL.z)])
-	for i in 3: rows.append([["North","West","South"][i],Sight.way("summit",0.,-90.*i)])
+	# A quarter that an area lies in as good as exactly would be written over it.
+	for i in 3:
+		var way := Sight.way("summit",0.,-90.*i)
+		if not rows.any(func(row: Array) -> bool: return row[1].normalized().dot(way.normalized())>cos(deg_to_rad(9.))): rows.append([["North","West","South"][i],way])
 	for row: Array in rows:
 		var way: Vector3 = row[1].normalized()
 		var side := way.cross(Vector3.UP)

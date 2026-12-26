@@ -57,7 +57,11 @@ func _init(on: Terrace) -> void:
 	_light()
 	skies = Skies.new(self)
 	add_child(skies)
+	_now = weakref(self)
 	cars = Motorpool.new(self)
+	# Asked from here and from a worker thread, so they have to be there before either.
+	Trams.course()
+	trams = TramView.new(self)
 	water = finishes.green_sea
 	island = Island.new(_finish,water)
 	add_child(island)
@@ -79,6 +83,7 @@ func _init(on: Terrace) -> void:
 	berth.name = "Shuttle"
 	_here.add_child(berth)
 	add_child(cars)
+	add_child(trams)
 	cars.stock("terrace",ground)
 	for part: Node in island.get_children()+[_here]:
 		if part.has_meta("trunks"): cars.root(part.get_meta("trunks"),Transform3D.IDENTITY)
@@ -188,7 +193,13 @@ const ACADEMY := "academy"
 const ROADS := "roads"
 const LIFT := "lift"
 const CARS := Finishes.CARS
+## The towns' streets, then each quarter and what stands by itself, and each tramway.
+const STREETS := "streets"
+const TOWN := "town-"
+const TRAMS := "tram-"
 var cars: Motorpool
+var trams: TramView
+var towns: Array[TownView] = []
 var _raising: Raising = null
 var _due: Array[String] = []
 ## Every place asked for, whether it is there yet or not.
@@ -228,6 +239,7 @@ func _vehicles(id: String) -> Array:
 
 func _wants(id: String) -> PackedStringArray:
 	var out := PackedStringArray()
+	if id==STREETS and not _stocked.has(id): out.append_array(TownKit.files())
 	if Crescent.PADS.has(id): out.append_array(LaunchSite.files(Vehicles.get_vehicle(Crescent.PADS[id].vehicle)))
 	id = _stock_of(id)
 	if Finishes.has(id) and not _stocked.has(id): out.append_array(Finishes.files(id))
@@ -251,6 +263,9 @@ func _loaded(id: String, now: bool) -> bool:
 		if not _files.has(path) or not _threaded(path): _files[path] = load(path)
 		elif not now and ResourceLoader.load_threaded_get_status(path)==ResourceLoader.THREAD_LOAD_IN_PROGRESS: return false
 		else: _files[path] = ResourceLoader.load_threaded_get(path)
+	if id==STREETS and not _stocked.has(id):
+		_stocked[id] = true
+		for path in TownKit.files(): _shelf.append(_near_model.bind(path))
 	var area := _stock_of(id)
 	if Finishes.has(area) and not _stocked.has(area):
 		_stocked[area] = true
@@ -287,6 +302,9 @@ func attend(now := false) -> void:
 func _maker(id: String) -> Callable:
 	if id==ROADS: return Roads.held().draw.bind(self)
 	if id==LIFT: return island.lift
+	if id==STREETS: return _streets
+	if id.begins_with(TOWN): return TownView.draw.bind(self,id.trim_prefix(TOWN))
+	if id.begins_with(TRAMS): return TramView.track.bind(self,id.trim_prefix(TRAMS))
 	if id==CARS: return func() -> Node3D: return Node3D.new()
 	# The first leg is there from the start, but for what grows beside it.
 	if id==LEGS+"terrace": return island.belt.bind("terrace")
@@ -295,7 +313,9 @@ func _maker(id: String) -> Callable:
 
 func _settle_in(id: String, node: Node3D) -> void:
 	if node.has_meta("trunks"): cars.root(node.get_meta("trunks"),Crescent.frame(id))
-	if id not in [ROADS,LIFT,CARS] and not id.begins_with(LEGS):
+	if id==STREETS: Towns.tell(finishes.country,node.get_meta("told"))
+	if node is TownView: towns.append(node)
+	if id not in [ROADS,LIFT,CARS,STREETS] and not id.begins_with(LEGS) and not id.begins_with(TOWN) and not id.begins_with(TRAMS):
 		_join(id,node)
 		if node.has_meta("hump"): _hump = node.get_meta("hump")
 		if node.has_meta("field"):
@@ -308,6 +328,23 @@ func _settle_in(id: String, node: Node3D) -> void:
 		return
 	_laid[id] = true
 	island.add_child(node)
+
+func _streets() -> Node3D:
+	var out := Node3D.new()
+	out.name = "Streets"
+	out.set_meta("told",Towns.held().picture())
+	return out
+
+## Begin the towns and the tramways, those nearest to a point of the terrace's metres first, and after whatever else
+## has been asked for.
+func settle_towns(home: Vector3) -> void:
+	raise(STREETS)
+	var near := []
+	for q in Towns.held().quarters: near.append([q.at.distance_to(Vector2(home.x,home.z))-q.reach,TOWN+q.id])
+	for l in Trams.lines(): near.append([l.point(0.).distance_to(home),TRAMS+l.id])
+	near.sort_custom(func(a: Array, b: Array) -> bool: return a[0]<b[0])
+	for row: Array in near: raise(row[1])
+	raise(TOWN+"land")
 
 ## Have one place now, ahead of the rest.
 func need(id: String) -> void:
@@ -380,6 +417,7 @@ func lay(frame: Transform3D, id: String) -> void:
 	var back := frame.affine_inverse()
 	island.transform = back
 	cars.transform = back
+	trams.transform = back
 	for key: String in areas:
 		areas[key].transform = Transform3D.IDENTITY if key==id else back*Crescent.frame(key)
 		# A probe that moves is taken again, six more views of everything, and under way they all move.
@@ -427,6 +465,7 @@ func roofs(on: Precinct) -> Array[AABB]:
 
 # Tell the rain what stands over each point of the place she is in, half a metre at a time.
 func _cover(id: String) -> void:
+	_shed_at = Vector3.INF
 	var on: Precinct = ground if id=="terrace" else parks.get(id)
 	if id=="way": on = null
 	elif on==null: return
@@ -449,6 +488,46 @@ func _cover(id: String) -> void:
 	RenderingServer.global_shader_parameter_set("crescent_roofs",_covers[id][0])
 	RenderingServer.global_shader_parameter_set("crescent_roof_at",_covers[id][1])
 
+const SHED := 96.
+var _shed: ImageTexture = null
+var _shed_at := Vector3.INF
+var _shed_map := Vector4.ZERO
+## The same for the towns, which are too wide to be told whole: what stands over the metres round her, while it is wet.
+func shelter(home: Vector3) -> void:
+	if skies.wet<=0. and skies.now.rain<=0.: _shed_at = Vector3.INF
+	elif home.distance_squared_to(_shed_at)>200.:
+		_shed_at = home
+		var n := int(SHED*2.)
+		var corner := Vector2(roundf(home.x),roundf(home.z))-Vector2.ONE*SHED*.5
+		var tops := PackedFloat32Array()
+		tops.resize(n*n)
+		tops.fill(-1e4)
+		var mid := Towns.flat(home)
+		for row in Towns.held().roofs(mid,SHED*.72)+Trams.roofs(mid,SHED*.72):
+			var at: Vector2 = (row[0]-corner)*2.
+			var a: Vector2 = row[1]*2.
+			var b: Vector2 = row[2]*2.
+			var tall := absf(a.y)+absf(b.y)
+			for y in range(maxi(ceili(at.y-tall-.5),0),mini(floori(at.y+tall-.5),n-1)+1):
+				# Where this line of the map enters it and leaves it.
+				var from := -INF
+				var to := INF
+				for side: Vector2 in [a,b]:
+					var half := side.length_squared()
+					var off := (y+.5-at.y)*side.y
+					if absf(side.x)<1e-4:
+						if absf(off)>half: to = -INF
+						continue
+					var one := (-half-off)/side.x
+					var two := (half-off)/side.x
+					from = maxf(from,minf(one,two))
+					to = minf(to,maxf(one,two))
+				for x in range(maxi(ceili(at.x+from-.5),0),mini(floori(at.x+to-.5),n-1)+1) if to>=from else range(0): tops[y*n+x] = maxf(tops[y*n+x],row[3]-_frame.origin.y)
+		_shed = ImageTexture.create_from_image(Image.create_from_data(n,n,false,Image.FORMAT_RF,tops.to_byte_array()))
+		RenderingServer.global_shader_parameter_set("crescent_roofs",_shed)
+		_shed_map = Vector4(corner.x-_frame.origin.x,corner.y-_frame.origin.z,1./SHED,1./SHED)
+		RenderingServer.global_shader_parameter_set("crescent_roof_at",_shed_map)
+
 ## The rooms' reflections were taken under another sky: take them again.
 func retake() -> void:
 	for eye_: ReflectionProbe in find_children("*","ReflectionProbe",true,false):
@@ -458,9 +537,23 @@ func retake() -> void:
 var _nudge := .002
 
 ## Where lamps stand in the place she is in.
+## Where she is, in the metres of the place, for what is only looked for near her.
+var _near_her := Vector3.ZERO
+
 func posts_here() -> Array[Vector3]:
 	var on: Precinct = ground if place=="terrace" else parks.get(place)
 	var out: Array[Vector3] = []
+	if on is Wayside:
+		var q := Towns.held().near(Towns.flat(_frame.origin),700.)
+		if q==null: return out
+		var home := _frame*_near_her
+		for x in 3:
+			for y in 3:
+				var cell := q.cell(Towns.flat(home))+Vector2i(x-1,y-1)
+				if not q.ground.has(cell): continue
+				for p in Towns.held().lamps(q,cell):
+					if p.distance_squared_to(Towns.flat(home))<6400.: out.append(_frame.affine_inverse()*Vector3(p.x,Country.held().at(p)+2.,p.y))
+		return out
 	if on==null: return out
 	out.append_array(on.posts)
 	if on.annex!=null: out.append_array(on.annex.posts)
@@ -602,6 +695,9 @@ func hard_at(home: Vector3) -> bool:
 	var road := Roads.held().road.near(q)
 	if not road.is_empty() and absf(road.off)<Roads.HALF+.3: return true
 	var bed := Roads.held().beds.near(q)
+	if Towns.held().hard(q): return true
+	var strip := Roads.held().taxi.near(q)
+	if not strip.is_empty() and absf(strip.off)<Roads.TAXI: return true
 	if not bed.is_empty() and absf(bed.off)<Roads.BED or Roads.held().runway(q)>=Roads.held().strip_top(): return true
 	var id := area_at(home)
 	if id=="": return false
@@ -610,6 +706,11 @@ func hard_at(home: Vector3) -> bool:
 	var p := Vector2(there.x,there.z)
 	return on.built(p)
 
+## Keep the fine part of the sea under an eye at `home`. Its corners stay put on the map, or its waves would swim.
+func ebb(home: Vector3) -> void:
+	var at := Vector2(snappedf(home.x,Island.FACET),snappedf(home.z,Island.FACET))
+	water.set_shader_parameter("shift",at-Vector2(_frame.origin.x,_frame.origin.z))
+
 ## Where she is looking from, when that is not where she is.
 var eye := Vector3.ZERO:
 	set(v):
@@ -617,10 +718,22 @@ var eye := Vector3.ZERO:
 		eye = v
 		_settle()
 
+## How far off anything keeps its detail, as a share of what is usual (main.set_island_view).
+static var reach := 1.
+static var _now: WeakRef = null
+static func set_reach(to: float) -> void:
+	if to==reach: return
+	reach = to
+	TownView.detail = to
+	var campus: Campus = _now.get_ref() if _now!=null else null
+	if campus==null: return
+	for town in campus.towns: town.stretch()
+	campus._settle()
+
 # Only what is near enough to see is worth drawing. What is further is an outline.
 func _settle() -> void:
 	for key: String in areas:
-		areas[key].visible = key==place or areas[key].position.distance_to(eye)<(4300. if Crescent.PADS.has(key) else 3400.)
+		areas[key].visible = key==place or areas[key].position.distance_to(eye)<(4300. if Crescent.PADS.has(key) else 3400.)*reach
 	for key: String in island.far_pads: island.far_pads[key].visible = not areas.has(key) or not areas[key].visible
 	for key: String in island.far_areas: island.far_areas[key].visible = not areas.has(key) or not areas[key].visible
 	_soundings()
@@ -666,6 +779,15 @@ func _model(id: String) -> void:
 	var shape: ArrayMesh = (scene.find_children("*","MeshInstance3D",true,false)[0] as MeshInstance3D).mesh
 	for i in shape.get_surface_count(): shape.surface_set_material(i,_finish(shape.surface_get_material(i).resource_name))
 	models[id] = shape
+	scene.free()
+
+## The towns' buildings as they are from near by: a name's full model and its lighter one.
+var close := {}
+func _near_model(path: String) -> void:
+	var scene: Node = (load(path) as PackedScene).instantiate()
+	var pair := [null,null]
+	for node: MeshInstance3D in scene.find_children("*","MeshInstance3D",true,false): pair[0 if str(node.name).begins_with("near") else 1] = node.mesh
+	close[path.get_file().get_basename()] = pair
 	scene.free()
 
 func _fill(area: String) -> void:
@@ -1133,7 +1255,7 @@ func _shoal(name_: String, rect: Rect2, grid: Vector2i, tall: PackedFloat32Array
 # Whether the ground of `on` is bare for `r` round p: nothing laid there, and no road, runway or line across it.
 static func _bare(on: Precinct, p: Vector2, r: float) -> bool:
 	var home := on.frame()*Vector3(p.x,0.,p.y)
-	if Roads.held().clear(Vector2(home.x,home.z))<r or on.built(p): return false
+	if Roads.held().spare(Vector2(home.x,home.z))<r or on.built(p): return false
 	for k in 8: if on.built(p+Vector2.from_angle(TAU*k/8.)*r): return false
 	return true
 

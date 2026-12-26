@@ -88,12 +88,15 @@ func walls(p: Vector3, r: float, foot: float, high: float) -> Vector2:
 		var home := frame.basis*Vector3(push.x,0.,push.y)
 		out += Vector2(home.x,home.z)
 	else:
-		out += Roads.held().beam(Vector2(p.x,p.z),r,foot+high)+Roads.pad(Vector2(p.x,p.z),r)
+		out += Roads.held().beam(Vector2(p.x,p.z),r,foot+high)+Roads.pad(Vector2(p.x,p.z),r)+Towns.held().shove(Vector2(p.x,p.z),r,foot,high)
 		var road := Roads.held().road.near(Vector2(p.x,p.z))
 		if not road.is_empty() and Roads.held().bridge(road.s) and absf(road.off)<Roads.VERGE+1.5 and absf(foot-road.y)<1.5:
 			var over: float = absf(road.off)+r-Roads.VERGE
 			if over>0.:
 				out -= road.right*over*signf(road.off)
+	for tram in campus.trams.round_her(p,Transform3D.IDENTITY,campus.skies.clock):
+		var at := Vector2(p.x,p.z)
+		out += (tram[0] as Transform2D)*Precinct._push((tram[0] as Transform2D).affine_inverse()*at,tram[1],r)-at
 	for other: Motorcar in cars.values():
 		if other==driven or other.at.distance_squared_to(p)>90. or absf(other.at.y-foot)>2.5: continue
 		out += _apart(other,p,r)

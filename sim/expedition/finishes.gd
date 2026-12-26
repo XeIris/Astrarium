@@ -44,6 +44,7 @@ const SHARED := {
 	"lining": {"map": "paint", "tint": "bfbab1", "gloss": .52},
 	"rust": {"map": "concrete", "tint": "8f4a28", "gloss": .80, "drift": .12},
 	"land": {"shader": "land", "map": "green_rock"},
+	"town": {"shader": "town", "sheets": ["town_tiles","town_relief","town_rooms","town_signs"]},
 	"hedge": {"shader": "hedge", "map": "green_hedge"},
 	"bed": {"shader": "lawn", "map": "green_turf"},
 	"glass": {"shader": "glazing"},
@@ -55,7 +56,7 @@ const COMMON: Array[String] = ["bench"]
 const BENCH := [AABB(Vector3(-1.05,0.,-.22),Vector3(2.1,.45,.44))]
 
 ## The areas whose own finishes (OWN) and models (MODELS) are read only when she is on her way there.
-const AREAS: Array[String] = ["academy","launch","make","trade","research","summit"]
+const AREAS: Array[String] = ["academy","launch","make","air","trade","research","summit"]
 ## What the cars are made of, which is read after the first place she is in.
 const CARS := "motors"
 
@@ -68,6 +69,7 @@ static func script_of(area: String) -> GDScript:
 		CARS: return MotorFinishes
 		"launch": return LaunchPark
 		"make": return WorksPark
+		"air": return AirPark
 		"trade": return HarbourPark
 		"research": return ResearchPark
 	return SummitPark
@@ -108,6 +110,7 @@ static func files(area := "") -> PackedStringArray:
 	var rows := table(area).values()
 	for row: Dictionary in rows:
 		if row.has("sheet") and not out.has(DIR+str(row.sheet)+".webp"): out.append(DIR+str(row.sheet)+".webp")
+		for each: String in row.get("sheets",[]): if not out.has(DIR+each+".webp"): out.append(DIR+each+".webp")
 	if area=="":
 		for id: String in ["finish","coated","deck"]: out.append(SHADERS+id+".gdshader")
 	for row: Dictionary in rows:
@@ -130,8 +133,9 @@ static func make(id: String, row: Dictionary) -> Material:
 		_skin(out,row.map)
 		out.set_shader_parameter("tile",row.get("tile",TILES.get(row.map,1.)))
 	if row.has("sheet"): out.set_shader_parameter("sheet",load(DIR+str(row.sheet)+".webp"))
+	for each: String in row.get("sheets",[]): out.set_shader_parameter(each,load(DIR+each+".webp"))
 	for key: String in row:
-		if key in ["shader","map","tile","sheet","live","glow"] and row.has("live") or key in ["shader","map","tile","sheet"]: continue
+		if key in ["shader","map","tile","sheet","live","glow"] and row.has("live") or key in ["shader","map","tile","sheet","sheets"]: continue
 		if key=="bare": out.set_shader_parameter("bare",Color(Color(row.bare[0]),row.bare[1]))
 		else: out.set_shader_parameter(key,_value(row[key]))
 	return out

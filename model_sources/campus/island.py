@@ -3,7 +3,7 @@
 Writes assets/campus/island.elev, which sim/expedition/country.gd reads: "CRES", columns and rows (int32), the
 kilometres east and north of its south-west corner and metres between points (float32), then rows from
 the south of heights (float32, m on the terrace's level) and of cover (4 bytes: woods, dry ground, bare
-ground, water's reach).
+ground, water's reach) and of how open the water there is to the swell (1 byte).
 
 The line, the road, the stations and the pads are the island's map's own (Crescent, by island_plan.gd), and
 the country is shaped to them: a broad level valley along the line, a shelf at each area that the area's
@@ -84,6 +84,24 @@ up *= 1-ramp(0, 900, r)*(.42-.50*arm)*ramp(0, .10, t)
 up += (110*crag+22*small)*ramp(.05, .30, t)*(1-ramp(.80, .97, t))*ramp(200, 900, r)
 y = np.where(main > 0, y+np.maximum(up, 0), y)
 
+# Under a town the slopes are eased: what is left is the slow part of them, less steep, and it runs out into the country round it.
+def slow(v, wide):
+    """Its heights spread over `wide` metres, evenly."""
+    p = int(4*wide/STEP); v = np.pad(v, p, mode="edge"); fy, fx = np.meshgrid(np.fft.fftfreq(v.shape[0], STEP), np.fft.fftfreq(v.shape[1], STEP), indexing="ij")
+    return np.fft.ifft2(np.fft.fft2(v)*np.exp(-2*(np.pi*wide)**2*(fx*fx+fy*fy))).real[p:-p, p:-p]
+def beside(corners):
+    """How far outside of a closed run of corners, m, 0 within."""
+    p = [tuple(c) for c in corners]; p.append(p[0]); d, _, _ = near(p, 700.); odd = np.zeros(e.shape, bool)
+    for a, b in zip(p, p[1:]):
+        if a[1] != b[1]: odd ^= ((a[1] > n) != (b[1] > n)) & (e < a[0]+(n-a[1])*(b[0]-a[0])/(b[1]-a[1]))
+    return np.where(odd, 0, d)
+calm = np.maximum(slow(y, 170.), WATER+3.4); town = np.full(e.shape, 1e9); full = np.zeros(e.shape); most = np.zeros(e.shape); sums = np.zeros(e.shape)
+for t in plan["towns"]:
+    d = beside(t["corners"]); m = 1-ramp(60., 420., d); mean = float(calm[d == 0].mean()) if (d == 0).any() else float(calm.flat[np.argmin(d)])
+    sums += m*(mean+(calm-mean)*t["ease"]); full += m; most = np.maximum(most, m)
+    if t["clear"]: town = np.minimum(town, d)
+y = np.where((main > 0) & (full > 0), y+(sums/np.maximum(full, 1e-9)-y)*most, y)
+
 # A valley as level as the line, whose sides are eased so that they never cut across it, with
 # dips beside it here and there that the road and the track go over.
 # It runs at the ground's level through a station and a storey above it in the open.
@@ -104,6 +122,11 @@ for way in plan["rockets"]:
 re, rn, heads, long, wide = plan["runway"]; h = np.radians(heads); half = long/2000
 strip, _, _ = near([(re-np.sin(h)*half, rn-np.cos(h)*half), (re+np.sin(h)*half, rn+np.cos(h)*half)], 900.)
 rise = float(np.mean(y[strip < 150.])); y = rise+(y-rise)*ramp(130., 800., strip)
+# What stands on level ground gets it back where the line's valley and the shelves have since reached in, though not under the line or a road.
+for t in plan["towns"]:
+    if t["ease"] > 0: continue
+    d = beside(t["corners"]); rise = float(np.mean(y[d == 0])); free = ramp(40., 110., np.minimum(off, road_off+20.))
+    y = y+(rise-y)*(1-ramp(20., 240., d))*free
 # Beaches, and the sea's floor.
 beach = ramp(-110., 95., inland+16*fine)
 deep = WATER-4.-34.*ramp(0., 900., -inland)
@@ -117,14 +140,35 @@ gy, gx = np.gradient(y, STEP); steep = np.hypot(gx, gy)
 clear = np.minimum.reduce([ramp(28., 90., off), ramp(18., 60., road_off), ramp(150., 500., strip)])
 for s, _, _ in stops: clear = np.minimum(clear, ramp(-70., 40., s["out"]))
 grow = field(31, 1700.)*.8+field(37, 420.)*.45+.35*ramp(20., 200., y)
+clear = np.minimum(clear, ramp(20., 120., town))
 woods = ramp(-.25, .45, grow)*clear*ramp(80., 300., inland)*(1-ramp(.55, .9, steep))*(1-ramp(950., 1250., y))*ramp(.6, 2.5, y-WATER-2.5)*np.where(launch > 0, .15, 1.)
 dry = np.clip(.5+.28*field(41, 2100.)+.15*field(43, 300.), 0, 1)*(1-.5*ramp(100, 500, y))
 bare = np.maximum(ramp(.55, .95, steep), ramp(1050., 1450., y+120*fine))
 wet = ramp(WATER+3.2, WATER+.6, y)
 
+# How open each stretch of water is to the swell: of the ways it comes, mostly from the west and less from the north-east, how much
+# is water for 7 km. In a lake or the bay it is none. The first cells of the land have their shore's.
+land = y > WATER; swell = np.zeros(e.shape); weigh = 0.
+for turn in np.radians(np.arange(0., 360., 15.)):
+    off_ = lambda at, wide: np.exp(-(np.angle(np.exp(1j*(turn-np.radians(at))))/np.radians(wide))**2)
+    much = off_(272., 48.)+.6*off_(48., 30.)
+    if much < .03: continue
+    free = np.ones(e.shape, bool); j, i = np.indices(e.shape)
+    for k in range(1, 56):
+        a = np.round(i+np.sin(turn)*k*2).astype(int); b = np.round(j+np.cos(turn)*k*2).astype(int)
+        in_ = (a >= 0) & (b >= 0) & (a < W) & (b < H)
+        free &= ~(in_ & land[np.clip(b, 0, H-1), np.clip(a, 0, W-1)])
+    swell += much*free; weigh += much*(1. if np.cos(turn-np.radians(272.)) > 0 else .3)
+swell = np.where(land, 0, np.clip(swell/weigh*1.25, 0, 1)); known = ~land
+for k in range(6):
+    total = np.zeros(e.shape); many = np.zeros(e.shape)
+    for dj in (-1, 0, 1):
+        for di in (-1, 0, 1): total += np.roll(swell*known, (dj, di), (0, 1)); many += np.roll(known, (dj, di), (0, 1))
+    swell = np.where(known, swell, total/np.maximum(many, 1)); known |= many > 0
+
 with open(to, "wb") as f:
     f.write(b"CRES"+struct.pack("<iifff", W, H, E0, N0, STEP)); f.write(y.astype("<f4").tobytes())
-    f.write((np.stack([woods, dry, bare, wet], -1)*255+.5).astype(np.uint8).tobytes())
+    f.write((np.stack([woods, dry, bare, wet], -1)*255+.5).astype(np.uint8).tobytes()); f.write((swell*255+.5).astype(np.uint8).tobytes())
 print("SURFACE island %d x %d, %.0f to %.0f m, %.0f%% wooded" % (W, H, y.min(), y.max(), 100*woods[inland > 0].mean()))
 if len(sys.argv) > sys.argv.index("--")+3:
     # A picture to look at: lit from the north-west, sea below the water's level.

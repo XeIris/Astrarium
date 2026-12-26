@@ -28,6 +28,10 @@ environment/defaults/default_clear_color=Color(0, 0, 0, 1)
 
 [shader_globals]
 
+crescent_town={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
 crescent_air={
 "type": "vec4",
 "value": Vector4(1.6, 1, 0, 1)

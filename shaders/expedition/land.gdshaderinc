@@ -8,6 +8,9 @@ uniform sampler2D sward_weave : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D shingle : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform float shore = -5.2;
 #include "res://shaders/expedition/rain.gdshaderinc"
+#ifdef COUNTRY
+#include "res://shaders/expedition/town.gdshaderinc"
+#endif
 // How far off the trees standing on it have given way to their tone.
 #ifndef WOODS_FROM
 #define WOODS_FROM 260.
@@ -36,6 +39,9 @@ void fragment(){
 #ifdef COUNTRY
 	meadow = mix(meadow,vec3(.235,.205,.100),(cover.g-.35)*.7);
 	grown *= 1.-.92*smoothstep(.35,.75,cover.b+.35*rough);
+	// A sandy shore, with grass in tufts at the back of it.
+	float sandy = smoothstep(.20,.42,surf_)*smoothstep(5.2,3.6,high+1.5*rough)*smoothstep(.80,.93,n.y);
+	grown = min(grown,1.-sandy*smoothstep(4.6,3.2,high+3.*(small-.5)+1.6*rough));
 #endif
 	vec3 bump = vec3(0.);
 	float open = 1.;
@@ -79,12 +85,27 @@ void fragment(){
 		// Moss and salt-burnt grass hold on along the ledges.
 		rock = mix(rock,meadow*.9,smoothstep(.50,.66,mass.a+.22*(n.y-.5)+.3*(small-.5))*smoothstep(2.,5.,high)*.75);
 		float beach = smoothstep(.70,.86,n.y+.30*rough)*smoothstep(3.6,1.8,high+1.6*rough);
+#ifdef COUNTRY
+		beach = max(beach,sandy);
+#endif
 		if(beach>.01){
 			vec4 stones = textureGrad(shingle,q*.21,dx*.21,dy*.21);
 			rock = mix(rock,vec3(.27,.245,.215)*stones.rgb*2.*(.62+.76*stones.a),beach);
 			open = mix(open,.6+.4*stones.a,beach*(1.-grown));
+#ifdef COUNTRY
+			vec3 sand = mix(vec3(.43,.335,.205),vec3(.36,.275,.17),mid)*(.90+.20*small);
+			rock = mix(rock,sand,sandy);
+			open = mix(open,1.,sandy);
+#endif
 		}
-		bump += (t*(k.r*1.5+m.r*1.3)-b*(k.g*1.5+m.g*1.3))*(1.-grown)*mix(1.,.45,beach);
+#ifdef COUNTRY
+		bump *= 1.-sandy;
+#endif
+		bump += (t*(k.r*1.5+m.r*1.3)-b*(k.g*1.5+m.g*1.3))*(1.-grown)*mix(1.,.45,beach)
+#ifdef COUNTRY
+			*(1.-.92*sandy)
+#endif
+		;
 		open *= mix(.62+.76*(bed.a-.18),1.,grown);
 		c = mix(rock,meadow,grown);
 	}
@@ -95,12 +116,26 @@ void fragment(){
 	float woods = smoothstep(.50,.62,texture(sward_weave,q*.00171+.3).b*.65+broad*.35);
 #endif
 	c = mix(c,vec3(.030,.050,.022)*(.7+.6*small),grown*woods*smoothstep(WOODS_FROM,WOODS_FULL,far)*.9);
+	vec3 lamps = vec3(0.);
+#ifdef COUNTRY
+	vec4 street = town(vec2(p.x,-p.z),n,mid,small,c,gloss,bump);
+	lamps = street.rgb;
+	grown *= street.a;
+	open = mix(1.,open,street.a);
+#endif
 	// The swell runs up a little way and drains back, leaving its foam at the top of the reach.
 	float reach = .20+.16*sin(TIME*.55+broad*30.+q.x*.05)+.35*(small-.5);
+#ifdef COUNTRY
+	reach = mix(reach,.15+.55*surf_+.12*(broad-.5),sandy);
+#endif
 	float wet = smoothstep(reach+.95,reach+.10,high);
 	c *= mix(1.,.42,wet);
 	gloss = mix(gloss,.50,wet);
 	float foam = smoothstep(reach-.34,reach-.04,high)*smoothstep(reach+.05,reach-.02,high)*smoothstep(.35,.60,small*.6+.55*open);
+#ifdef COUNTRY
+	// There the sea brings its own.
+	foam *= 1.-min(surf_*3.,1.);
+#endif
 	c = mix(c,vec3(.62,.60,.58),foam*.85);
 	vec3 normal = normalize(NORMAL+(VIEW_MATRIX*MODEL_MATRIX*vec4(bump,0.)).xyz);
 	soak(at,n,.70+1.6*(mid-.5),.55*(1.-wet),VIEW_MATRIX,c,gloss,normal);
@@ -108,6 +143,7 @@ void fragment(){
 	NORMAL = normal;
 	ROUGHNESS = gloss;
 	SPECULAR = mix(.24-.14*grown,.5,wet);
+	EMISSION = lamps;
 	AO = clamp(open,.25,1.);
 	AO_LIGHT_AFFECT = .35;
 }

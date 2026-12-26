@@ -31,13 +31,12 @@ uniform float near_level = -5.2;
 uniform sampler2D tall : filter_linear, repeat_disable;
 uniform vec3 country_x = vec3(0.,0.,-9.);
 uniform vec3 country_z = vec3(0.,0.,-9.);
+// How open the water is to the swell, on the same grid, and how far the fine part of the sheet is from `middle`.
+uniform sampler2D open_ : filter_linear, repeat_disable, hint_default_black;
+uniform vec2 shift = vec2(0.);
 varying vec3 at;
 varying vec2 p;
-
-void vertex(){
-	at = (MODEL_MATRIX*vec4(VERTEX,1.)).xyz;
-	p = VERTEX.xz+middle;
-}
+varying vec2 tilt;
 
 // How deep it is, m, as far as the maps know.
 float depth_(vec2 q){
@@ -60,6 +59,57 @@ float depth_(vec2 q){
 	float own = texelFetch(tall,near ? i : i+1,0).r;
 	if(!near) f = 1.-f.yx;
 	return level-(own+f.x*(ne-own)+f.y*(sw-own));
+}
+
+float swell_(vec2 q){
+	vec2 c = vec2(dot(q,country_x.xy)+country_x.z,dot(q,country_z.xy)+country_z.z);
+	return clamp(c,0.,1.)!=c ? 0. : textureLod(open_,c,0.).r;
+}
+
+float dice(float n){ return fract(sin(n*127.1)*43758.5453); }
+
+// The swell over ground that shelves: how high the water stands there above the still sea, how much of it is foam, how
+// far up the beach the last wave has run, and how far through its time that is. `d` is the still depth.
+// A wave runs as fast as the root of its depth, so its crests lie along the lines of equal depth, close up as they come in
+// and stand up. In water no deeper than a wave is high it breaks, and goes on in as a bore.
+const float EVERY = 8.5;
+vec4 surf(vec2 q, float d, float sw, float t){
+	float slow = sin(q.x*.011+1.3*sin(q.y*.007))*sin(q.y*.013+q.x*.004);
+	float ph = t/EVERY+.45*slow+2.*sqrt(max(d,0.))/(.045*3.13*EVERY);
+	float n = floor(ph+.5), u = ph-n;
+	float high = sw*(.66+.70*min(chop,1.8))*(.60+.60*dice(n)+.22*sin(q.x*.021+q.y*.017+n*2.1));
+	float most = .72*max(d,0.)+.05;
+	float h = min(high,most)*smoothstep(-.15,.35,d), steep = smoothstep(.42,1.05,high/most), broke = smoothstep(.80,1.10,high/most);
+	float front = mix(.32,.055,steep), s = clamp(u<0. ? 1.+u/front : 1.-u/.47,0.,1.);
+	float off = smoothstep(11.,6.,d);
+	float y = h*(mix(s*s*(3.-2.*s),s*s,step(0.,u)*steep)-.25)*off;
+	// Up the beach fast, and back more slowly.
+	float turn = t/EVERY+.45*slow, v = fract(turn);
+	float run = sw*(.26+.26*min(chop,1.8))*(.55+.6*dice(floor(turn)))*(v<.2 ? sin(v*7.854) : pow(1.-(v-.2)/.8,1.4));
+	y += run*smoothstep(1.3,0.,d);
+	float foam = broke*off*(u>0. ? exp(-u*EVERY/2.6) : smoothstep(-front*1.1,-front*.3,u));
+	float film = run+d;
+	foam = max(foam,smoothstep(.13,.03,film)*step(d,.35)*smoothstep(1.,.45,v)*min(sw*3.,1.));
+	return vec4(y,foam,run,v);
+}
+
+void vertex(){
+	VERTEX.xz += shift;
+	p = VERTEX.xz+middle;
+	tilt = vec2(0.);
+	vec2 from = abs(VERTEX.xz-shift);
+	float fine = smoothstep(118.,96.,max(from.x,from.y));
+	float sw = fine>0. ? swell_(p) : 0.;
+	if(sw>.02){
+		float d = depth_(p);
+		if(d<11. && d>-2.5){
+			float y = surf(p,d,sw,TIME).x;
+			vec2 e = vec2(.9,0.);
+			tilt = vec2(surf(p+e.xy,depth_(p+e.xy),sw,TIME).x-y,surf(p+e.yx,depth_(p+e.yx),sw,TIME).x-y)/e.x*fine;
+			VERTEX.y += y*fine;
+		}
+	}
+	at = (MODEL_MATRIX*vec4(VERTEX,1.)).xyz;
 }
 
 const float PIERS[8] = {-8.2,-3.,2.4,7.8,14.,20.,26.,32.};
@@ -88,6 +138,7 @@ void fragment(){
 	float k2 = exp(-far*.0030), k3 = exp(-far*.020);
 	vec2 slope = ((big.rg*2.-1.)*a*.11+(some.rg*2.-1.)*b*.15*k2+(fine.gr*2.-1.)*a*.13*k3)*vec2(1.,-1.);
 	slope *= (.25+.75*exp(-far*.0011))*min(chop,1.9);
+	slope -= clamp(tilt,vec2(-1.2),vec2(1.2));
 	float rough = .035+.115*(1.-k2)+.03*(1.-k3);
 	vec3 n = normalize(vec3(-slope.x,1.,-slope.y));
 	vec3 r = reflect(-v,n);
@@ -96,11 +147,15 @@ void fragment(){
 	r = normalize(r);
 	float fresnel = .02+.98*pow(1.-clamp(dot(v,n)+rough*.35,0.,1.),5.);
 	float rise = texture(skin,p1/73.+vec2(-.022,.004)*t).r-.5;
-	float deep = depth_(p);
+	float deep = depth_(p), sw = deep<11. ? swell_(p) : 0.;
+	vec4 surge = sw>.02 ? surf(p,deep,sw,t) : vec4(0.);
+	deep += surge.z*smoothstep(1.3,0.,deep);
 	vec3 body = mix(vec3(.008,.036,.062),vec3(.014,.074,.092),clamp(.5+2.2*rise+.8*slope.x,0.,1.));
 	float shoal = exp(-max(deep,0.)*.42);
 	body = mix(body,vec3(.060,.170,.140),shoal*.85);
 	body = mix(body,vec3(.150,.125,.090),exp(-max(deep,0.)*1.9)*.8);
+	// The light comes through a crest just before it breaks.
+	body += vec3(.010,.060,.050)*smoothstep(.25,.9,surge.x)*(1.-surge.y);
 	vec3 water = mix(body*daylight,dawn(r)*.88,fresnel);
 	// The sun's own light, off whatever share of the facets lies at the right slope to send it here.
 	vec3 s = normalize(sun_dir), h = normalize(v+s);
@@ -114,9 +169,10 @@ void fragment(){
 	float wash = 0.;
 	if(deep<4.){
 		float line = sin(deep*2.6+t*.55+5.*big.b+3.*rise+.13*(p.x+p.y));
-		wash = smoothstep(.62,1.,line)*exp(-max(deep-.2,0.)*.75)*.8+smoothstep(.42,.02,deep+.6*rise);
+		wash = smoothstep(.62,1.,line)*exp(-max(deep-.2,0.)*.75)*.8*(1.-min(sw*2.5,1.))+smoothstep(.42,.02,deep+.6*rise)*(1.-.75*min(sw*2.5,1.));
 	}
 	if(p.x>-12. && p.x<36. && p.y>-16. && p.y<4.) wash = max(wash,smoothstep(.75,.0,pier(p)+.5*rise+.12*sin(t*.9+p.x))*.9);
+	wash = max(wash,surge.y);
 	wash += smoothstep(.5,.95,some.b)*smoothstep(.60-.10*max(chop-1.,0.),.80-.14*max(chop-1.,0.),rise+.5)*.7*max(k2,.35*max(chop-1.,0.));
 	wash = min(wash,1.);
 	float foam = wash*smoothstep(1.02-wash*.74,1.40-wash*.74,lace+.18);
